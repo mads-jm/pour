@@ -1,16 +1,18 @@
 ---
-tags: [spec, fields, dynamic_select]
+tags: [spec, fields, dynamic_select, templates]
 aliases:
   - option archive
   - archived options
+  - shelf
+  - bag log
 date created: Tuesday, November 10th 2026, 4:29:24 pm
-status: stub — not scoped
-date modified: Tuesday, November 10th 2026, 4:29:24 pm
+status: draft — scoped, not started
+date modified: Tuesday, November 10th 2026, 6:39:52 pm
 ---
 
 # Pour Option Archive
 
-> Stub. Records the problem, what exists today, and the questions to settle. Nothing below is decided. Tracking issue: [#39](https://github.com/mads-jm/pour/issues/39).
+> Draft. Requirements settled in an interview on 2026-11-10, recorded in §3. Tracking issue: [#39](https://github.com/mads-jm/pour/issues/39). Prerequisite: [#40](https://github.com/mads-jm/pour/issues/40).
 
 ## 1. Problem
 
@@ -18,57 +20,350 @@ A `dynamic_select` lists every `.md` note directly inside its `source` folder. O
 
 The note itself should stay. Old captures link to it, priors read it, and it's the record of what that bag was. What should change is whether it's offered at capture time.
 
+There's a second problem behind the first. Some options come back. `YesPlz - Homestar` is a repeat-purchase blend: brews in early April 2026, then one on 2026-09-19 logged at `days_off_roast: 60`. That's at least two bags on one note, and the vault records neither the second bag nor when the first ran out. The note's body says so by hand: "date is first received - repeat purchasable blend". Archiving has to be easy to undo, and every round trip should leave a record, so the note can answer "every time I put this on the shelf, and when it came off".
+
 ## 2. What exists today
 
-- Options come from a non-recursive directory listing (`src/transport/fs.rs:275`, `src/transport/api.rs:237`), normalized to stems with subfolders dropped (`src/data/mod.rs:59`). The same listing runs in three places: the TUI (`src/data/mod.rs:28`), `GET /api/v1/options/:module/:field` (`src/server/handlers/options.rs:99`), and submit autocreate (`src/server/handlers/submit/autocreate_step.rs:61`).
+- Options come from a non-recursive directory listing (`src/transport/fs.rs:338`, `src/transport/api.rs:237`), normalized to stems with subfolders dropped (`src/data/mod.rs:59`). The same listing runs in three places: the TUI (`src/data/mod.rs:28`), `GET /api/v1/options/:module/:field` (`src/server/handlers/options.rs:99`), and submit autocreate (`src/server/handlers/submit/autocreate_step.rs:61`).
 - There's no filter key on `dynamic_select`. See `source`, `allow_create`, `create_template` in [[field-types]].
-- **Workaround:** move the note into a subfolder (`Beans/Archive/`). The listing skips it, and wikilinks resolve by name, so old captures keep linking. It breaks in two ways:
-  - Archiving the last note leaves an empty listing, which falls back to the stale cache and brings everything back. That's bug [#40](https://github.com/mads-jm/pour/issues/40), and it should be fixed whatever this spec decides.
+- **Workaround in use.** The vault's `Coffee/Beans/` has four notes on the shelf and four in `Beans/archive/`, moved by hand. The listing skips the subfolder, and wikilinks resolve by name, so old captures keep linking. It breaks in two ways:
+  - Archiving the last note leaves an empty listing, which falls back to the stale cache and brings everything back ([#40](https://github.com/mads-jm/pour/issues/40)).
   - Typing an archived name again with `allow_create = true` counts as novel and creates a second `Beans/<name>.md`, so `[[<name>]]` now matches two notes.
-- [[ADR-007-Frontmatter-Reader]] gives Pour a frontmatter parser (`src/data/frontmatter_read.rs`), and the API transport can fetch pre-parsed frontmatter (`read_note_json`, `src/transport/api.rs:482`). Priors uses both, capped at 500 notes per resolve.
+- `roast_date` on bean notes is free text in at least four shapes: `07.15.2026`, `03/05/26`, `9/11/2026`, `04/16`. Some notes have none. The bean template prompts "Roast date (YYYY-MM-DD)" but doesn't check it.
+- Transports can list, read, create, append under a heading, and patch one frontmatter key (`patch_frontmatter`, which replaces or inserts). Neither transport can move or delete a note.
+- `append_under_heading` puts a blank line before what it inserts (`src/transport/fs.rs:147`). A blank line ends a Markdown table, so it can't add a table row.
+- `~/.pour/cache/history.jsonl` records each capture's module, path and first field value. It doesn't record which option a given field picked.
 
-## 3. Candidate directions
+## 3. Decisions
 
-Not ranked yet.
+| # | Question | Decision |
+|---|---|---|
+| D1 | How to model repeat bags | One note per option (the blend), with a bag log on that note. Brews keep linking `[[YesPlz - Homestar]]`. |
+| D2 | Where archive state lives | The folder decides. Archived notes live in `<source>/archive/`. Pour also writes a `status` key as a mirror for Dataview and Bases, and never reads it. |
+| D3 | Bag log format | A Markdown table under `## Bags` in the note body, plus scalar summary keys in frontmatter. |
+| D4 | Archive friction | One key, then a one-line date prompt prefilled with today. Enter confirms. |
+| D5 | Where the config lives | On the template (`[templates.<name>.archive]`). The template owns the notes, so it owns their lifecycle. |
+| D6 | Existing notes with no log | Lazy migration: the first archive or restock on a note without `## Bags` creates it and seeds row 1. |
+| D7 | Picking an archived option mid-capture | Ask: restock (then continue the capture) or use once (nothing moves). Retyping an archived name with `allow_create` asks the same. |
+| D8 | Shelf screen contents | On-shelf and archived lists, per-option bag history, rollups. No join against capture notes. |
+| D9 | Surfaces in v1 | TUI dropdown and TUI shelf screen. PWA deferred to v2, but the server must already stop creating duplicates (§9). |
+| D10 | New option = bag 1 | Yes. Autocreate through an archive-enabled template seeds the log. |
+| D11 | Roast date | A new `format = "date"` rule on `text` fields enforces `YYYY-MM-DD`, at create and at restock. |
+| D12 | Dropdown order | FIFO off the shelf: oldest first by a list of date keys on the option notes (`roast_date`, then `last_added`, then `date`), set on the template. Most recently used stays available as a per-field override. Revised after review: you pick off the shelf by days off roast, not by what you brewed last. |
 
-### A. Frontmatter flag on the option's note
+**Why the folder and not frontmatter alone.** The Obsidian REST API listing returns names only, with no mtime, so hiding options by frontmatter means reading every note on every form open, archived ones included. With a subfolder, the non-recursive listing never sees archived notes. Form-open cost then tracks what's on the shelf. Filtering needs no frontmatter reads. Shelf order (D12) does read frontmatter, but only for the handful of on-shelf notes, which is the cost the folder keeps small. `status` is there so Obsidian can show and query the state. Pour doesn't depend on it.
 
-The field declares a rule, the option's note carries the state:
+**Why a table and summary keys.** Neither Bases nor Dataview can query a Markdown table in a note body. Bases works on properties, one row per note. A frontmatter list of bags would be Dataview-queryable with `FLATTEN`, but it costs the readable table and needs a multi-line YAML writer that update mode deliberately refuses to have. The table is the history people read. The summary keys are scalars that `patch_frontmatter` can already write, and they give Bases a per-option rollup ("blends I've bought three or more times").
+
+## 4. Vault model
+
+### 4.1 Folders
+
+```
+Coffee/Beans/                      ← dynamic_select source; listed at form open
+  Frukt - Benjamin Paz.md
+  YesPlz - Homestar.md
+  archive/                         ← archived; listed only on demand
+    bluebird - Cyesha Honey.md
+    CC - Cinco de Junio.md
+```
+
+The archive folder is a child of the folder the note lives in. A template whose path routes into subfolders (`Brewers/{{category}}/{{name}}.md`) gets one archive per subfolder: `Brewers/Pour Over/archive/`. One level only. Pour never archives inside an archive.
+
+Names are unique across a folder and its archive. A note can be on the shelf or archived, never both (§10 covers what happens if hand edits break this).
+
+### 4.2 Note shape
+
+```markdown
+---
+date: 2026-04-02                  # first received; never rewritten
+name: YesPlz - Homestar
+roaster: "[[YesPlz]]"
+origin: Blend
+process: Washed
+roast_level: Medium
+status: shelf                     # mirror of the folder: shelf | archived
+roast_date: 2026-09-11            # current bag
+bag_weight_g: 340                 # current bag
+price: 22                         # current bag
+source: YesPlz web                # current bag
+bags: 2                           # rows in the log
+last_added: 2026-09-12
+last_removed: 2026-04-20
+---
+
+## Bags
+
+| added      | roast_date | bag_weight_g | price | source     | removed    |
+|------------|------------|--------------|-------|------------|------------|
+| 2026-04-02 |            | 340          |       |            | 2026-04-20 |
+| 2026-09-12 | 2026-09-11 | 340          | 22    | YesPlz web |            |
+```
+
+- **Columns.** `added`, then one column per `restock` field in config order, then `removed`. Headers are field names unless `labels` overrides them (§5).
+- **Open row.** A row with an empty `removed` cell. An option on the shelf has exactly one open row, the last one. An archived option has none.
+- **Current-bag keys.** Each `restock` field also exists as a top-level frontmatter key holding the open (or most recent) bag's value. Restock overwrites them. That's what lets `days_off_roast`, priors and future [[pour-lookup-fields]] read `roast_date` without parsing the table.
+- **Summary keys.** `bags` (row count), `last_added` and `last_removed`. Names can be changed in config.
+- **Cell values.** Pour escapes `|` in cell values as `\|` and replaces newlines with spaces. Empty means unknown.
+- **Placement.** Pour reads the first table under the log heading. Text before or after the table in that section is left alone. Templater content elsewhere in the body is never touched.
+
+## 5. Config
+
+```toml
+[templates.bean]
+path = "02 - Areas/204 - Cooking/Coffee/Beans/{{name}}.md"
+
+[templates.bean.archive]
+folder  = "archive"                                          # required
+restock = ["roast_date", "bag_weight_g", "price", "source"]  # template field names
+heading = "## Bags"                                          # optional, default "## Bags"
+labels  = { roast_date = "roast", bag_weight_g = "g", price = "$" }  # optional table headers
+order   = ["roast_date", "last_added", "date"]               # optional shelf order (D12)
+
+[templates.bean.archive.keys]   # optional; set a key to "" to stop writing it
+status       = "status"         # default "status"
+shelf        = "shelf"          # default value written on restock
+archived     = "archived"       # default value written on archive
+count        = "bags"           # default "stocked"
+last_added   = "last_added"     # default "last_added"
+last_removed = "last_removed"   # default "last_removed"
+
+[[templates.bean.fields]]
+name = "roast_date"
+field_type = "text"
+format = "date"                 # new: value must be YYYY-MM-DD (D11)
+prompt = "Roast date"
+
+[[templates.bean.fields]]
+name = "price"
+field_type = "number"
+prompt = "Price"
+
+[[templates.bean.fields]]
+name = "source"
+field_type = "text"
+prompt = "Bought from"
+```
+
+A `dynamic_select` gets archive behavior when its `create_template` names a template that has an `archive` table. No key goes on the field. Every field that shares the template agrees.
+
+`archive.order` is the shelf order. It lists frontmatter date keys, and an option sorts by the first one that holds a parseable `YYYY-MM-DD` date, oldest first. Options with none of them go last, in listing order. Absent, it defaults to `[<last_added key>, "date"]`, which is FIFO by when the option went on the shelf. For beans, `roast_date` first means the bag with the most days off roast sits at the top.
+
+The only field-level addition is an override (D12):
 
 ```toml
 [[modules.coffee.fields]]
 name = "bean"
 field_type = "dynamic_select"
-source = "Coffee/Beans"
-hide_when = { status = "finished" }   # name and shape open
+# order = "recent"   # new: "shelf" | "recent" | "listing"; bean keeps the "shelf" default
 ```
 
-The fact lives on the bean note, so Dataview can query it ("bags finished this month") and nothing moves. The cost is reading every option's frontmatter on each form open: one listing plus N note reads over the API, or N file reads on disk.
+Absent, `order` is `"shelf"` on an archive-enabled field and `"listing"` everywhere else.
 
-### B. Archive subfolder, made official
+**Validation at config load:**
 
-Keep the folder convention, but have Pour know about it. Fix #40, and have autocreate check `source/<archive>/` before creating, so a returning name revives the old note instead of duplicating it. It costs nothing at form open. Archiving means moving a file, and the "finished" state isn't queryable without a path filter.
+- `folder` is a single path segment. No `/`, `\`, `..`, or empty string.
+- Every `restock` name is a field on the same template. `restock` may be empty, in which case the log has only `added` and `removed`.
+- `restock` fields must be frontmatter-shaped: `text`, `number`, `static_select`, `toggle`. `textarea` and `composite_array` are rejected, since a table cell can't hold them.
+- `heading` starts with `#`.
+- `labels` keys must be `restock` names, `added` or `removed`. Rendered headers must be unique.
+- `keys` values must be unique and must not collide with a template field name or with `date`/`name`.
+- `format = "date"` is valid only on `text` fields.
+- `archive.order` is non-empty if present, with unique entries. Entries should be `format = "date"` fields, `date`, or the `last_added`/`last_removed` keys. Any other key warns, since Pour can only sort on values that parse as dates.
+- `order` is valid only on `static_select` and `dynamic_select`. `"recent"` works on both. `"shelf"` requires an archive-enabled `create_template`.
+- A field with a `create_template` that has `archive` must also have a `source`. Its source should be the template's folder (a mismatch warns but doesn't fail, since a templated path can route elsewhere).
 
-### C. Pour-side list
+## 6. Operations
 
-Store archived names in `~/.pour/` state. It's the cheapest to build and invisible to the vault. That's the weakness: the vault stops being the source of truth, and a second machine or the PWA host disagrees about what's archived.
+All of these are shared code in `src/data/` (or a new `src/shelf/`), called the same way by the TUI and, in v2, the server. Each one is at most **one note rewrite plus one move**.
 
-## 4. Open questions
+### 6.1 Archive
 
-1. **Which direction?** A, B, C, or A with B's revive-on-retype behavior.
-2. **Config shape.** One key/value, a list of values (`status in [finished, gifted]`), or a general predicate? Should the rule live on the field, or on the template that creates the notes, so every field sharing a `source` agrees?
-3. **Archiving from Pour.** Is there a TUI action to archive the highlighted option (writes `status: finished` with the existing `update`-mode frontmatter edit, or moves the file)? Or is archiving always done in Obsidian?
-4. **Seeing archived options.** Can you still reach an archived option, say a key that toggles them into the list, dimmed? Typing an exact archived name into an `allow_create` select should offer to un-archive rather than create a duplicate.
-5. **Cost of reads.** For direction A: is reading N notes per form open acceptable at real sizes (your bean folder today, a few hundred later)? Does the per-option read go in `state.json` keyed by mtime, or should the read wait until the dropdown opens?
-6. **Parity.** The TUI, the options endpoint and the autocreate step must agree on what's archived. Shared helper in `src/data/`, same as the #40 fix?
-7. **Priors and lookups.** Archived beans should still match in priors and resolve in [[pour-lookup-fields]]. Confirm that nothing outside the dropdown filters on archive state.
-8. **Ordering.** Once archiving thins the list, does the dropdown want a sort (recent use, `date created`) rather than listing order?
+1. The user confirms a removal date (default today, `YYYY-MM-DD`, not in the future, not before the open row's `added`).
+2. Rewrite the note (§7.2): put the date in the open row's `removed` cell. Set `status = archived` and `last_removed = <date>`.
+3. Move `<dir>/<name>.md` to `<dir>/archive/<name>.md` (§7.1).
 
-## 5. Cross-references
+With no `## Bags` section (D6), step 2 first seeds one: the heading, a header row and row 1, with `added` from the note's `date` key (blank if none) and each restock column copied from the matching top-level key. That row is then closed with the removal date. `bags = 1`.
 
-- [[field-types]] — `dynamic_select`, `allow_create`, autocreate behavior
-- [[The-3-Tier-Data-Fallback]] — listing → cache → freetext
-- [[Inline-Note-Creation]] — autocreate and `create_template`
+If step 2 fails, nothing has changed and the user sees the error. If step 3 fails, the note says archived but sits on the shelf. The user sees a warning, and the shelf screen shows the mismatch with a one-key fix (§8.3).
+
+### 6.2 Restock
+
+1. Prompt:
+   - `added`: default today.
+   - Each `restock` field, using the template field's own widget and validation. Defaults are the current top-level values (the last bag), except `format = "date"` fields, which start empty. A new bag has a new roast date.
+2. Move `<dir>/archive/<name>.md` back to `<dir>/<name>.md`.
+3. Rewrite the note: append a row (`added`, restock values, empty `removed`). Set each restock field's top-level key to the new value. Set `status = shelf`, `count += 1`, `last_added = <added>`.
+
+The move goes first because it's what the user asked for. If the rewrite fails, the option is back on the shelf without a row, and the warning says so. With no `## Bags` section, step 3 seeds it with the old bag as row 1 (`added` from `date`, `removed` blank) before appending. That leaves two rows, the first with an empty `removed`. The shelf screen shows a first row like that as "removed: unknown", not as a second open bag, because only the last row can be open.
+
+Restocking an option that's already on the shelf is allowed from the shelf screen, for buying the next bag before the last one runs out. It closes the open row with `removed = added` of the new row, then appends. No move.
+
+### 6.3 Use once
+
+Pick an archived option for this capture only. Nothing in the vault changes. The capture writes `[[<name>]]` as usual, and it resolves because the name is unique (§4.1). This covers backfilling a brew from a finished bag.
+
+### 6.4 Create (bag 1)
+
+When autocreate runs through an archive-enabled template, it builds the note as today, then adds `status = shelf`, `count = 1`, `last_added = <today>`, and a `## Bags` section with row 1 from the values it just collected. The restock fields are template fields, so autocreate already asks for them. Nothing new is prompted.
+
+Before autocreate decides a value is novel, it also checks the archive folder. A match there isn't novel. In the TUI that triggers the D7 prompt. On the server it links the existing note (§9).
+
+Ordering with `post_create_command = "templater:run"` matters. Pour writes the `## Bags` section into the initial file content, so Templater runs on a note that already has it. The bean Templater template must not emit its own `## Bags` heading. The existing `## Brew Log` table is unrelated and stays.
+
+## 7. Transport additions
+
+### 7.1 Move
+
+New `Transport::move_note(from, to)`:
+
+- **Filesystem.** Fail if `to` exists. Create the archive folder if it's missing. Then `std::fs::rename`, which is atomic on the same volume.
+- **API.** The Local REST API has no move or rename endpoint. Implement it as GET `from`, check that `to` 404s, PUT `to`, re-GET `to` and compare bytes, then DELETE `from`. This isn't atomic. A crash between PUT and DELETE leaves both copies, and the shelf screen reports that as a duplicate (§10). Whether DELETE sends the file to Obsidian's trash depends on the user's Obsidian settings.
+- **Module `base_path` roots.** These already write over the filesystem (`Transport::for_module`). No change.
+
+Wikilinks resolve by name, so moving doesn't break links and Pour doesn't rewrite any.
+
+### 7.2 Note rewrite
+
+New `Transport::rewrite_note(path, edits)`, which applies several frontmatter key sets and one table edit as a single write:
+
+- **Filesystem.** Same discipline as `patch_frontmatter`: stat, read, line-level frontmatter edits (never re-emit YAML), splice the table, re-stat, atomic replace. A changed mtime aborts with `Conflict`.
+- **API.** GET, splice, PUT, the same path append mode takes. No conditional write is available, so the race window is the GET→PUT gap. That matches append mode today.
+
+Table edits:
+
+- `append_row(cells)`: insert the line directly after the table's last row, with no blank line.
+- `set_cell(row = last, column, value)`
+- `seed(header, rows)`: insert the heading and table at the end of the body, or after the last frontmatter line if the body is empty.
+
+A table Pour can't parse fails the operation with a message naming the note. Examples: a header that doesn't match the configured columns, or rows with the wrong cell count. Pour never "repairs" a table it doesn't understand.
+
+## 8. TUI
+
+### 8.1 Dropdown
+
+On any `dynamic_select` backed by an archive-enabled template. The keys below are proposed. Confirm them against the form keymap during build, since printable characters go to type-to-filter.
+
+| Key | Action |
+|---|---|
+| `Ctrl+D` | Archive the highlighted on-shelf option. Opens the date prompt (§6.1). On success the option leaves the list and the cursor moves to the next one. |
+| `Ctrl+O` | Show or hide archived options. They appear after the on-shelf options, dimmed, with `last_removed` on the right. The archive folder is listed only when this is first pressed for the field. |
+| `Enter` on an archived option | The D7 prompt: `[r] restock  [o] use once  [esc] cancel`. `r` runs the restock form (§6.2) as an overlay, then returns to the capture with the option selected. |
+
+Typing an exact archived name into an `allow_create` select and confirming opens the same prompt instead of the inline create flow.
+
+### 8.2 Ordering
+
+**Shelf order (the default on archive-enabled fields).** On-shelf options sort oldest first by `archive.order` (§5). Each option shows its age in days on the right, dimmed: `60d` when the value came from the first key (days off roast, for beans), and `154d~` when it came from a fallback key. The `~` means "not a roast date", so a bag with a missing or legacy-format `roast_date` doesn't pass for freshly roasted. The top of the list is the bag to finish first.
+
+This reads frontmatter at form open, but only for on-shelf notes. Archived notes are never read for ordering. Over the API that's one `read_note_json` per on-shelf note, issued concurrently. On the filesystem it's one read per note through the [[ADR-007-Frontmatter-Reader]] parser. If any read fails, those options fall back to the end in listing order, and the form still opens. A shelf of 4 to 10 bags makes this a handful of reads. If it ever shows up in form-open latency, cache the parsed keys in `state.json` beside the listing, invalidated by mtime on disk and by the archive/restock operations themselves.
+
+**Recent order (`order = "recent"`).** On-shelf options sort by the last time this field picked them, newest first. Options never picked follow in listing order.
+
+**Archived options**, when shown, always sort by `last_removed` descending, whatever `order` says.
+
+Recent picks go in a new `~/.pour/cache/recent_options.json`, keyed `"<module>.<field>"` → `{ "<option>": "<RFC 3339 timestamp>" }`, and are written after a successful save. It's per machine. Captures submitted through `pour serve` record on the server host. Entries for options that no longer exist are pruned on write.
+
+### 8.3 Shelf screen
+
+Entry: `pour shelf [<template>]`. With one archive-enabled template it opens that one directly. With several and no argument, it shows a picker. A dashboard key is TBD, since `s` is taken by serve.
+
+```
+ Shelf · bean                                        4 on shelf · 4 archived
+ ─────────────────────────────────────────────────────────────────────────────
+ ON SHELF                      bags  added       age
+   Nigussie Nare                 1   2026-06-09  154d~
+   Frukt - Benjamin Paz          1   2026-08-25   77d~
+ ▸ YesPlz - Homestar             2   2026-09-12   60d
+   YesPlz - SOE Yirgacheffe      1   2026-09-22   49d~
+ ARCHIVED                      bags  removed
+   bluebird - Cyesha Honey       1   —
+   CC - Cinco de Junio           1   —
+   FRUKT - Echemo                1   —
+   ShoeBox - JKT Itende Youth    1   —
+ ─────────────────────────────────────────────────────────────────────────────
+ YesPlz - Homestar · 2 bags · 680 g · $22 · avg 18 days/bag
+   added       roast       g    $    source       removed     days
+   2026-04-02              340                    2026-04-20   18
+   2026-09-12  2026-09-11  340  22   YesPlz web                59
+ ─────────────────────────────────────────────────────────────────────────────
+ a archive · r restock · enter history · / filter · q back
+```
+
+The mockup uses your real shelf as of 2026-11-10, assuming Homestar has been restocked with roast date 2026-09-11. The other three have legacy `roast_date` values (`03/05/26`, `07.15.2026`, `9/11/2026`) that don't parse, so they fall back to `date` and carry the `~`. The archived notes predate the log, so `removed` is unknown until you fill it in.
+
+- **Lists.** On shelf in shelf order (§8.2), then archived. Same archive and restock actions as the dropdown, also as plain `a`/`r` here since there's no text input.
+- **History.** The selected option's table rows, with `days` computed (`removed − added`, or `today − added` for the open row).
+- **Per-option rollups.** Bag count, sum of every `number` restock column, and average days per closed bag.
+- **Footer rollups for the whole template.** Bags this year, totals of `number` columns, and the current shelf count.
+- **Flags** on any row where the vault disagrees with itself:
+  - a `status` mirror that doesn't match the folder
+  - an open row on an archived note, or no open row on an on-shelf note
+  - the same name in both folders
+  - an unparseable table
+
+  Each flag offers one fix where one exists, such as "set status to match folder" or "close row with date…". The same name in both folders has no automatic fix.
+
+Cost: one listing per folder plus one read per note, capped at 500 like priors. That's fine for an explicit screen and would not be fine at form open.
+
+## 9. Server and parity
+
+The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it must not undo the TUI's work:
+
+- `GET /api/v1/options/:module/:field` already excludes archived notes (non-recursive listing). It applies the same `order` as the TUI, through the same helper. The per-option age hint is v2, since the response is a list of strings today.
+- Submit autocreate checks the archive folder before treating a value as novel. An archived match links `[[<name>]]` and creates nothing. It's recorded as a use once and reported in the response's warnings (`code: "option_archived"`) so the PWA can say so later.
+- The listing and the archived-match check live in one helper, which the TUI, the options handler and the autocreate step all call. The #40 fix goes in the same place.
+
+**v2 sketch, not part of this spec's scope:** `GET /api/v1/options/:module/:field?archived=true`, plus `POST .../archive` and `POST .../restock` wrapping §6.1 and §6.2, and PWA long-press on an option. Keep the §6 functions transport-agnostic and free of TUI types so these are thin.
+
+## 10. Edge cases
+
+- **Hand moves in Obsidian.** Moving a note into or out of `archive/` by hand works. Pour trusts the folder, and the shelf screen flags the stale `status` and the missing log entry.
+- **Same name in both folders.** From a hand copy or an interrupted API move. The dropdown shows the on-shelf copy. Archive and restock refuse to act on that name and point at the shelf screen.
+- **Empty shelf.** Archiving the last on-shelf option leaves an empty list. That is a valid answer, not a cue to serve the cache. Depends on #40.
+- **Offline / cache tier.** The cache stores the on-shelf listing only. Archive and restock need a live transport. With none, the keys show "vault unavailable".
+- **No `date` key.** Lazy seed leaves `added` blank.
+- **Legacy `roast_date` values.** Anything that isn't `YYYY-MM-DD` counts as missing for shelf order, so the option sorts by its fallback key and shows `~`. The next restock writes a valid date. Pour never rewrites the old value on its own.
+- **Restock fields missing at top level** (old notes). The seed row leaves those cells blank, and restock defaults are empty.
+- **Removal before added.** Rejected at the date prompt.
+- **Template without `archive`.** Dropdown behavior is unchanged, and the archive keys do nothing (hidden from the help line).
+- **Priors and lookups.** Unaffected. Priors match on capture frontmatter, not on the option's folder. Lookups (not built) must resolve `[[name]]` across a source and its archive, which [[pour-lookup-fields]] should note.
+- **Multiple machines.** Archive state lives in the vault, so it syncs with the vault. Recent order is per machine by design. Shelf order comes from the vault, so it matches everywhere.
+
+## 11. Out of scope
+
+- PWA archive UI and endpoints (v2, §9).
+- Counting captures per bag by date range. The shelf screen doesn't read capture notes.
+- Parsing and normalizing legacy `roast_date` values. Old notes stay as written until their next restock.
+- Archiving non-templated `dynamic_select` sources (no template, no config home). Revisit if a real case shows up.
+- Multiple open bags of the same option at once.
+- A general predicate filter on `dynamic_select`.
+
+## 12. Build order
+
+1. #40: an empty listing is a valid answer. A shared options helper used by all three callers.
+2. `format = "date"` on `text` fields (TUI and server validation, `invalid_date` error code).
+3. `move_note` and `rewrite_note` on both transports, with tests for the mtime guard, the API copy-verify-delete, and table edits on fixtures taken from real bean notes.
+4. Config schema for `[templates.<n>.archive]` and validation.
+5. §6 operations, including the lazy seed. The archived-match check in autocreate (TUI and server).
+6. Dropdown keys, the D7 prompt and the restock overlay.
+7. Shelf order (`archive.order`, the age hint, the `order` key), then `order = "recent"` and `recent_options.json`.
+8. Shelf screen.
+9. Docs: [[field-types]], [[Inline-Note-Creation]], [[The-3-Tier-Data-Fallback]], [[System-Architecture-Overview]], README, and the bean Templater template note in §6.4.
+
+## 13. Open questions
+
+1. Final key choices for §8.1 and the dashboard shelf entry, checked against the keymap.
+2. Should `labels` default to something shorter than field names, or is naming them in config enough?
+3. Does archiving want an optional undo toast, given that restock already reverses it but adds a row? Current answer: no, fix it in the shelf screen.
+
+## 14. Cross-references
+
+- [[field-types]]: `dynamic_select`, `allow_create`, autocreate behavior, new `format` and `order` keys
+- [[The-3-Tier-Data-Fallback]]: listing, cache, freetext
+- [[Inline-Note-Creation]]: autocreate and `create_template`
 - [[ADR-007-Frontmatter-Reader]]
-- [[pour-habit-capture]] — the frontmatter edit an in-TUI archive action could reuse
+- [[pour-habit-capture]]: the guarded frontmatter edit that `rewrite_note` extends
+- [[pour-lookup-fields]]: `days_off_roast` from the current-bag `roast_date`
+- [[pour-review-priors]]
 - Issues: [#39](https://github.com/mads-jm/pour/issues/39) (this feature), [#40](https://github.com/mads-jm/pour/issues/40) (empty listing serves stale cache)
