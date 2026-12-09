@@ -163,7 +163,7 @@ async fn unreachable_api_falls_back_to_cache() {
         .unwrap()
         .port();
     let client = ApiClient::new(port, "fake-key".to_string()).unwrap();
-    let transport = Transport::Api(client);
+    let transport = Transport::Api(client, FsWriter::new(dir.path().to_path_buf()));
     let mut cache = Cache::load_from(dir.path().join("cache.json"));
     cache.set("Coffee/Beans", vec!["Cached Bean".into()]);
 

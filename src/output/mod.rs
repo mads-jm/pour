@@ -1,4 +1,5 @@
 pub mod frontmatter;
+pub mod note_edit;
 pub mod template;
 pub mod update;
 

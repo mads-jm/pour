@@ -266,7 +266,7 @@ pub fn format_number(n: f64) -> String {
 /// `lines().collect()` and a re-join — is what makes byte-for-byte
 /// preservation possible: untouched bytes are copied verbatim, terminators
 /// included, so a CRLF note stays CRLF.
-fn line_spans(s: &str) -> Vec<(usize, usize, usize)> {
+pub(crate) fn line_spans(s: &str) -> Vec<(usize, usize, usize)> {
     let bytes = s.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -292,7 +292,7 @@ fn line_spans(s: &str) -> Vec<(usize, usize, usize)> {
 ///
 /// The block must open on the very first line, exactly as Obsidian requires.
 /// A document whose body merely contains `---` is not a match.
-fn frontmatter_span(content: &str) -> Option<(usize, usize)> {
+pub(crate) fn frontmatter_span(content: &str) -> Option<(usize, usize)> {
     let lines = line_spans(content);
     let first = *lines.first()?;
     if &content[first.0..first.1] != "---" {
@@ -372,8 +372,9 @@ pub enum PatchOutcome {
 pub enum PatchLineError {
     /// The document has no `---` frontmatter block opening on line 1.
     NoFrontmatterBlock,
-    /// The key's current value spans more than one line — a block sequence or
-    /// a block scalar. Replacing only the `key:` line would orphan its
+    /// The key's current value spans more than one line — a block sequence, a
+    /// block scalar, a wrapped plain or quoted string, or a `[`/`{` collection
+    /// closed further down. Replacing only the `key:` line would orphan its
     /// continuation lines, so the patch aborts rather than corrupt the note.
     MultilineValue(String),
 }
@@ -393,6 +394,39 @@ impl std::fmt::Display for PatchLineError {
 }
 
 impl std::error::Error for PatchLineError {}
+
+/// Whether a YAML value opens a quote, `[` or `{` that this line doesn't close.
+fn leaves_value_open(value: &str) -> bool {
+    if !value.starts_with(['"', '\'', '[', '{']) {
+        return false;
+    }
+    let mut depth = 0usize;
+    let mut quote = None;
+    // `last` is the previous character; `token` the previous non-space one. A
+    // quote only opens at the start of a token, so the apostrophe in `[it's]`
+    // is text. A doubled `''` closes and reopens.
+    let (mut last, mut token) = (' ', ',');
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some('"'), '\\') => {
+                chars.next();
+            }
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '#') if last.is_whitespace() => break,
+            (None, '"' | '\'') if token == c || "[{,:".contains(token) => quote = Some(c),
+            (None, '[' | '{') => depth += 1,
+            (None, ']' | '}') => depth = depth.saturating_sub(1),
+            (None, _) => {}
+        }
+        last = c;
+        if !c.is_whitespace() {
+            token = c;
+        }
+    }
+    quote.is_some() || depth > 0
+}
 
 /// Replace (or insert) a single top-level frontmatter key, line-level.
 ///
@@ -424,16 +458,17 @@ pub fn patch_frontmatter_line(
             continue;
         }
 
-        // Block scalar (`key: |`, `key: >`) or a sequence/mapping opened on the
-        // following lines — either way the value is not this one line.
+        // Block scalar (`key: |`, `key: >`), a value carried on by the next
+        // line, or a quote or bracket left open — in every case the value is
+        // not this one line.
         let rest = line_value.trim();
         let opens_block = rest.starts_with('|') || rest.starts_with('>');
-        let continues = rest.is_empty()
-            && spans.get(i + 1).is_some_and(|&(ns, nce, _)| {
-                let next = &block[ns..nce];
-                next.starts_with(' ') || next.starts_with('\t') || next.starts_with('-')
-            });
-        if opens_block || continues {
+        let continues = spans[i + 1..]
+            .iter()
+            .map(|&(ns, nce, _)| &block[ns..nce])
+            .find(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+            .is_some_and(|l| l.starts_with([' ', '\t', '-']));
+        if opens_block || continues || leaves_value_open(rest) {
             return Err(PatchLineError::MultilineValue(key.to_string()));
         }
 

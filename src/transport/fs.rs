@@ -53,7 +53,7 @@ impl FsWriter {
     ///
     /// Returns the resolved `PathBuf` on success, or an `anyhow::Error`
     /// describing why the path was rejected.
-    fn resolve_path_validated(&self, relative_path: &str) -> anyhow::Result<PathBuf> {
+    pub(super) fn resolve_path_validated(&self, relative_path: &str) -> anyhow::Result<PathBuf> {
         // Reject home-dir shortcuts.
         if relative_path.starts_with('~') {
             anyhow::bail!("FS: path must not start with '~': {relative_path:?}");
@@ -444,7 +444,7 @@ impl FsWriter {
 
     /// Write `content` over `relative_path`, but only if its mtime still equals
     /// `expected_mtime`.
-    fn guarded_atomic_write(
+    pub(super) fn guarded_atomic_write(
         &self,
         relative_path: &str,
         expected_mtime: SystemTime,
@@ -540,7 +540,9 @@ impl FsWriter {
 }
 
 /// The modification time of `path`, as the mtime guard's comparison token.
-fn file_mtime(path: &std::path::Path) -> std::result::Result<SystemTime, TransportPatchError> {
+pub(super) fn file_mtime(
+    path: &std::path::Path,
+) -> std::result::Result<SystemTime, TransportPatchError> {
     std::fs::metadata(path)
         .and_then(|m| m.modified())
         .map_err(|e| {

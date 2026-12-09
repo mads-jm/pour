@@ -912,7 +912,7 @@ async fn handle_create_from_template(
 }
 
 /// Save configure state to disk and reload the config in memory.
-async fn handle_save(app: &mut App) {
+pub async fn handle_save(app: &mut App) {
     let state = match &app.configure_state {
         Some(s) => s,
         None => return,

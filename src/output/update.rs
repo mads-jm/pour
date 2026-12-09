@@ -169,9 +169,9 @@ impl UpdateOutcome {
 /// of the existing note at the resolved `path`.
 ///
 /// `fallback_root` is the filesystem root this module's notes live under —
-/// `module.base_path` if it overrides, otherwise the vault's. It exists because
-/// `Transport::Api` carries no vault path of its own, so the API path has no
-/// `FsWriter` to degrade *to* without being handed one (spec §2.1).
+/// `module.base_path` if it overrides, otherwise the vault's. It is what the API
+/// path degrades *to* (spec §2.1); the vault folder `Transport::Api` carries is
+/// only for moving notes.
 ///
 /// `now` is passed explicitly so `captured_at`-derived timestamps from the
 /// server thread through, exactly as `write_create`/`write_append` do.
