@@ -4,13 +4,13 @@ tags:
   - release
   - v1
 date created: Tuesday, December 8th 2026
-date modified: Tuesday, December 8th 2026
+date modified: Wednesday, December 9th 2026
 status: active
 ---
 
 # V1.2.0 Release Plan
 
-v1.2.0 ships what is already on `main` (the priors panel, the completion sound, and the fixes since v1.1.0) plus eight open bugs. No new features go in. The [v1.2.0 milestone](https://github.com/mads-jm/pour/milestone/1) lists the bugs, and this doc groups them into cycles.
+v1.2.0 ships what is already on `main` (the priors panel, the completion sound, and the fixes since v1.1.0) plus the open bugs on the milestone: the eight it started with, and five more (#53 to #57) that the cycle reviews turned up on 2026-12-09. They get fixed before the release too. No new features go in. The [v1.2.0 milestone](https://github.com/mads-jm/pour/milestone/1) lists the bugs, and this doc groups them into cycles.
 
 ## How the Work Lands
 
@@ -36,9 +36,12 @@ __Merge it with a merge commit, not a squash.__ Recent PRs were squashed, but sq
 | 2 | Priors corpus and empty panels | #36, then #35 | `src/priors/` | medium |
 | 3 | Serve fixes | #33, #38 | `src/tui/loop_.rs`, `src/server/handlers/submit/` | small |
 | 4 | Form overlays and table keys | #22, #37 | `src/tui/form/` | small |
-| 5 | Release | none | docs, `Cargo.toml` | small |
+| 5 | Path specifiers | #54, #57 | `src/output/template.rs`, `src/priors/folder.rs`, `src/transport/api.rs` | small |
+| 6 | Dropdown scroll and preset marker | #53, #56 | `src/tui/form/` | small |
+| 7 | Serve drain | #55 | `src/server/` | small |
+| 8 | Release | none | docs, `Cargo.toml` | small |
 
-This keeps the milestone's order except that #38 moves up to sit with #33. Cycles 1 to 4 touch different code, so they can run in parallel. Cycle 1 goes first because it is the only one where Pour loses something the user typed.
+This keeps the milestone's order except that #38 moves up to sit with #33. Cycles 1 to 4 touch different code, so they can run in parallel, and so can 5 to 7. Cycle 1 goes first because it is the only one where Pour loses something the user typed.
 
 ### 1. Queued-capture Edits (#47, #48)
 
@@ -46,18 +49,18 @@ Both bugs are in the same two functions, `editQueueRecord` and `handleSubmit` in
 
 The cycle's brief holds the scope.
 
-- [ ] Editing a queued capture offline leaves one record, holding the edit
-- [ ] The edit is what reaches the vault
-- [ ] Editing shows the composite rows, and saving keeps them
-- [ ] Saving an edit keeps the original `captured_at`
+- [x] Editing a queued capture offline leaves one record, holding the edit
+- [x] The edit is what reaches the vault
+- [x] Editing shows the composite rows, and saving keeps them
+- [x] Saving an edit keeps the original `captured_at`
 
 ### 2. Priors Corpus and Empty Panels (#36, #35)
 
 #36 goes first. #35 makes dated folders work, and the default `me` and `todo` modules have dated folders and body-only fields. With #35 alone, they go from no panel to a blank one.
 
-- [ ] #36: a module with no frontmatter field to show gets no zero-config panel
-- [ ] #35: a module with `%Y` or `{{field}}` in its folder finds its earlier captures, over both transports
-- [ ] The 500-note cap holds across subfolders
+- [x] #36: a module with no frontmatter field to show gets no zero-config panel
+- [x] #35: a module with `%Y` or `{{field}}` in its folder finds its earlier captures, over both transports
+- [x] The 500-note cap holds across subfolders
 
 Settle these when scoping:
 
@@ -67,9 +70,9 @@ Settle these when scoping:
 
 ### 3. Serve Fixes (#33, #38)
 
-- [ ] #33: the server started with `s` runs until Ctrl+C, and only the drain after that is capped at 5 s
-- [ ] #33: a test keeps the server up longer than the drain limit before signalling shutdown
-- [ ] #38: the `Location` header names `/api/v1/captures/{history_id}`, and a test follows it to a 200
+- [x] #33: the server started with `s` runs until Ctrl+C, and only the drain after that is capped at 5 s
+- [x] #33: a test keeps the server up longer than the drain limit before signalling shutdown
+- [x] #38: the `Location` header names `/api/v1/captures/{history_id}`, and a test follows it to a 200
 
 Two comments in the `Action::Serve` arm say that if the Ctrl+C handler fails to install, the 5 s timeout ends the server. Fixing #33 removes that fallback. The sender is dropped in that case, which resolves the shutdown future, so the server should stop on its own. Check it rather than trust the comment.
 
@@ -77,18 +80,40 @@ Two comments in the `Action::Serve` arm say that if the Ctrl+C handler fails to 
 
 ### 4. Form Overlays and Table Keys (#22, #37)
 
-- [ ] #22: the select dropdown and the table editor open directly below their field when a two-row item sits above it
-- [ ] #22: an `allow_create` dropdown doesn't cover its own search field
-- [ ] #37: `s`, `l` and `p` type into a cell
-- [ ] #37: the preset keys still work, under new bindings
+- [x] #22: the select dropdown and the table editor open directly below their field when a two-row item sits above it
+- [x] #22: an `allow_create` dropdown doesn't cover its own search field
+- [x] #37: `s`, `l` and `p` type into a cell
+- [x] #37: the preset keys still work, under new bindings
 
-Recommended for #37: `Ctrl+S`, `Ctrl+L` and `Ctrl+P`. Cells have no separate edit mode, so there is no state where a bare letter is safe to take. The form's own `Ctrl+S` already ignores an open table.
+Shipped for #37: `Ctrl+S`, `Ctrl+L` and `Ctrl+P` inside the open editor, and bare `s`, `l` and `p` on the table's own row with the editor closed, because zellij and IDE terminals can take Ctrl chords. #22 also grew a fix for overlays near the bottom of the form: they now move up and draw in full above their field.
+
+The original recommendation was `Ctrl+S`, `Ctrl+L` and `Ctrl+P` alone. Cells have no separate edit mode, so there is no state where a bare letter is safe to take. The form's own `Ctrl+S` already ignores an open table.
 
 #22 also has to land before step 6 of [[pour-option-archive]], which is v1.3.0 work on the same dropdown.
 
-### 5. Release
+### 5. Path Specifiers (#54, #57)
 
-Docs and version bump, on `1-2-staging`, after cycles 1 to 4.
+Both are in the strftime handling that `src/output/template.rs` and `src/priors/folder.rs` each carry a copy of.
+
+- [ ] #54: a path with `%%`, `%:q` or `%.q` writes or fails cleanly instead of panicking
+- [ ] #57: `{{date}}` and `{{time}}` folder tokens match only their own shapes
+- [ ] #57: one specifier table, or a test that keeps the two in step
+- [ ] #57: the priors walk skips hidden folders over the API, as it does on the filesystem
+
+### 6. Dropdown Scroll and Preset Marker (#53, #56)
+
+- [ ] #53: the select dropdown keeps the selected option on screen, and the ▲/▼ hints follow it
+- [ ] #56: `preset: <name>` no longer names a preset the rows have moved away from
+
+Keep #53 to rendering. Step 6 of [[pour-option-archive]] changes the dropdown's keys on `1-3-staging`.
+
+### 7. Serve Drain (#55)
+
+- [ ] #55: nothing writes to the vault after the "forced exit" warning, or the warning says a request may still finish
+
+### 8. Release
+
+Docs and version bump, on `1-2-staging`, after cycles 1 to 7.
 
 - [ ] `CHANGELOG.md`: `[Unreleased]` becomes `[1.2.0]` with a date and title
 - [ ] `Cargo.toml` and `Cargo.lock`: `1.1.0` to `1.2.0`
@@ -118,6 +143,7 @@ The publish job signs in with the `RELEASE` secret, set on 2026-04-22. If that t
 | Where | Issues |
 |---|---|
 | v1.3.0: Option archive | #39 |
+| No milestone | #51 (an edit saved while its original is in flight) |
 | Text entry | #24, #23, #25, #21 |
 | Priors on the phone | #13, #15, #12, #29 |
 | Someday | #8, #9, #10, #14, #16, #26, #31 |
