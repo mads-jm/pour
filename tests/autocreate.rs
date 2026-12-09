@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use pour::autocreate::{
-    build_note_content, build_templated_note_content, format_accepts, invalid_template_fields,
-    is_existing_option, is_iso_date, note_vault_path, resolve_template_path, sanitize_filename,
+    build_note_content, build_templated_note_content, create_new_note, format_accepts,
+    invalid_path_fields, invalid_template_fields, is_existing_option, is_iso_date, note_vault_path,
+    resolve_template_path, sanitize_filename,
 };
 use pour::config::{
     FieldConfig, FieldFormat, FieldType, ModuleConfig, TemplateConfig, TemplateFieldConfig,
@@ -609,38 +610,76 @@ fn templated_content_field_ordering() {
 
 // ── resolve_template_path tests ────────────────────────────────────────────
 
+/// A `brewer` template at `path`, with a `category` select and a `brand` text
+/// field that defaults to "Hario".
+fn path_template(path: &str) -> TemplateConfig {
+    let field = |name: &str, field_type, default: Option<&str>| TemplateFieldConfig {
+        name: name.to_string(),
+        field_type,
+        prompt: name.to_string(),
+        options: None,
+        default: default.map(str::to_string),
+        allow_create: None,
+        format: None,
+    };
+    TemplateConfig {
+        path: path.to_string(),
+        fields: vec![
+            field("category", TemplateFieldType::StaticSelect, None),
+            field("brand", TemplateFieldType::Text, Some("Hario")),
+        ],
+    }
+}
+
+fn values(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+fn resolve(path: &str, name: &str, now: chrono::DateTime<chrono::Local>) -> Option<String> {
+    resolve_template_path(&path_template(path), name, &HashMap::new(), now)
+}
+
+fn resolve_with(path: &str, name: &str, pairs: &[(&str, &str)]) -> Option<String> {
+    resolve_template_path(
+        &path_template(path),
+        name,
+        &values(pairs),
+        chrono::Local::now(),
+    )
+}
+
 #[test]
 fn resolve_path_basic_substitution() {
-    let result = resolve_template_path("Beans/{{name}}.md", "Ethiopia Guji", chrono::Local::now());
+    let result = resolve("Beans/{{name}}.md", "Ethiopia Guji", chrono::Local::now());
     assert_eq!(result, Some("Beans/Ethiopia Guji.md".to_string()));
 }
 
 #[test]
 fn resolve_path_sanitization_applied() {
-    let result = resolve_template_path("Beans/{{name}}.md", "foo:bar", chrono::Local::now());
+    let result = resolve("Beans/{{name}}.md", "foo:bar", chrono::Local::now());
     assert_eq!(result, Some("Beans/foo-bar.md".to_string()));
 }
 
 #[test]
 fn resolve_path_sanitization_failure_returns_none() {
     assert_eq!(
-        resolve_template_path("Beans/{{name}}.md", "CON", chrono::Local::now()),
+        resolve("Beans/{{name}}.md", "CON", chrono::Local::now()),
         None
     );
 }
 
 #[test]
 fn resolve_path_empty_name_returns_none() {
-    assert_eq!(
-        resolve_template_path("Beans/{{name}}.md", "", chrono::Local::now()),
-        None
-    );
+    assert_eq!(resolve("Beans/{{name}}.md", "", chrono::Local::now()), None);
 }
 
 #[test]
 fn resolve_path_strftime_expansion() {
     let now = chrono::Local::now();
-    let result = resolve_template_path("Beans/%Y/{{name}}.md", "Test", now).unwrap();
+    let result = resolve("Beans/%Y/{{name}}.md", "Test", now).unwrap();
     let year = now.format("%Y").to_string();
     assert!(
         result.contains(&year),
@@ -650,21 +689,118 @@ fn resolve_path_strftime_expansion() {
 
 #[test]
 fn resolve_path_multiple_name_placeholders() {
-    let result =
-        resolve_template_path("{{name}}/{{name}}.md", "Test", chrono::Local::now()).unwrap();
+    let result = resolve("{{name}}/{{name}}.md", "Test", chrono::Local::now()).unwrap();
     assert_eq!(result, "Test/Test.md");
 }
 
 #[test]
 fn resolve_path_percent_in_name_not_expanded_as_strftime() {
     // A user typing "Ethiopia %Y Blend" should NOT have %Y expanded to the year
-    let result = resolve_template_path(
+    let result = resolve(
         "Beans/{{name}}.md",
         "Ethiopia %Y Blend",
         chrono::Local::now(),
     )
     .unwrap();
     assert_eq!(result, "Beans/Ethiopia %Y Blend.md");
+}
+
+#[test]
+fn resolve_path_substitutes_a_field_token() {
+    assert_eq!(
+        resolve_with(
+            "Brewers/{{category}}/{{name}}.md",
+            "V60",
+            &[("category", "Pour Over")]
+        ),
+        Some("Brewers/Pour Over/V60.md".to_string())
+    );
+}
+
+#[test]
+fn resolve_path_falls_back_to_the_field_default() {
+    for pairs in [&[][..], &[("brand", "")], &[("brand", "  ")]] {
+        assert_eq!(
+            resolve_with("Brewers/{{brand}}/{{name}}.md", "V60", pairs),
+            Some("Brewers/Hario/V60.md".to_string()),
+            "{pairs:?}"
+        );
+    }
+}
+
+#[test]
+fn resolve_path_sanitizes_field_values_into_one_segment() {
+    assert_eq!(
+        resolve_with(
+            "B/{{category}}/{{name}}.md",
+            "V60",
+            &[("category", "a/b\\c")]
+        ),
+        Some("B/a-b-c/V60.md".to_string())
+    );
+}
+
+#[test]
+fn resolve_path_refuses_a_field_value_it_cannot_use() {
+    for bad in ["", " ", ".", "..", ".obsidian", "/", "CON"] {
+        let pairs = &[("category", bad)];
+        assert_eq!(
+            resolve_with("B/{{category}}/{{name}}.md", "V60", pairs),
+            None,
+            "{bad:?}"
+        );
+        let template = path_template("B/{{category}}/{{name}}.md");
+        let names: Vec<&str> = invalid_path_fields(&template, &values(pairs))
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        assert_eq!(names, ["category"], "{bad:?}");
+    }
+}
+
+#[test]
+fn resolve_path_refuses_a_name_that_climbs_out_of_the_folder() {
+    assert_eq!(resolve_with("B/{{name}}/{{name}}.md", "..", &[]), None);
+}
+
+#[test]
+fn resolve_path_does_not_expand_tokens_inside_values() {
+    assert_eq!(
+        resolve_with(
+            "B/{{category}}/{{name}}.md",
+            "{{category}}",
+            &[("category", "{{name}} %Y")]
+        ),
+        Some("B/{{name}} %Y/{{category}}.md".to_string())
+    );
+}
+
+#[test]
+fn invalid_path_fields_ignores_fields_the_path_does_not_use() {
+    let template = path_template("Brewers/{{name}}.md");
+    assert!(invalid_path_fields(&template, &HashMap::new()).is_empty());
+}
+
+#[tokio::test]
+async fn create_new_note_never_replaces_an_existing_note() {
+    let dir = tempdir().unwrap();
+    let transport = Transport::Fs(FsWriter::new(dir.path().to_path_buf()));
+
+    create_new_note(&transport, "B/Immersion/AeroPress.md", "first")
+        .await
+        .unwrap();
+    let err = create_new_note(&transport, "B/Immersion/AeroPress.md", "second")
+        .await
+        .unwrap_err();
+
+    // This wording comes from the read, before any write: the API transport's
+    // create_file would overwrite.
+    assert_eq!(
+        err.to_string(),
+        "a note already exists at B/Immersion/AeroPress.md"
+    );
+    let on_disk = std::fs::read_to_string(dir.path().join("B/Immersion/AeroPress.md")).unwrap();
+    assert_eq!(on_disk, "first");
 }
 
 // ── format = "date" helpers ─────────────────────────────────────────────────

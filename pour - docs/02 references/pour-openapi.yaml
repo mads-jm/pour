@@ -449,8 +449,10 @@ paths:
             `Idempotency-Key` that is not 1–256 ASCII printable characters.
             Per-field `details.fields[].code` is one of `required`,
             `invalid_number`, `invalid_toggle`, `invalid_counter`,
-            `invalid_date`, or `auto_create_input_required`. An `invalid_date`
-            entry also carries `template_field` and `message`. Values for
+            `invalid_date`, `invalid_path_value`, or
+            `auto_create_input_required`. An `invalid_date` or
+            `invalid_path_value` entry also carries `template_field` and
+            `message`. Values for
             fields the module does not define, or that `show_when` hides, are
             dropped, not rejected.
           content:

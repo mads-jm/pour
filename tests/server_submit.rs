@@ -1223,6 +1223,114 @@ async fn submit_invalid_template_date_rejects_even_for_an_existing_value() {
     assert!(!tmp.path().join("Brew/note.md").exists());
 }
 
+/// A `brewer` template whose path routes new notes by its `category` field.
+fn autocreate_routed_config(base_path: &str) -> pour::config::Config {
+    let toml = format!(
+        r#"
+config_version = "0.3.0"
+[vault]
+base_path = "{base_path}"
+
+[templates.brewer]
+path = "Brewers/{{{{category}}}}/{{{{name}}}}.md"
+
+[[templates.brewer.fields]]
+name = "category"
+field_type = "static_select"
+prompt = "Brewer category"
+options = ["Pour Over", "Immersion"]
+
+[modules.brew]
+mode = "create"
+path = "Brew/note.md"
+
+[[modules.brew.fields]]
+name = "brewer"
+field_type = "dynamic_select"
+prompt = "Brewer"
+source = "Brewers/Pour Over"
+allow_create = true
+create_template = "brewer"
+"#
+    );
+    pour::config::Config::from_toml(&toml).expect("autocreate routed config")
+}
+
+async fn submit_routed(
+    tmp: &tempfile::TempDir,
+    brewer: &str,
+    category: &str,
+) -> (StatusCode, serde_json::Value) {
+    let state = make_state(autocreate_routed_config(&fwd(tmp.path())), tmp.path());
+    let req = json_request(
+        "brew",
+        Some("test-token"),
+        json!({
+            "field_values": { "brewer": brewer },
+            "auto_create_inputs": { "brewer": { "category": category } }
+        }),
+    );
+    let resp = make_router(state).oneshot(req).await.unwrap();
+    let status = resp.status();
+    (status, body_json(resp.into_body()).await)
+}
+
+/// #34: the folder was literally named `{{category}}`.
+#[tokio::test]
+async fn submit_routes_a_templated_note_by_its_field_value() {
+    let _home = StateHome::new().await;
+    let tmp = tempfile::tempdir().unwrap();
+
+    let (status, json) = submit_routed(&tmp, "Kalita", "Pour Over").await;
+    assert_eq!(status, StatusCode::CREATED, "{json}");
+    assert_eq!(
+        json["auto_created"][0]["vault_path"],
+        "Brewers/Pour Over/Kalita.md"
+    );
+    assert!(tmp.path().join("Brewers/Pour Over/Kalita.md").exists());
+    assert!(!tmp.path().join("Brewers/{{category}}").exists());
+}
+
+#[tokio::test]
+async fn submit_rejects_a_path_value_it_cannot_use_and_writes_nothing() {
+    let _home = StateHome::new().await;
+    let tmp = tempfile::tempdir().unwrap();
+
+    for bad in ["", "..", ".obsidian"] {
+        let (status, json) = submit_routed(&tmp, "Kalita", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}: {json}");
+        let fields = json["error"]["details"]["fields"].as_array().unwrap();
+        assert_eq!(fields.len(), 1, "{bad:?}: {json}");
+        assert_eq!(fields[0]["field"], "brewer");
+        assert_eq!(fields[0]["code"], "invalid_path_value");
+        assert_eq!(fields[0]["template_field"], "category");
+        assert_eq!(fields[0]["value"], bad);
+        // Same wording as the TUI sub-form (tui_form.rs).
+        assert_eq!(
+            fields[0]["message"],
+            "Brewer category: enter a value that can name a folder or file"
+        );
+    }
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+}
+
+/// The value is novel to the field's `source`, but the template routes it to a
+/// folder that already has a note by that name.
+#[tokio::test]
+async fn submit_does_not_replace_a_note_in_the_routed_folder() {
+    let _home = StateHome::new().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let existing = tmp.path().join("Brewers/Immersion/AeroPress.md");
+    std::fs::create_dir_all(existing.parent().unwrap()).unwrap();
+    std::fs::write(&existing, "mine").unwrap();
+
+    let (status, json) = submit_routed(&tmp, "AeroPress", "Immersion").await;
+
+    assert_eq!(status, StatusCode::CREATED, "the capture saves: {json}");
+    assert_eq!(json["warnings"][0]["code"], "autocreate_failed", "{json}");
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "mine");
+}
+
 /// Auto-create failure: transport write fails → still returns 201 with warning.
 #[tokio::test]
 async fn submit_auto_create_failure_populates_warnings_and_still_returns_201() {

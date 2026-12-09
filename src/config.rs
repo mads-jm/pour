@@ -3268,6 +3268,17 @@ impl Config {
                     ));
                 }
 
+                // Every other token must be one of the template's own fields.
+                // Anything else has no value, and would end up in the path as
+                // a folder literally named `{{token}}`.
+                for token in crate::autocreate::path_tokens(&template.path) {
+                    if token != "name" && !template.fields.iter().any(|f| f.name == token) {
+                        errors.push(format!(
+                            "template '{name}': path token '{{{{{token}}}}}' is neither {{{{name}}}} nor one of the template's fields"
+                        ));
+                    }
+                }
+
                 // Template path must be vault-relative
                 Self::validate_vault_relative_path(
                     &template.path,

@@ -109,8 +109,9 @@ pub(super) async fn run(ctx: &mut SubmitContext, state: &AppState) -> Result<(),
                     };
 
                     let vault_path = match crate::autocreate::resolve_template_path(
-                        &template.path,
+                        template,
                         &value,
+                        inputs,
                         ctx.now_local,
                     ) {
                         Some(p) => p,
@@ -118,7 +119,7 @@ pub(super) async fn run(ctx: &mut SubmitContext, state: &AppState) -> Result<(),
                             ctx.warnings.push(SubmitWarningDto {
                                 code: "autocreate_failed",
                                 field: Some(field.name.clone()),
-                                message: "failed to sanitize filename".to_string(),
+                                message: "failed to build the note's path".to_string(),
                             });
                             continue;
                         }
@@ -128,7 +129,13 @@ pub(super) async fn run(ctx: &mut SubmitContext, state: &AppState) -> Result<(),
                         template, &value, inputs, &today,
                     );
 
-                    match state.transport.create_file(&vault_path, &content).await {
+                    match crate::autocreate::create_new_note(
+                        &state.transport,
+                        &vault_path,
+                        &content,
+                    )
+                    .await
+                    {
                         Ok(()) => {
                             let mut cached = cache.get(source).unwrap_or_default();
                             if !crate::autocreate::is_existing_option(&stem, &cached) {

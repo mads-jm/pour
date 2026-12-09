@@ -779,18 +779,22 @@ async fn handle_create_from_template(
     let today = now_local.format("%Y-%m-%d").to_string();
 
     // Resolve the vault path from the template pattern
-    let vault_path =
-        match crate::autocreate::resolve_template_path(&template.path, note_name, now_local) {
-            Some(p) => p,
-            None => {
-                if let Some(ref mut fs) = app.form_state
-                    && let Some(ref mut sf) = fs.sub_form
-                {
-                    sf.error_message = Some(format!("failed to resolve path for '{note_name}'"));
-                }
-                return;
+    let vault_path = match crate::autocreate::resolve_template_path(
+        template,
+        note_name,
+        sub_form_values,
+        now_local,
+    ) {
+        Some(p) => p,
+        None => {
+            if let Some(ref mut fs) = app.form_state
+                && let Some(ref mut sf) = fs.sub_form
+            {
+                sf.error_message = Some(format!("failed to resolve path for '{note_name}'"));
             }
-        };
+            return;
+        }
+    };
 
     // Build note content from template + sub-form values
     let content = crate::autocreate::build_templated_note_content(
@@ -838,7 +842,7 @@ async fn handle_create_from_template(
     let template_name_owned = template_name.to_string();
 
     // Write via transport (best-effort)
-    match app.transport.create_file(&vault_path, &content).await {
+    match crate::autocreate::create_new_note(&app.transport, &vault_path, &content).await {
         Ok(()) => {
             // Fire post-creation command hook (best-effort). The note was already
             // created, so a hook failure does not block the user — swallow silently.
