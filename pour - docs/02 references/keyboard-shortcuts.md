@@ -36,7 +36,7 @@ The main screen reached by running `pour` with no arguments.
 | `n` | Add a new module |
 | `r` | Refresh transport (re-probe API connection). Only shown in the footer when not on the API, but works either way |
 | `o` | Open vault in Obsidian (fires `obsidian://` URL) |
-| `s` | Serve the PWA. The TUI suspends and the server runs in the terminal on port 8421; `Ctrl+C` stops it and returns to the dashboard |
+| `s` | Serve the PWA. The TUI suspends and the server runs in the terminal on port 8421 until you press `Ctrl+C`. With no request open, the dashboard comes back at once. A request still open 5 s after `Ctrl+C` is stopped, and the dashboard comes back with a warning that a capture sent just before may already be saved |
 | `q` | Quit |
 | `?` | Toggle help overlay |
 | `Ctrl+Up` | Move selected module up in dashboard order |
@@ -44,7 +44,7 @@ The main screen reached by running `pour` with no arguments.
 
 ### Path Warnings Overlay
 
-Shown at startup when a module path has problems, or after `s` fails to bind the port. It takes every key until dismissed.
+Shown at startup when a module path has problems. It also shows after `s` when the port is in use, the bind fails, the server stops on an error, a request is still open at the 5 s drain limit, or the Ctrl+C handler can't be installed. It takes every key until dismissed.
 
 | Key | Action |
 |-----|--------|
@@ -66,7 +66,7 @@ Reached by launching a module from the dashboard or via `pour <module>`. The for
 | `Shift+Tab` | Move to previous row |
 | `Enter` | Text, number, toggle and counter fields: advance to next row. Select, textarea and composite fields: open their overlay. Submit row: submit |
 | `Esc` | Steps back one level: clears a select search, else closes an open dropdown, textarea editor or table, else clears the field's value, else returns to the dashboard. On the preset row or submit row it returns to the dashboard |
-| `Ctrl+R` | Collapse or expand the priors panel. Any module can show it: without a `[modules.<name>.priors]` block, pour uses a zero-config default. View only; never changes values |
+| `Ctrl+R` | Collapse or expand the priors panel. A module with a `[modules.<name>.priors]` block shows it. A `create` or `update` module without one gets a zero-config panel when its default `show` keeps a frontmatter field. An `append` module needs the block. View only; never changes values |
 
 Moving between rows with `Up`, `Down`, `Tab` or `Shift+Tab` closes any open dropdown, textarea editor or table.
 
@@ -124,7 +124,7 @@ Other characters are ignored on a toggle.
 | Key | Action |
 |-----|--------|
 | `Enter` | Toggle dropdown open/closed |
-| `Up` / `Down` | Cycle options while open. The highlighted option becomes the value right away |
+| `Up` / `Down` | Cycle options while open. The highlighted option becomes the value right away. The list scrolls to keep the highlighted option in view, with `▲`/`▼` at its right when options are hidden |
 | `Left` / `Right` | Cycle options inline when dropdown is closed |
 | `Esc` | Close dropdown |
 | Printable characters | Filter options and open the dropdown (`static_select` or `dynamic_select` with `allow_create = true`) |
@@ -147,10 +147,25 @@ Opens when `Enter` creates a new value on a select field that has `create_templa
 
 ### Composite Array Fields (Table Overlay)
 
+The table's per-field presets have two ways in. On the table's own row with the editor closed, bare `s`, `l` and `p` act on them without opening the editor (footer hint: `s save rows  l load  p cycle`). Inside the editor, where letters type into cells, the same actions are `Ctrl+S`, `Ctrl+L` and `Ctrl+P` (hint line: `^S save  ^L load  ^P cycle`). Bare letters come first because some terminals and multiplexers take Ctrl chords before pour sees them: stock zellij takes `Ctrl+P` and `Ctrl+S`.
+
+On the table's row, editor closed:
+
 | Key | Action |
 |-----|--------|
 | `Enter` | Open table editor overlay |
-| Printable characters | Type into the current cell (`number` columns accept only digits, `.` and `-`; `s`, `l` and `p` are taken by the preset keys below) |
+| `s` | Save the current rows as a per-field preset (name prompt appears) |
+| `l` | Open the per-field preset picker |
+| `p` | Quick-cycle to the next saved per-field preset |
+| `Ctrl+S` / `Ctrl+P` | Form-level meaning, as on any row: save the form as a preset, open the `preset_axes` picker. `Ctrl+L` does nothing here |
+
+The row shows what a key did after its value: a status such as `nothing to save`, `no presets saved for this field`, `saved preset "<name>"`, `preset deleted` or `preset shape adjusted to current schema`, or `from preset: <name>` once you load or save a preset. That names the preset the rows were loaded from or last saved as, and it stays after you edit the rows, so it doesn't mean they still match. Any key clears a status message.
+
+In the editor:
+
+| Key | Action |
+|-----|--------|
+| Printable characters | Type into the current cell, `s`, `l` and `p` included (`number` columns accept only digits, `.` and `-`) |
 | `Backspace` | Delete character before cursor in the cell |
 | `Up` / `Down` | Move between rows |
 | `Left` / `Right` | Move cursor in the cell; on a `static_select` column, cycle options |
@@ -159,14 +174,14 @@ Opens when `Enter` creates a new value on a select field that has `create_templa
 | `Shift+Tab` | Go back one cell |
 | `Enter` (in table) | Insert a new row below the current one |
 | `Delete` | Delete current row |
-| `s` | Save current rows as a per-field preset |
-| `l` | Open the per-field preset picker |
-| `p` | Quick-cycle to the next saved per-field preset |
+| `Ctrl+S` | Save current rows as a per-field preset |
+| `Ctrl+L` | Open the per-field preset picker |
+| `Ctrl+P` | Quick-cycle to the next saved per-field preset |
 | `Esc` | Close table overlay |
 
 ### Per-field Preset Picker (Composite Overlay)
 
-Appears when `l` is pressed inside a composite_array editor with at least one saved preset.
+Appears when `Ctrl+L` is pressed inside a composite_array editor, or `l` on the table's row with the editor closed, and the field has at least one saved preset. It works the same either way, and closing it leaves the editor open or closed as it was.
 
 | Key | Action |
 |-----|--------|
@@ -182,10 +197,10 @@ Appears when `l` is pressed inside a composite_array editor with at least one sa
 | `Left` / `Right` | Cycle through saved presets (and `<none>`). Only when the module has no `preset_axes` |
 | `Ctrl+Left` | Reorder selected preset backward |
 | `Ctrl+Right` | Reorder selected preset forward |
-| `s` (on preset row or submit row) | Save current form values as preset (name prompt appears) |
-| `Ctrl+S` (any field, unless a textarea editor or table is open) | Save current form values as preset |
+| `s` (on preset row or submit row) | Save current form values as preset (name prompt appears). On a table's row, bare `s` saves the table's rows instead (see Composite Array Fields) |
+| `Ctrl+S` (any row, a table's row included, unless a textarea editor or table is open) | Save current form values as preset |
 | `d` (on preset row, real preset selected) | Delete selected preset (y/n confirmation) |
-| `p` (on preset row) / `Ctrl+P` | Open the preset picker. Only when the module has `preset_axes` |
+| `p` (on preset row) / `Ctrl+P` (any row, a table's row included, unless a textarea editor or table is open) | Open the preset picker. Only when the module has `preset_axes`. On a table's row, bare `p` cycles the table's presets instead |
 
 ### Preset Picker (`preset_axes`)
 

@@ -4,34 +4,38 @@ Pour is a terminal-native TUI capture tool written in Rust that writes structure
 
 ## Branching Strategy
 
-Pour uses a three-tier branch model:
+Each release gets its own staging branch, cut from `main` and named for the version: `1-2-staging` for v1.2.0.
 
 ```
-main          Stable releases only. Tagged with semver (v0.2.0, v0.3.0).
- ^            PRs from dev after release validation.
+main            Released code. A release reaches it only through its PR.
+ ^              One PR per release, merged with a merge commit.
  |
-dev           Integration branch. All feature work merges here first.
- ^            PRs from nightly/feature branches after review.
+1-2-staging     Everything going into v1.2.0.
+ ^              Each change merges back with a merge commit.
  |
-nightly       Active development. Daily work, experiments, WIP.
-              Feature branches fork from here.
+<change>        One branch per change, cut from the staging branch.
 ```
 
 ### Rules
 
-- **`main`** is always release-ready. Only `dev -> main` PRs are merged here, after all CI passes and the changelog is updated. Never force-push to `main`.
-- **`dev`** is the integration target. Feature branches and `nightly` merge here via PR. Must pass `cargo test`, `cargo clippy`, and `cargo fmt -- --check` before merge.
-- **`nightly`** is the daily working branch. Commits here can be rough. Rebase onto `dev` before opening a PR.
-- **Feature branches** fork from `nightly` (or `dev` for isolated fixes). Name them descriptively: `fix/strftime-injection`, `feat/history-pruning`, `docs/keybinding-reference`.
+- **`main`** holds released code, and a release reaches it only through its release PR. Never force-push to `main`.
+- **The staging branch** collects every change for its release. Merge each change into it with a merge commit (`git merge --no-ff <branch>`), so each one stays a separate, revertable unit.
+- **Change branches** fork from the current staging branch, not from `main`.
+- **One PR per release** takes the staging branch to `main`. Open it as a draft as soon as the first change lands: CI runs on pull requests and on pushes to `main`, so pushing the staging branch alone runs nothing. Merge it with a merge commit, which keeps every change as its own commit, so `git bisect` can still split the release.
+- **The version bump rides in the release PR.** Merging that PR is releasing. Nobody pushes a tag.
 
 ### Release Flow
 
-```
-1. nightly -> dev       PR with squash or rebase. CI must pass.
-2. dev -> main          PR with merge commit. Update CHANGELOG.md and Cargo.toml version.
-3. Tag on main          git tag v0.X.0 && git push --tags
-4. Rebase nightly       git checkout nightly && git rebase dev
-```
+`.github/workflows/release.yml` runs the tests on every push to `main`. If `Cargo.toml` then names a version that has no `v<version>` tag yet, it builds the Linux and Windows archives and waits for approval of the `production` deployment before it creates the tag and the GitHub release.
+
+1. On the staging branch, rename `[Unreleased]` in `CHANGELOG.md` to the new version, and bump `version` in `Cargo.toml` and `Cargo.lock`.
+2. Mark the release PR ready. CI must be green on Linux and Windows.
+3. Merge the release PR with a merge commit.
+4. Approve the `production` deployment in the Actions tab. The publish job then creates the `v<version>` tag and the GitHub release with the two archives.
+
+**Don't create the release tag yourself.** The workflow skips any version whose tag already exists, so a tag pushed by hand means that version never publishes. That is how v1.1.0 was tagged and never released. If a run fails before the publish job, no tag exists yet, so re-running the workflow from the Actions tab, or the next push to `main` that carries a fix, releases the same version.
+
+The release notes on GitHub come from `generate_release_notes`, which lists the merged PRs. They don't copy the CHANGELOG section.
 
 ## Commit Conventions
 
@@ -165,13 +169,13 @@ The `docs/` directory (distinct from `pour - docs/`) hosts the GitHub Pages site
 
 ## Pull Request Process
 
-1. **Branch from the right place.** Features from `nightly`, hotfixes from `dev`.
-2. **One concern per PR.** Don't bundle unrelated changes.
+1. **Branch from the right place.** Every change starts from the current release's staging branch (for example `1-2-staging`) and merges back into it. Only the release PR targets `main`.
+2. **One concern per change.** Don't bundle unrelated changes. The release PR is the one exception: it carries every change in the release.
 3. **PR description must include:**
    - What changed and why
    - How to test it (manual steps or test commands)
    - Which docs were updated
-4. **CI must pass.** The required check is `ci / all`, which needs `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test --all-features --locked` (both on Linux and Windows), `cargo doc --no-deps --all-features` with warnings as errors, and the file-size budget. A macOS compile job also runs and reports a failure without blocking merge.
+4. **CI must pass.** The required check is `ci / all`, which needs `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test --all-features --locked` (both on Linux and Windows), `cargo doc --no-deps --all-features` with warnings as errors, and the file-size budget.
 5. **Self-review before requesting review.** Read your own diff. Check for `unwrap()`, `eprintln!` in TUI paths, missing doc updates.
 
 ## Setting Up for Development

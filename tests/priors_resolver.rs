@@ -601,6 +601,62 @@ fn a_block_without_show_shows_every_field() {
     );
 }
 
+/// Cells are read from frontmatter, so the default `show` leaves out every
+/// field whose effective target is the body, not only textareas (#36). A
+/// `show` list the user wrote is left alone.
+#[test]
+fn the_default_show_leaves_out_every_body_target_field() {
+    let module_toml = |priors: &str| {
+        format!(
+            r#"
+[vault]
+base_path = "/tmp"
+
+[modules.log]
+mode = "create"
+path = "Log/{{{{date}}}}.md"
+{priors}
+
+[[modules.log.fields]]
+name = "summary"
+field_type = "text"
+prompt = "Summary"
+target = "body"
+
+[[modules.log.fields]]
+name = "score"
+field_type = "number"
+prompt = "Score"
+
+[[modules.log.fields]]
+name = "notes"
+field_type = "textarea"
+prompt = "Notes"
+"#
+        )
+    };
+    let show_of = |priors: &str| -> Vec<String> {
+        let config = Config::from_toml(&module_toml(priors)).unwrap();
+        PriorsPlan::build(&config.modules["log"])
+            .show
+            .into_iter()
+            .map(|c| c.field)
+            .collect()
+    };
+
+    assert_eq!(show_of(""), vec!["score"], "no [priors] block");
+    assert_eq!(
+        show_of("[modules.log.priors]\nlimit = 2"),
+        vec!["score"],
+        "a block without show"
+    );
+    assert_eq!(
+        show_of("[modules.log.priors]\nshow = [\"summary\", \"score\"]"),
+        vec!["summary", "score"],
+        "a written show keeps its body field"
+    );
+}
+
 // ── Render-time helpers ──
 
 #[test]

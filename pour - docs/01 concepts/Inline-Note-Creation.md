@@ -50,6 +50,8 @@ When the field's `create_template` has an archive table ([[pour-option-archive]]
 
 Note creation is best-effort. If the transport layer fails (network error, permission issue), the main form write still proceeds. The failure is logged to stderr but does not block the user's capture flow.
 
+The bare stub is never written over an existing note, on either transport. The options list the value was checked against can be stale, so Pour checks the vault for the stub's path right before it writes. If a note is already there, no stub is written, the capture still saves, and the failure is reported like any other: on stderr after the TUI exits, or as an `autocreate_failed` warning from `pour serve`.
+
 ## Template-Driven Creation
 
 By default, inline creation produces a __bare stub__ — a note with only a `date` field. For richer notes, add a `create_template` reference to the field:
@@ -111,7 +113,7 @@ prompt = "Origin"
 options = ["Ethiopia", "Colombia", "Kenya"]
 ```
 
-`{{name}}` is replaced with the user's typed value, and the name of any template field with that field's value, so `Coffee/Beans/{{origin}}/{{name}}.md` files the note by origin. Pour refuses to create the note if one by that name is already there. The path also supports strftime tokens (`%Y`, `%m`, `%d`). See [[field-types#Templates]] for the full schema reference.
+`{{name}}` is replaced with the user's typed value, and the name of any template field with that field's value, so `Coffee/Beans/{{origin}}/{{name}}.md` files the note by origin. Pour refuses to create the note if one by that name is already there, on either transport: the TUI sub-form stays open with an error, and on `pour serve` the capture saves with an `autocreate_failed` warning. The path also supports strftime tokens (`%Y`, `%m`, `%d`). See [[field-types#Templates]] for the full schema reference.
 
 ## Config
 

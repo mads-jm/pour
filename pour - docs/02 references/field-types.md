@@ -30,8 +30,8 @@ Every module defined in `[modules.<name>]` supports these keys:
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
-| `mode` | string | yes | `"create"` (new file), `"append"` (add to existing file), or `"update"` (mutate frontmatter on an existing file) |
-| `path` | string | yes | Vault-relative path template. Supports strftime tokens (`%Y`, `%m`, `%d`) and field placeholders (`{{field_name}}`). |
+| `mode` | string | yes | `"create"` (new file; the write fails if a note is already at the path), `"append"` (add to existing file), or `"update"` (mutate frontmatter on an existing file) |
+| `path` | string | yes | Vault-relative path template. Supports strftime tokens (`%Y`, `%m`, `%d`) and field placeholders (`{{field_name}}`). `%%` is a literal `%`, and a `%` that starts no chrono specifier stays a literal `%` (`100% off`, `%:q`). `%j`, `%q` and the padding modifiers (`%-d`, `%_d`, `%0d`) count as literal text too. `\` separates folders as `/` does. A folder name can't start with `%.f`, `%.3f`, `%.6f` or `%.9f`: those write a leading `.` (`.123`), and Obsidian hides notes in such a folder, so config load fails. Put text before it (`t%.3f`). |
 | `display_name` | string | no | Human-readable label shown on the dashboard. Defaults to the module key. |
 | `append_under_header` | string | conditional | Required for `append` mode. Markdown heading to insert content under. |
 | `append_template` | string | no | Template string for append-mode output. Supports `{{field}}`, `{{date}}`, `{{time}}`, `{{callout}}` placeholders. A multi-line value on a line that starts with `>` gets `> ` on every continuation line, blank lines included, so it stays inside the blockquote or callout. See [[#`textarea`]]. |
@@ -51,14 +51,14 @@ Before scoring, the panel applies a __hard filter__ that needs no config. Any fi
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
 | `match_on` | array | no | Ordered list (most → least important) of fields that define "similar". Each prior scores one point per field that agrees with the form's current value. Fields left empty on the form don't count. Equal scores go to the prior that agrees on the earlier field. Each entry is a __bare string__ (equality, or wikilink when the referenced field has `wikilink = true`) or an __object__ `{ field, mode }`. Only `mode = "equality"` / `"wikilink"` are accepted; `"overlap"` / `"window"` are reserved for L2 and rejected at config-load. |
-| `rank_by` | string | no | Tie-breaker between equally similar priors: `"<field> desc"` / `"<field> asc"`, `"recent"` (newest first), or `"none"` (scan order). A prior missing the `rank_by` field sorts after the ones that have it, and its column renders dimmed. The `"<field> max"` / `"<field> min"` forms are reserved and rejected. Absent → `"recent"`. Recency always breaks the last tie, except under `"none"`. |
-| `show` | array | no | Which fields get a cell in each prior's column. Each entry is a __bare string__ or an __object__ `{ field, agg }`. `agg` ∈ `median` (default), `mean`, `max`, `min`, `latest`, and only matters for the summary column. Absent → every field except `textarea` and `composite_array`. Rows for fields outside `show` stay blank. `composite_array` rows are always blank: presets are how you reuse recipe stages. |
+| `rank_by` | string | no | Tie-breaker between equally similar priors: `"<field> desc"` / `"<field> asc"`, `"recent"` (newest first), or `"none"` (scan order, newest name first). A prior missing the `rank_by` field sorts after the ones that have it, and its column renders dimmed. The `"<field> max"` / `"<field> min"` forms are reserved and rejected. Absent → `"recent"`. Recency always breaks the last tie, except under `"none"`. |
+| `show` | array | no | Which fields get a cell in each prior's column. Each entry is a __bare string__ or an __object__ `{ field, agg }`. `agg` ∈ `median` (default), `mean`, `max`, `min`, `latest`, and only matters for the summary column. Absent → every field except `textarea`, `composite_array`, and any field whose target is the body (cells come from frontmatter). A `show` you write is used as written, body fields included, and their rows stay blank. Rows for fields outside `show` stay blank. `composite_array` rows are always blank: presets are how you reuse recipe stages. |
 | `limit` | integer | no | How many priors to show, one column each. Must be `> 0`. Defaults to `3`. |
 | `summary` | bool | no | `true` adds one column on the far right that aggregates each `number` row (per its `agg`, median by default) over the displayed priors. Other rows stay blank. The header names the aggregation, or reads `summary` when the rows use different ones. Defaults to `false`, because an average across brews reads like a recipe nobody brewed. |
 
 All `match_on` / `rank_by` / `show` field names must reference fields that exist on the module.
 
-__Zero-config default__ (no `[priors]` block): `match_on` is every `wikilink`/select field in config field order; `rank_by = "recent"`; `show` = every field except `textarea` and `composite_array`; `limit = 3`; `summary = false`.
+__Zero-config default__ (no `[priors]` block): `match_on` is every `wikilink`/select field in config field order; `rank_by = "recent"`; `show` = every field except `textarea`, `composite_array`, and body-target fields; `limit = 3`; `summary = false`. Only `create` and `update` modules get a zero-config panel, and only when that `show` keeps at least one field. An `append` module never writes frontmatter, so it gets no panel without a `[priors]` block. Adding a `[priors]` block turns the panel on in every mode.
 
 ```toml
 [modules.coffee.priors]
@@ -73,7 +73,7 @@ match_on = [{ field = "roaster", mode = "wikilink" }]
 show     = ["dose_g", { field = "water_temp_c", agg = "mean" }]
 ```
 
-__TUI:__ the panel sits to the right of the form. Each cell holds one prior's value for the field on that line. `·` means the value equals what the form holds now, including a value filled from a field's `default`, and the marks follow your edits as you type. A differing value is highlighted. The header reads `similar`, or `no close match` when you've filled at least one `match_on` field and no shown prior agrees on any of them, plus the `rank_by` label when it names a field. Column headers show each prior's `rank_by` value and the footer row shows each prior's age (`3d`, `1w`). The active field's row is highlighted across the panel. The form keeps at least 60 columns, so the panel drops columns as the terminal narrows: with `limit = 3`, 3 columns from 94 columns wide, 2 from 84, 1 from 74. The summary column is the first to go. Below 74 the panel becomes a one-line hint on the bottom row, and `Ctrl+R` collapses it to the same hint. When no prior survives the hard filter, that row shows a one-line empty state. The captures come from the folder part of the module's `path` (everything before the last `/`), read as written: a strftime or `{{field}}` token there, as in `Coffee/%Y/%Y-%m-%d-{{bean}}.md`, is not expanded, so that module finds no priors. Each resolve reads at most 500 notes. Cells come from each note's frontmatter, so a module whose fields all land in the body, such as an `append` module on daily notes, gets a column per note with blank rows and only the age footer.
+__TUI:__ the panel sits to the right of the form. Each cell holds one prior's value for the field on that line. `·` means the value equals what the form holds now, including a value filled from a field's `default`, and the marks follow your edits as you type. A differing value is highlighted. The header reads `similar`, or `no close match` when you've filled at least one `match_on` field and no shown prior agrees on any of them, plus the `rank_by` label when it names a field. Column headers show each prior's `rank_by` value and the footer row shows each prior's age (`3d`, `1w`). The active field's row is highlighted across the panel. The form keeps at least 60 columns, so the panel drops columns as the terminal narrows: with `limit = 3`, 3 columns from 94 columns wide, 2 from 84, 1 from 74. The summary column is the first to go. Below 74 the panel becomes a one-line hint on the bottom row, and `Ctrl+R` collapses it to the same hint. When no prior survives the hard filter, that row shows a one-line empty state. A module that gets no panel (an `append` module, or one whose default `show` is empty, with no `[priors]` block) draws no columns and no hint. The captures come from the folder part of the module's `path` (everything before the last `/` or `\`, and a `\` separates folders as `/` does, the way Pour writes them). A token there matches every folder it could have produced: in `Coffee/%Y/%Y-%m-%d-{{bean}}.md`, `%Y` matches `Coffee/2026/` and `Coffee/2025/` but not `Coffee/Beans/`, and a `{{field}}` folder matches every value. A `{{date}}` folder matches only names in the shape of `[vault].date_format` (default `%Y%m%d`, so `20261209` but not `archive` or `2026-12-09`), and a `/` or `\` in the format spans folder levels as it does when Pour writes. After you change `date_format`, priors no longer look in folders written under the old format. A `{{time}}` folder matches only `%H:%M` names such as `14:30`. Folders and notes whose names start with `.` (`.obsidian`, `.trash`) are skipped over both the API and the filesystem. Notes in subfolders below that depth are not read. Each resolve reads at most 500 notes across all matched folders. Folders and notes are read newest name first (`2026/` before `2025/`, `2026-12-09` before `2026-12-08`), so the cap keeps the 500 newest names. A module with its own `base_path` or `platform` root reads its priors from that root over the filesystem, as its writes do.
 
 ## Field Config Keys
 
@@ -264,7 +264,7 @@ prompt = "Brew method"
 options = ["V60", "AeroPress", "Espresso", "French Press"]
 ```
 
-__TUI__: Enter toggles a dropdown overlay. Up/Down cycles options while open. Enter again confirms selection. The selected value is shown inline when the dropdown is closed.
+__TUI__: Enter toggles a dropdown overlay, directly below the field's row. When fewer than three options (or the whole list, if shorter) fit under the row, it opens above the row instead, so the row and any typed search text stay visible. That count is taken from the full option list, not the search results, so typing or deleting search text never moves the dropdown to the other side of the row. The `+ Create` box shown when a search matches nothing opens on the same side as the dropdown. Up/Down cycles options while open. A list longer than its box scrolls to keep the selected option in view, with `▲`/`▼` at its right when options are hidden above or below. Enter again confirms selection. The selected value is shown inline when the dropdown is closed.
 __Output__: Selected string written to frontmatter. If `wikilink = true`, the value is wrapped in `[[...]]` before output (e.g. `roaster: "[[Onyx]]"`), creating an Obsidian backlink to the named note.
 __Extensible options__: With `allow_create = true`, a novel value typed into the open dropdown is accepted on Enter, appended to the in-memory options list, and persisted back to the field's `options` array in `config.toml`. Fields without `allow_create` remain locked to the configured options.
 __Validation__: `options` must be present and non-empty. Config load fails otherwise. `allow_create` is only valid on `static_select` and `dynamic_select` fields.
@@ -306,6 +306,8 @@ __With `create_template`__ — a sub-form overlay appears in the TUI, prompting 
 The filename is sanitized: characters invalid on any platform (`:`  `?`  `*`  `<`  `>`  `|`  `"`  `\`  `/`) are replaced with `-`, consecutive dashes are collapsed, and Windows reserved device names (`CON`, `NUL`, `COM1`–`COM9`, etc.) are rejected. If the value sanitizes to an empty or reserved string, auto-creation is skipped and a one-line note is printed to stderr after the TUI exits.
 
 The new entry is appended to the in-memory cache so the next dropdown opens with the value available immediately. Creation is best-effort — a transport failure is logged to stderr but does not block form submission.
+
+A bare stub never replaces a note, over the API or the filesystem. The options list can be stale: the TUI checks the options it loaded when the form opened, and `pour serve` can answer from the cache. So Pour checks the vault for `{source}/{sanitized_value}.md` right before it writes. If a note is already there, no stub is written and the failure is reported like any other: the capture still saves, the TUI summary lists no auto-created note, and `pour: auto-create failed for '<path>': a note already exists at <path>` prints to stderr after the TUI exits. On `pour serve` the 201 carries an `autocreate_failed` warning with that message, and the PWA shows "Saved, but note creation for '<field>' failed".
 
 __Archived names.__ When the field's `create_template` has an [[#Archive Table|archive table]], a value missing from the listing is checked against the archive folder before Pour creates anything. The folder is `{source}/{archive.folder}/`, read through the active transport, and the match follows the same rule as the listing: case and surrounding spaces don't count, and the sanitized filename counts too. A match is linked as a use once. Nothing is created, nothing in the vault changes, and no bag is added:
 
@@ -486,7 +488,7 @@ prompt = "Unit"
 options = ["g", "ml", "oz", "cups", "tbsp", "tsp"]
 ```
 
-__TUI__: Enter opens a bordered table editor overlay. Navigate cells with arrow keys. Tab advances to next cell. Enter inserts a new row below the current one, and Delete removes the current row. Space cycles a `static_select` cell. Escape closes the overlay. Empty rows are stripped on output. Inside the overlay, `s` saves the current rows as a per-field preset, `l` opens a picker over saved presets, and `p` cycles through them in place — see "Per-field presets" below. Those three keys are always taken by the preset actions, so a lowercase `s`, `l`, or `p` cannot be typed into a cell.
+__TUI__: Enter opens a bordered table editor overlay directly below the field's row, filling the space there up to 14 rows, or 15 when it shows a preset name or status. With fewer than 5 rows free under the row, it opens above the row instead and fills the space there, so the row stays visible. Navigate cells with arrow keys. Tab advances to next cell. Enter inserts a new row below the current one, and Delete removes the current row. Space cycles a `static_select` cell. Escape closes the overlay. Empty rows are stripped on output. Inside the overlay, `Ctrl+S` saves the current rows as a per-field preset, `Ctrl+L` opens a picker over saved presets, and `Ctrl+P` cycles through them in place. On the field's row with the overlay closed, bare `s`, `l` and `p` do the same without opening it. See "Per-field presets" below. Letters type into text cells, `s`, `l` and `p` included.
 __Output (frontmatter)__: Serialized as a YAML array of objects. Number sub-fields are written as unquoted YAML numbers. Other cells follow the text quoting rules, so plain words stay bare.
 
 ```yaml
@@ -508,17 +510,19 @@ Composite-array fields support saved row-set presets so high-friction inputs (re
 
 __Storage__: `~/.pour/field_presets.json` (or `$POUR_HOME/field_presets.json`). User-curated, atomic-replaced on save, separate from module-level `presets.json`.
 
-__Keys (inside the composite overlay)__:
+__Keys__: the same three actions have two ways in. On the field's own form row with the overlay closed they are bare letters and act without opening the overlay. Inside the overlay, where letters type into cells, they are Ctrl chords. The bare letters come first for the same reason the callout title key is bare `t`: some terminals and multiplexers take Ctrl chords before pour sees them (stock zellij takes `Ctrl+P` and `Ctrl+S`).
 
-| Key | Action |
-|---|---|
-| `s` | Save current rows as a named preset. Opens a name + description prompt. Empty editors are rejected with a status message. |
-| `l` | Open the load picker. Up/Down navigate, Enter applies, `Ctrl+D` deletes, Esc cancels. |
-| `p` | Quick-cycle to the next saved preset. Wraps; no modal. |
+| Row, overlay closed | Inside the overlay | Action |
+|---|---|---|
+| `s` | `Ctrl+S` | Save current rows as a named preset. Opens a name + description prompt. Empty tables are rejected with a status message. |
+| `l` | `Ctrl+L` | Open the load picker. Up/Down navigate, Enter applies, `Ctrl+D` deletes, Esc cancels. |
+| `p` | `Ctrl+P` | Quick-cycle to the next saved preset. Wraps; no modal. |
 
-__Apply behaviour__: Always replaces all existing rows silently — no confirmation prompt. The composite overlay shows `preset: <name>` as a subtitle once a preset has been applied so the active selection is visible.
+On the field's row, `Ctrl+S` and `Ctrl+P` keep their form-level meaning (save the form as a preset, open the `preset_axes` picker), so only the bare letters reach the table's presets there.
 
-__Schema drift__: If `sub_fields` changed since the preset was saved (column added or removed), each saved row is right-padded with empty strings or truncated to match the current sub-field count on apply. The status line reads "preset shape adjusted to current schema" so the change is visible; the on-disk preset is not rewritten — re-save with `s` to clean it up.
+__Apply behaviour__: Always replaces all existing rows silently — no confirmation prompt. Once a preset has been applied or saved, `from preset: <name>` shows as a subtitle in the composite overlay, and after the row's value while the overlay is closed. It names the preset the rows were loaded from or last saved as, not a promise that they still match: it stays after you edit, add or drop rows. `s` / `Ctrl+S` prefill that name, `l` / `Ctrl+L` preselect it, and `p` / `Ctrl+P` cycle to the preset after it. Deleting that preset removes the marker.
+
+__Schema drift__: If `sub_fields` changed since the preset was saved (column added or removed), each saved row is right-padded with empty strings or truncated to match the current sub-field count on apply. The status line reads "preset shape adjusted to current schema" so the change is visible; the on-disk preset is not rewritten. Re-save with `s` on the row, or `Ctrl+S` in the overlay, to clean it up. Status messages show in the overlay, or after the row's value when the overlay is closed.
 
 ### PWA Overlay Rendering
 
@@ -546,8 +550,8 @@ These keys are set on the module itself, not on individual fields:
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
-| `mode` | string | yes | `"create"` (new file per entry), `"append"` (add to existing note), or `"update"` (mutate frontmatter keys on an existing note — see [[#`update` mode]]) |
-| `path` | string | yes | Vault-relative output path. Supports strftime tokens: `%Y`, `%m`, `%d`, `%H`, `%M`, `%S` |
+| `mode` | string | yes | `"create"` (new file per entry; the write fails if a note is already at the path), `"append"` (add to existing note), or `"update"` (mutate frontmatter keys on an existing note — see [[#`update` mode]]) |
+| `path` | string | yes | Vault-relative output path. Supports strftime tokens: `%Y`, `%m`, `%d`, `%H`, `%M`, `%S`. `%%` is a literal `%`, and a `%` that starts no chrono specifier stays a literal `%`. `\` separates folders as `/` does, and a folder name can't start with `%.f`, `%.3f`, `%.6f` or `%.9f`. See the `path` row in [[#Module Config Keys]]. |
 | `fields` | array | yes | At least one field definition |
 | `display_name` | string | no | Human-readable name shown in the dashboard (defaults to module key) |
 | `append_under_header` | string | conditional | Required when `mode = "append"`. The Markdown heading to append under |
@@ -560,7 +564,7 @@ These keys are set on the module itself, not on individual fields:
 | `base_path` | string | no | Per-module root override. When set, this module's `path` resolves against it instead of `[vault].base_path`. __Absolute only — `~` is not expanded__ (Pour expands it nowhere). Absent → the vault, exactly as before. See [[#Per-module root (`base_path`)]]. |
 | `[modules.<name>.platform]` | table | no | Per-OS overrides for this module's `base_path`, keyed by `std::env::consts::OS` (`linux`, `macos`, `windows`). Mirrors `[vault.platform]`. |
 | `[modules.<name>.frontmatter]` | table | no | Static key→value frontmatter merged into __create__-mode output. Arrays render as YAML block sequences; scalars as scalars. __No token interpolation__ — values are emitted literally. See [[#Static module frontmatter]]. |
-| `frontmatter_date_format` | string | no | strftime format for the auto-injected create-mode `date` key. Absent → `%Y-%m-%d`. Per-module only; there is no global equivalent. Create mode only. |
+| `frontmatter_date_format` | string | no | strftime format for the auto-injected create-mode `date` key. Absent → `%Y-%m-%d`. Per-module only; there is no global equivalent. Create mode only. A value chrono can't format, such as `%:x` or a trailing `%`, fails the whole config at load, and the error names the module. |
 | `post_write_shell` | string | no | Shell command run after a successful write. Only the tokens in [[#`post_write_shell`]] may be interpolated; anything else is rejected at load. |
 | `post_write_shell_on_serve` | boolean | no | Whether `post_write_shell` also fires for captures submitted over the LAN (`pour serve`). __Defaults to `false`.__ Requires `post_write_shell`. |
 
@@ -716,7 +720,7 @@ title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
 - Runs of non-`[a-z0-9]` collapse to a single `-`; leading/trailing dashes are trimmed. __All non-ASCII is dropped__ — `café` → `caf` — matching the Obsidian Templater's JS exactly, so hand-authored and poured notes land on the same name.
 - `{{slug}}` is dash-*prefixed* so `%Y%m%d-%H%M%S{{slug}}.md` reads `20260716-143255-my-title.md` when titled and `20260716-143255.md` when not.
 - A field literally named `slug` is shadowed by the token (as a field named `date` already is).
-- __Use `%S` in an untitled-capable path.__ Two untitled captures in the same minute collide, and a filesystem collision is a hard error that discards the entry just typed — not a silent overwrite.
+- __Use `%S` in an untitled-capable path.__ Two untitled captures in the same minute collide, and a collision is a hard error that discards the entry just typed — not a silent overwrite. This holds on both transports: Pour checks the path before it writes, over the API as over the filesystem.
 
 ## Top-Level Config Keys
 
@@ -727,7 +731,7 @@ title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
 | `[vault.platform]` | table | Per-OS overrides for `base_path`, keyed by `std::env::consts::OS` (`linux`, `macos`, `windows`). A key matching the running OS wins; otherwise `base_path` is used. |
 | `[vault].api_port` | integer | REST API port (default: `27124`) |
 | `[vault].api_key` | string | Bearer token for API auth (overridden by `POUR_API_KEY` env var). Prefer `~/.pour/secrets.toml` over storing here. |
-| `[vault].date_format` | string | strftime format string used to expand the `{{date}}` placeholder in module `path` values. Also names the `daily_link` target and the file pour generates when a create-mode `path` has no extension. Defaults to `"%Y%m%d"` when absent. Example: `"%Y-%m-%d"` produces `2026-04-21`. It does not apply to `append_template`, where `{{date}}` is always `%Y-%m-%d`. |
+| `[vault].date_format` | string | strftime format string used to expand the `{{date}}` placeholder in module `path` values. Also names the `daily_link` target and the file pour generates when a create-mode `path` has no extension. Defaults to `"%Y%m%d"` when absent. Example: `"%Y-%m-%d"` produces `2026-04-21`. It does not apply to `append_template`, where `{{date}}` is always `%Y-%m-%d`. A value chrono can't format, such as `%:x` or a trailing `%`, fails at load. |
 | `module_order` | string[] | Optional dashboard display ordering. Modules not listed appear alphabetically after listed ones |
 | `[sound].on_save` | boolean | Play one short synthesized tone when a TUI capture saves (the summary reads `▽ saved`). Default `false`, and when off pour opens no audio device. Never plays on `! error`, for one-shot capture, or for `pour serve`. Saves during a tone queue and play in turn. If playback fails (no output device, an SSH session), a one-line status toast says so and the capture is unaffected. That toast shows at most once per session and never replaces another toast. |
 
@@ -763,7 +767,7 @@ path = "Daily/{{date}}.md"
 append_template = "- {{time}} | {{body}}"   # {{date}} here would be %Y-%m-%d
 ```
 
-`date_format` is editable from the dashboard via vault settings (`v` → date_format field).
+`date_format` is editable from the dashboard via vault settings (`v` → date_format field). The configure screen refuses to save a value chrono can't format. The status line names Date Format and the value, and Pour writes neither `config.toml` nor `secrets.toml`.
 
 ## Templates
 
@@ -773,7 +777,7 @@ Templates define the note structure created when a `dynamic_select` field with `
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
-| `path` | string | yes | Vault-relative output path for the created note. Must contain `{{name}}` (replaced with the user's typed value). Any template field's name works as a token too: `Brewers/{{category}}/{{name}}.md` files the note under the `category` the user picked. Supports strftime tokens (`%Y`, `%m`, `%d`). Must not contain `..` path traversal. See [[#Field Tokens in the Path]]. |
+| `path` | string | yes | Vault-relative output path for the created note. Must contain `{{name}}` (replaced with the user's typed value). Any template field's name works as a token too: `Brewers/{{category}}/{{name}}.md` files the note under the `category` the user picked. Supports strftime tokens (`%Y`, `%m`, `%d`). A `%` that starts no specifier, as in `100% off` or `%:x`, makes the create fail with an error and write no note; write `%%` for a literal `%`. Must not contain `..` path traversal. See [[#Field Tokens in the Path]]. |
 | `fields` | array | yes | At least one field definition (see below) |
 | `archive` | table | no | Archive and restock settings for notes this template creates. See [[#Archive Table]]. |
 
@@ -877,6 +881,7 @@ This means Pour handles *data capture* and Templater handles *presentation* — 
 
 - Every module must have at least one field, and field names must be unique within a module
 - `module.path` must be vault-relative (no absolute, drive-qualified, UNC, or `..` paths)
+- `module.path` must not start a folder with `%.f`, `%.3f`, `%.6f` or `%.9f`, at the start of the path or right after a `/` or `\`. They write a folder name starting with `.`, which Obsidian hides. After other text (`t%.3f`) or as `%%.3f` they load
 - `append` modules require `append_under_header`
 - `update` modules reject `append_under_header`, `append_template`, `append_shallow`, `daily_link`, and any field that is `composite_array`, `list = true`, or targets the body
 - `list = true` is only valid on `text`, `static_select`, and `dynamic_select`
@@ -887,6 +892,8 @@ This means Pour handles *data capture* and Templater handles *presentation* — 
 - `[modules.<name>.frontmatter]` values must be a string, number, boolean, or a flat array of those — nested tables and TOML datetimes are rejected
 - `date` is not a permitted `[modules.<name>.frontmatter]` key (auto-injected; use `frontmatter_date_format`)
 - `[modules.<name>.frontmatter]` and `frontmatter_date_format` are `create`-mode only
+- `frontmatter_date_format` must be a strftime string chrono can format (each `%` starts a specifier or is written `%%`); a bad one fails the whole config, not just its module
+- `[vault].date_format` must be a strftime string chrono can format, by the same rule
 - `post_write_shell` may only interpolate `{{base_path}}`, `{{rel_path}}`, `{{abs_path}}`, `{{slug}}`, `{{slug_or_time}}`; any other token is a load error
 - `post_write_shell` must not be empty
 - `post_write_shell_on_serve` requires `post_write_shell`

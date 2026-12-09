@@ -94,12 +94,14 @@ pub fn build_app(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Serve the app on a pre-bound `TcpListener`.
+/// Serve the app on a pre-bound `TcpListener`, never shutting down.
 ///
 /// Used by integration tests to inject a port-0 listener so the OS assigns
-/// an ephemeral port. Production code calls `run` instead.
+/// an ephemeral port. Production code calls `run` instead, which runs the
+/// same accept loop (`connections::serve`) with the same pending shutdown.
 pub async fn serve_on_listener(listener: tokio::net::TcpListener, state: AppState) -> Result<()> {
     let app = build_app(state);
-    axum::serve(listener, app).await?;
+    let mut connections = tokio::task::JoinSet::new();
+    super::connections::serve(listener, app, std::future::pending(), &mut connections).await;
     Ok(())
 }

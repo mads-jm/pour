@@ -15,6 +15,15 @@ date modified: Saturday, October 3rd 2026, 6:47:18 am
 
 From the TUI dashboard, press `s`. The dashboard suspends, the server starts in the same terminal on port 8421, and the QR code prints there. If the port is taken, the dashboard comes back with a warning instead. `Ctrl+C` stops the server and brings the dashboard back. One process, one terminal.
 
+The server runs until you press `Ctrl+C`. If a phone request is still open 5 s after that, the server stops it, waits for it to finish stopping, and the dashboard shows `serve: a request was still open after the 5s drain limit, so it was stopped. A capture sent just before that may already be saved.` If that capture's write finished before the cut, the phone never got its reply. A page with a service worker queues the capture and sends it again on the next sync. A page without one shows "Submit failed — server unreachable." and sends nothing until you tap Pour again. The plain `http://` address `pour serve` prints gives you a page without one, for the reason under [[#What the PWA Does]]. Either way, a resend reaches a server that never saw its idempotency key, so it writes again. An `append` module, such as `me` or `todo`, gets a second entry in the same daily note. A `create` module whose path comes out the same, such as `coffee` with the same bean on the same day, is refused because a note already exists there, so the phone shows an error, or a queued capture stuck on `write_error`, for a capture that is already saved. A `create` module whose path differs on each write gets a second note. Stopping a request this way has four more costs:
+
+- A module with `post_write_shell_on_serve = true` whose hook is still running at 5 s keeps its note but records no history entry, and a resend writes a second note.
+- Over the Obsidian API, a stopped request can leave part of its work done, such as option notes created without the capture, or some of an `update` module's keys set and not others. Pour doesn't roll these back.
+- Over the Obsidian API, Obsidian can still save a note it already received after the warning shows.
+- The wait has no limit. If a file write never returns, as on a dead network mount, the dashboard doesn't come back.
+
+None of this applies to `pour serve` from the command line, where `Ctrl+C` ends the process straight away.
+
 From the command line:
 
 ```bash
@@ -77,3 +86,5 @@ At `info` pour logs server startup (bind address, transport, vault path), every 
 ## What the PWA Does
 
 Module tiles, forms for every field type, submit, and history shipped in v0.3.0. The `toggle` and `counter` types added in v1.1.0 have no PWA widget yet and render as plain text inputs, which is why the sample `habit` module sets `mobile_visible = false`. Phase 2 (closed 2026-04-27) added the IndexedDB offline queue, a service-worker app-shell cache, the sub-form overlay for `create_template` fields, preset save/edit/delete/reorder, a 90-day history heatmap, bottom-tab navigation, and a paginated history list. The closeout report is `06 reports/v1.0.0-phase2-closeout.md`. TLS and mDNS (`pour.local`) are deferred; see [[pour-pwa-roadmap]].
+
+The offline queue, its syncs and the update banner run in the PWA's service worker, and browsers run a service worker only on a page served over HTTPS or from `localhost`. `pour serve` speaks plain HTTP, so the `http://<lan-ip>` address it prints gives the phone no service worker and no queue. A submit the server can't take then shows an error, keeps the form filled in, and is sent again only when you tap Pour. An unreachable server shows "Submit failed — server unreachable.", and a 500, such as a `create` whose note already exists, shows "Engine write failed." Over HTTPS or on `localhost` the same submit is queued instead. The page says "Queued — will sync when online." and each sync retries it. Offline capture over the LAN is tracked in #69.

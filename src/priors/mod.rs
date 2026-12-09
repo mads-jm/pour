@@ -11,10 +11,13 @@
 //! - [`plan`] — derive a resolver-ready plan from `[priors]` config (or the
 //!   zero-config default).
 //! - [`jsonlogic`] — injection-safe `/search/` predicate builder.
+//! - [`folder`] — match the tokens in the module's folder against real
+//!   folder names.
 //! - [`search`] — transport wrapper collecting the module's captures (API→FS).
 //! - [`resolver`] — `show_when` hard filter, similarity score, ordering,
 //!   opt-in summary column.
 
+pub mod folder;
 pub mod jsonlogic;
 pub mod plan;
 pub mod resolver;
@@ -34,19 +37,29 @@ pub use resolver::{
 ///
 /// Fetches the module's corpus via the transport (API `/search/`-family or FS
 /// scan) and runs the pure resolver. A panel with no columns is the empty
-/// state.
+/// state. `None` means the module gets no panel at all
+/// ([`PriorsPlan::has_panel`]), and nothing is read.
 ///
 /// This is the single entry point the TUI calls at form-open and when a
-/// `match_on` or gate field changes.
+/// `match_on` or gate field changes. `date_format` is `[vault].date_format`,
+/// which shapes a `{{date}}` folder in the module's `path`.
 pub async fn resolve_panel(
     transport: &Transport,
     module: &ModuleConfig,
     form_values: &HashMap<String, String>,
-) -> ResolvedPanel {
+    date_format: Option<&str>,
+) -> Option<ResolvedPanel> {
+    if !PriorsPlan::has_panel(module) {
+        return None;
+    }
     let plan = PriorsPlan::build(module);
     let module_dir = module_directory(&module.path);
-    let corpus = search::fetch_corpus(transport, &module_dir).await;
-    resolve(&plan, &corpus, &visible_form_values(module, form_values))
+    let corpus = search::fetch_corpus(transport, &module_dir, date_format).await;
+    Some(resolve(
+        &plan,
+        &corpus,
+        &visible_form_values(module, form_values),
+    ))
 }
 
 /// The form values the resolver may compare: only those of fields
@@ -91,12 +104,13 @@ pub fn trigger_values(module: &ModuleConfig, form_values: &HashMap<String, Strin
         .collect()
 }
 
-/// Derive the vault directory that holds a module's captures from its `path`
-/// template. The `path` may contain date/field tokens and a filename; the
-/// directory is everything up to the last `/`.
+/// Derive the folder template that holds a module's captures from its `path`
+/// template: everything up to the last `/` or `\`, since the writer turns `\`
+/// into `/`. Tokens are kept; the corpus fetch matches them against real
+/// folder names ([`folder`]).
 pub fn module_directory(path: &str) -> String {
-    let trimmed = path.trim_end_matches('/');
-    match trimmed.rfind('/') {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    match trimmed.rfind(['/', '\\']) {
         Some(pos) => trimmed[..pos].to_string(),
         None => String::new(),
     }

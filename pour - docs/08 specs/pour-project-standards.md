@@ -23,7 +23,7 @@ Maintainer reference for code discipline, workflow, and release process. Audienc
 let head = parts.first().unwrap();
 ```
 
-__Boundary errors__ (user input, transport, filesystem, config parse) get typed enum variants so callers can match exhaustively. The model is `ConfigError` at `src/config.rs:581` — typed variants, `Display`, `std::error::Error`, no lossy string conversion at the boundary.
+__Boundary errors__ (user input, transport, filesystem, config parse) get typed enum variants so callers can match exhaustively. The model is `ConfigError` at `src/config.rs:651` — typed variants, `Display`, `std::error::Error`, no lossy string conversion at the boundary.
 
 __Programmer errors__ (violated preconditions, logic bugs that should never reach production) get `panic!` directly with a clear message. Do not paper over them with `unwrap_or_default`.
 
@@ -111,7 +111,7 @@ Each Kanban card maps to one branch. Branch naming: `<type>/<short-desc>`.
 
 Avoid `wip/` — it signals permanence and makes the branch list noisy.
 
-__Branch lifecycle:__ open from `main` → commit incrementally → squash-merge or rebase-merge to `main` → delete branch. No long-lived feature branches except major release tracks (e.g., `web` for the v0.3.0 PWA surface, `decomp` for the v1.0.0 decomposition).
+__Branch lifecycle:__ open from the current release's staging branch (`1-2-staging` for v1.2.0, itself cut from `main`) → commit incrementally → merge back into the staging branch with a merge commit (`git merge --no-ff`) → delete branch. One PR per release takes the staging branch to `main`, opened as a draft early so CI runs on it and merged with a merge commit. The version bump rides in that PR, so merging it is releasing. `CONTRIBUTING.md` has the full flow. No long-lived feature branches except release tracks: the staging branches, and earlier `web` for the v0.3.0 PWA surface and `decomp` for the v1.0.0 decomposition.
 
 __Card state reflects branch state.__ In Progress = open branch. Done = merged. Keep these in sync.
 
@@ -127,11 +127,13 @@ __CHANGELOG-driven.__ Every release has an entry in `CHANGELOG.md` under its ver
 
 __Tag flow:__
 
-1. All `[Unreleased]` items complete.
-2. Write the version section in `CHANGELOG.md`.
-3. Bump `version` in `Cargo.toml`.
-4. `git tag vX.Y.Z && git push --tags`.
-5. Release notes mirror the CHANGELOG section.
+1. All `[Unreleased]` items complete, on the release's staging branch.
+2. On that branch, turn `[Unreleased]` into the version section in `CHANGELOG.md`.
+3. On that branch, bump `version` in `Cargo.toml` and `Cargo.lock`.
+4. Merge the release PR to `main`. `.github/workflows/release.yml` runs the tests, and when `Cargo.toml` names a version with no `v<version>` tag, it builds the release archives.
+5. Approve the `production` deployment in the Actions tab. The publish job waits for that, then creates the `v<version>` tag and the GitHub release.
+
+Nobody tags by hand. The workflow skips a version whose tag already exists, so pushing the tag first means that version never publishes, which is what happened to v1.1.0. The GitHub release notes come from `generate_release_notes`, a list of merged PRs. They don't copy the CHANGELOG section.
 
 __Version bump criteria:__
 

@@ -88,6 +88,49 @@ fn default_config_version() -> Option<String> {
     Some("0.1.0".to_string())
 }
 
+/// The error for a strftime string chrono can't format, or `None` when it can.
+/// `label` names the setting the way the caller's reader knows it.
+///
+/// The writers format these strings with `to_string()`, which panics when
+/// chrono meets a specifier it can't format (`%:x`, a trailing `%`). The test
+/// is the writer's own operation, run fallibly: chrono parses the string as it
+/// formats, and a `DateTime<Local>` carries every field a specifier can ask
+/// for, so only an unparseable specifier fails, whatever the clock reads.
+pub(crate) fn date_format_error(label: &str, format: &str) -> Option<String> {
+    use std::fmt::Write;
+    let mut out = String::new();
+    write!(out, "{}", chrono::Local::now().format(format))
+        .err()
+        .map(|_| {
+            format!(
+                "{label}: '{format}' is not a date format Pour can render — each '%' must start a specifier such as %Y, or be written '%%'"
+            )
+        })
+}
+
+/// Why a module `path` can't load because a folder level starts with `%.f`,
+/// `%.3f`, `%.6f` or `%.9f`, or `None` when none does (#62).
+///
+/// Those specifiers render as a `.` and digits (`.123`), so the folder's name
+/// starts with `.` and Obsidian hides every note in it. A folder level starts
+/// at the beginning of the path or after a `/` or `\`, and the last level is
+/// the filename, which is left alone. The specifiers are the ones in the
+/// table behind [`crate::output::template::specifier_len`] that start with
+/// `%.`, so the check reads `%` the way the writer does: `%%.3f` is a literal
+/// `%` and passes.
+fn dot_folder_error(label: &str, path: &str) -> Option<String> {
+    use crate::output::template::specifier_len;
+    let mut levels: Vec<&str> = path.split(['/', '\\']).collect();
+    levels.pop();
+    levels.into_iter().find_map(|level| {
+        let len = specifier_len(level).filter(|_| level.starts_with("%."))?;
+        let spec = &level[..len];
+        Some(format!(
+            "{label}: '{path}' starts a folder with {spec}, which names the folder with a leading '.' and hides its notes from Obsidian — put text before it, such as 't{spec}'"
+        ))
+    })
+}
+
 /// A single module definition (e.g. `[modules.coffee]`).
 #[derive(Debug, Clone, Deserialize)]
 pub struct ModuleConfig {
@@ -1672,10 +1715,9 @@ impl Config {
                 }
             }
 
-            if let Some(ref key_update) = updates.api_key {
-                // Write api_key to secrets.toml instead of config.toml.
-                Self::write_secret_api_key(key_update.as_deref())?;
-                // Also remove any legacy api_key from config.toml on save.
+            if updates.api_key.is_some() {
+                // The key goes to secrets.toml, below. Also remove any legacy
+                // api_key from config.toml on save.
                 vault.remove("api_key");
             }
 
@@ -1690,9 +1732,14 @@ impl Config {
                 }
             }
 
-            // Validate before writing.
+            // Validate before writing either file, so a save the config
+            // refuses (a bad date_format, say) leaves secrets.toml alone too.
             let new_content = draft.doc.to_string();
             Self::from_toml(&new_content)?;
+
+            if let Some(ref key_update) = updates.api_key {
+                Self::write_secret_api_key(key_update.as_deref())?;
+            }
 
             Ok(())
         })
@@ -2896,6 +2943,11 @@ impl Config {
             &mut errors,
         );
 
+        // Every write formats `{{date}}` with this, used in the path or not.
+        if let Some(fmt) = &self.vault.date_format {
+            errors.extend(date_format_error("[vault] date_format", fmt));
+        }
+
         for (name, module) in &self.modules {
             // Every module must have at least one field
             if module.fields.is_empty() {
@@ -2908,6 +2960,10 @@ impl Config {
                 &format!("module '{name}', path"),
                 &mut errors,
             );
+            errors.extend(dot_folder_error(
+                &format!("module '{name}', path"),
+                &module.path,
+            ));
 
             // Append mode requires append_under_header
             if module.mode == WriteMode::Append && module.append_under_header.is_none() {
@@ -2961,9 +3017,15 @@ impl Config {
                     }
                 }
             }
-            if module.frontmatter_date_format.is_some() && module.mode != WriteMode::Create {
-                errors.push(format!(
-                    "module '{name}': 'frontmatter_date_format' is only valid on create mode modules"
+            if let Some(fmt) = &module.frontmatter_date_format {
+                if module.mode != WriteMode::Create {
+                    errors.push(format!(
+                        "module '{name}': 'frontmatter_date_format' is only valid on create mode modules"
+                    ));
+                }
+                errors.extend(date_format_error(
+                    &format!("module '{name}', frontmatter_date_format"),
+                    fmt,
                 ));
             }
 

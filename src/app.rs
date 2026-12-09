@@ -86,9 +86,9 @@ pub struct PresetPickerState {
     pub viewport_offset: usize,
 }
 
-/// State for the in-overlay picker that lists saved presets for a single
-/// composite_array field. Shown when the user presses `l` inside the
-/// composite editor; loads on Enter, deletes on Ctrl+D.
+/// State for the picker that lists saved presets for a single
+/// composite_array field. Opened by `Ctrl+L` inside the composite editor or
+/// `l` on the field's row; loads on Enter, deletes on Ctrl+D.
 #[derive(Debug, Clone)]
 pub struct FieldPresetPickerState {
     /// Field name the picker is bound to.
@@ -178,14 +178,19 @@ pub struct FormState {
     /// Whether the delete-preset confirmation prompt is shown.
     pub confirm_delete_preset: bool,
     /// Active per-field preset picker overlay (composite_array fields).
-    /// `Some` while the user is browsing saved row-sets inside the composite
-    /// editor; `None` otherwise.
+    /// `Some` while the user is browsing saved row-sets, from inside the
+    /// composite editor or from the field's row; `None` otherwise.
     pub field_preset_picker: Option<FieldPresetPickerState>,
-    /// Last preset applied per composite field, keyed by field name.
-    /// Drives the `preset: <name>` subtitle in the composite overlay.
+    /// Preset each composite field's rows were last loaded from or saved as,
+    /// keyed by field name. Editing the rows leaves it set; deleting that
+    /// preset removes it. Read by the table row's
+    /// `from preset: <name>` note, the editor's subtitle, the `s`/`Ctrl+S`
+    /// save prefill, the `l`/`Ctrl+L` picker preselect, and the `p`/`Ctrl+P`
+    /// cycle.
     pub last_applied_field_preset: HashMap<String, String>,
-    /// Transient status message shown in the composite overlay (e.g. after a
-    /// preset save or a schema-adjusted apply). Cleared on next user action.
+    /// Transient status message shown in the composite overlay, or on the
+    /// field's row while the overlay is closed (e.g. after a preset save or a
+    /// schema-adjusted apply). Cleared on next user action.
     pub composite_status: Option<String>,
     /// Resolved read-only priors panel (§ pour-review-priors). `None` until the
     /// first resolve completes. A resolved panel with no columns is the empty

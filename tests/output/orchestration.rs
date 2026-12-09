@@ -1831,3 +1831,68 @@ prompt = "Author"
     assert!(!content.contains("module-default"), "got: {content}");
     assert_eq!(content.matches("author:").count(), 1, "got: {content}");
 }
+
+#[tokio::test]
+async fn an_extensionless_create_never_replaces_the_note_at_its_stamped_path() {
+    // An extensionless `path` is a folder, and `write_create` names the note
+    // from `now`. Two captures at the same instant land on one path; the
+    // second must fail before writing, over the API as over the filesystem,
+    // where `create_file` is a plain PUT (#66).
+    let vault = TempDir::new().unwrap();
+    let toml = format!(
+        r#"
+[vault]
+base_path = "{}"
+
+[modules.inbox]
+mode = "create"
+path = "Inbox"
+
+[[modules.inbox.fields]]
+name = "title"
+field_type = "text"
+prompt = "Title"
+"#,
+        vault.path().to_string_lossy().replace('\\', "/")
+    );
+    let config = Config::from_toml(&toml).unwrap();
+    let module = &config.modules["inbox"];
+    let transport = Transport::Fs(pour::transport::fs::FsWriter::new(
+        vault.path().to_path_buf(),
+    ));
+    let now = Local.with_ymd_and_hms(2026, 7, 16, 14, 32, 10).unwrap();
+
+    let write = |title: &str| {
+        let values = HashMap::from([("title".to_string(), title.to_string())]);
+        let transport = &transport;
+        async move {
+            write_create(
+                transport,
+                module,
+                &values,
+                &CompositeData::new(),
+                None,
+                &HashMap::new(),
+                &HashMap::new(),
+                now,
+            )
+            .await
+        }
+    };
+
+    let first = write("first").await.unwrap();
+    assert_eq!(first, "Inbox/20260716 14-32-10.md");
+    let before = std::fs::read_to_string(vault.path().join(&first)).unwrap();
+
+    let err = write("second")
+        .await
+        .expect_err("same path must not be replaced");
+    assert_eq!(
+        err.to_string(),
+        "a note already exists at Inbox/20260716 14-32-10.md"
+    );
+    assert_eq!(
+        std::fs::read_to_string(vault.path().join(&first)).unwrap(),
+        before
+    );
+}

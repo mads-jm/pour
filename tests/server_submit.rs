@@ -421,7 +421,7 @@ async fn submit_create_mode_returns_201_with_expected_shape() {
 }
 
 #[tokio::test]
-async fn submit_create_mode_location_header_points_to_history() {
+async fn submit_create_mode_location_header_points_to_captures() {
     let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
@@ -442,9 +442,54 @@ async fn submit_create_mode_location_header_points_to_history() {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     assert!(
-        location.starts_with("/api/v1/history/"),
-        "Location header must start with /api/v1/history/: {location:?}"
+        location.starts_with("/api/v1/captures/"),
+        "Location header must start with /api/v1/captures/: {location:?}"
     );
+}
+
+/// The 201's `Location` must be a path the server actually serves (#38).
+/// Uses the production router (`build_app`), so the submit route and the
+/// captures route are wired exactly as `pour serve` wires them.
+#[tokio::test]
+async fn submit_location_header_resolves_to_the_capture() {
+    let _home = StateHome::new().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let base = fwd(tmp.path());
+    let state = make_state(create_config(&base), tmp.path());
+    let router = pour::server::build_app(state);
+
+    let req = json_request(
+        "coffee",
+        Some("test-token"),
+        json!({ "field_values": { "bean": "Kenya" } }),
+    );
+    let resp = router.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let location = resp
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .expect("201 must carry a Location header")
+        .to_string();
+    let history_id = body_json(resp.into_body()).await["history_id"]
+        .as_str()
+        .expect("history_id must be a string")
+        .to_string();
+
+    let get = Request::builder()
+        .method("GET")
+        .uri(&location)
+        .header("Authorization", "Bearer test-token")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let resp = router.oneshot(get).await.unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "GET {location} must serve the capture"
+    );
+    let json = body_json(resp.into_body()).await;
+    assert_eq!(json["id"], history_id.as_str(), "capture body: {json}");
 }
 
 #[tokio::test]
@@ -804,6 +849,71 @@ async fn submit_auto_create_existing_value_is_not_auto_created() {
         0,
         "no auto-create for existing value: {json}"
     );
+}
+
+/// The filesystem listing skips names that start with `.`, so `.decaf` is
+/// novel to a listing that succeeded while `Brew/Beans/.decaf.md` exists:
+/// the same stale list the API's cache fallback can serve. The stub must not
+/// be written over the note (#65).
+#[tokio::test]
+async fn submit_bare_stub_never_replaces_a_note_the_option_list_missed() {
+    let _home = StateHome::new().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let existing = tmp.path().join("Brew/Beans/.decaf.md");
+    std::fs::create_dir_all(existing.parent().unwrap()).unwrap();
+    std::fs::write(&existing, "mine").unwrap();
+
+    let state = make_state(autocreate_config(&fwd(tmp.path())), tmp.path());
+    let req = json_request(
+        "brew",
+        Some("test-token"),
+        json!({ "field_values": { "bean": ".decaf" } }),
+    );
+    let resp = make_router(state).oneshot(req).await.unwrap();
+    let status = resp.status();
+    let json = body_json(resp.into_body()).await;
+
+    assert_eq!(status, StatusCode::CREATED, "the capture saves: {json}");
+    assert!(tmp.path().join("Brew/note.md").exists(), "capture written");
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "mine");
+    assert_eq!(json["auto_created"].as_array().unwrap().len(), 0, "{json}");
+    let warnings = json["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{json}");
+    assert_eq!(warnings[0]["code"], "autocreate_failed");
+    assert_eq!(warnings[0]["field"], "bean");
+    assert_eq!(
+        warnings[0]["message"],
+        "a note already exists at Brew/Beans/.decaf.md"
+    );
+}
+
+/// A `create` module whose path already holds a note fails the write with
+/// 500 and leaves the note alone (#66).
+#[tokio::test]
+async fn submit_create_mode_never_replaces_the_note_at_its_path() {
+    let _home = StateHome::new().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let existing = tmp.path().join("Coffee/note.md");
+    std::fs::create_dir_all(existing.parent().unwrap()).unwrap();
+    std::fs::write(&existing, "mine").unwrap();
+
+    let state = make_state(create_config(&fwd(tmp.path())), tmp.path());
+    let req = json_request(
+        "coffee",
+        Some("test-token"),
+        json!({ "field_values": { "bean": "Kenya" } }),
+    );
+    let resp = make_router(state).oneshot(req).await.unwrap();
+    let status = resp.status();
+    let json = body_json(resp.into_body()).await;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    assert_eq!(json["error"]["code"], "write_error", "{json}");
+    assert_eq!(
+        json["error"]["details"]["engine_error"],
+        "a note already exists at Coffee/note.md"
+    );
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "mine");
 }
 
 // ---------------------------------------------------------------------------
@@ -1329,6 +1439,70 @@ async fn submit_does_not_replace_a_note_in_the_routed_folder() {
     assert_eq!(status, StatusCode::CREATED, "the capture saves: {json}");
     assert_eq!(json["warnings"][0]["code"], "autocreate_failed", "{json}");
     assert_eq!(std::fs::read_to_string(&existing).unwrap(), "mine");
+}
+
+/// #58: a template `path` with a `%` chrono can't format used to panic the
+/// handler. Now the capture saves, the auto-create warns, and no note is made.
+#[tokio::test]
+async fn submit_with_an_unformattable_template_path_warns_and_creates_no_note() {
+    let _home = StateHome::new().await;
+    for template_path in ["100% off/{{name}}.md", "Notes/%:x/{{name}}.md"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let toml = format!(
+            r#"
+config_version = "0.3.0"
+[vault]
+base_path = "{base}"
+
+[templates.bean]
+path = "{template_path}"
+
+[[templates.bean.fields]]
+name = "origin"
+field_type = "text"
+prompt = "Origin"
+
+[modules.brew]
+mode = "create"
+path = "Brew/note.md"
+
+[[modules.brew.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+source = "Beans"
+allow_create = true
+create_template = "bean"
+"#,
+            base = fwd(tmp.path())
+        );
+        let config = pour::config::Config::from_toml(&toml).expect("template path is not checked");
+        let req = json_request(
+            "brew",
+            Some("test-token"),
+            json!({
+                "field_values": { "bean": "Kenya" },
+                "auto_create_inputs": { "bean": { "origin": "Nyeri" } }
+            }),
+        );
+        let resp = make_router(make_state(config, tmp.path()))
+            .oneshot(req)
+            .await
+            .unwrap();
+        let status = resp.status();
+        let json = body_json(resp.into_body()).await;
+
+        assert_eq!(status, StatusCode::CREATED, "{template_path}: {json}");
+        assert_eq!(json["warnings"][0]["code"], "autocreate_failed", "{json}");
+        assert_eq!(json["warnings"][0]["field"], "bean", "{json}");
+        assert_eq!(json["auto_created"].as_array().unwrap().len(), 0, "{json}");
+        // Only the capture itself was written.
+        let entries: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, ["Brew"], "{template_path}");
+    }
 }
 
 /// Auto-create failure: transport write fails → still returns 201 with warning.
