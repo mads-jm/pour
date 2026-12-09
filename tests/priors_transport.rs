@@ -607,6 +607,20 @@ prompt = "Name"
     }
 }
 
+/// The writer turns `\` into `/`, so a path that separates levels with `\`
+/// reads the same folders as one written with `/` (#62).
+#[tokio::test]
+async fn a_backslash_path_finds_the_folders_a_slash_path_would() {
+    let vault = tempfile::tempdir().unwrap();
+    write_note(vault.path(), "Log/2026/n.md", "---\nx: 1\n---\n");
+    write_note(vault.path(), "Log/Beans/n.md", "---\nx: 2\n---\n");
+
+    for module_path in ["Log\\%Y\\n.md", "Log\\%Y/n.md", "Log/%Y\\n.md"] {
+        let paths = corpus_paths(vault.path(), module_path).await;
+        assert_eq!(paths, vec!["Log/2026/n.md"], "{module_path:?}");
+    }
+}
+
 /// With the default coffee path, sibling folders that `%Y` could never
 /// produce stay out, and so do notes nested below the year folder.
 #[tokio::test]

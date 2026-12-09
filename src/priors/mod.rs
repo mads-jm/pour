@@ -105,11 +105,12 @@ pub fn trigger_values(module: &ModuleConfig, form_values: &HashMap<String, Strin
 }
 
 /// Derive the folder template that holds a module's captures from its `path`
-/// template: everything up to the last `/`. Tokens are kept; the corpus fetch
-/// matches them against real folder names ([`folder`]).
+/// template: everything up to the last `/` or `\`, since the writer turns `\`
+/// into `/`. Tokens are kept; the corpus fetch matches them against real
+/// folder names ([`folder`]).
 pub fn module_directory(path: &str) -> String {
-    let trimmed = path.trim_end_matches('/');
-    match trimmed.rfind('/') {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    match trimmed.rfind(['/', '\\']) {
         Some(pos) => trimmed[..pos].to_string(),
         None => String::new(),
     }

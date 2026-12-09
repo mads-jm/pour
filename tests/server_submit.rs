@@ -851,6 +851,71 @@ async fn submit_auto_create_existing_value_is_not_auto_created() {
     );
 }
 
+/// The filesystem listing skips names that start with `.`, so `.decaf` is
+/// novel to a listing that succeeded while `Brew/Beans/.decaf.md` exists:
+/// the same stale list the API's cache fallback can serve. The stub must not
+/// be written over the note (#65).
+#[tokio::test]
+async fn submit_bare_stub_never_replaces_a_note_the_option_list_missed() {
+    let _home = StateHome::new().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let existing = tmp.path().join("Brew/Beans/.decaf.md");
+    std::fs::create_dir_all(existing.parent().unwrap()).unwrap();
+    std::fs::write(&existing, "mine").unwrap();
+
+    let state = make_state(autocreate_config(&fwd(tmp.path())), tmp.path());
+    let req = json_request(
+        "brew",
+        Some("test-token"),
+        json!({ "field_values": { "bean": ".decaf" } }),
+    );
+    let resp = make_router(state).oneshot(req).await.unwrap();
+    let status = resp.status();
+    let json = body_json(resp.into_body()).await;
+
+    assert_eq!(status, StatusCode::CREATED, "the capture saves: {json}");
+    assert!(tmp.path().join("Brew/note.md").exists(), "capture written");
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "mine");
+    assert_eq!(json["auto_created"].as_array().unwrap().len(), 0, "{json}");
+    let warnings = json["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{json}");
+    assert_eq!(warnings[0]["code"], "autocreate_failed");
+    assert_eq!(warnings[0]["field"], "bean");
+    assert_eq!(
+        warnings[0]["message"],
+        "a note already exists at Brew/Beans/.decaf.md"
+    );
+}
+
+/// A `create` module whose path already holds a note fails the write with
+/// 500 and leaves the note alone (#66).
+#[tokio::test]
+async fn submit_create_mode_never_replaces_the_note_at_its_path() {
+    let _home = StateHome::new().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let existing = tmp.path().join("Coffee/note.md");
+    std::fs::create_dir_all(existing.parent().unwrap()).unwrap();
+    std::fs::write(&existing, "mine").unwrap();
+
+    let state = make_state(create_config(&fwd(tmp.path())), tmp.path());
+    let req = json_request(
+        "coffee",
+        Some("test-token"),
+        json!({ "field_values": { "bean": "Kenya" } }),
+    );
+    let resp = make_router(state).oneshot(req).await.unwrap();
+    let status = resp.status();
+    let json = body_json(resp.into_body()).await;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    assert_eq!(json["error"]["code"], "write_error", "{json}");
+    assert_eq!(
+        json["error"]["details"]["engine_error"],
+        "a note already exists at Coffee/note.md"
+    );
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "mine");
+}
+
 // ---------------------------------------------------------------------------
 // Cache-Control: no-store (§12)
 // ---------------------------------------------------------------------------

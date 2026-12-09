@@ -126,6 +126,21 @@ fn a_date_format_with_slashes_spans_folder_levels() {
     assert!(!t.segments[2].matches("archive"));
 }
 
+/// The writer turns `\` into `/` after substitution, so a `\` in the path
+/// or in the date format starts a folder level too (#62).
+#[test]
+fn a_backslash_spans_folder_levels_like_a_slash() {
+    let slash = FolderTemplate::parse("Log/%Y/x", None);
+    for folder in ["Log\\%Y\\x", "Log\\%Y/x", "Log/%Y\\x"] {
+        assert_eq!(FolderTemplate::parse(folder, None), slash, "{folder:?}");
+    }
+    let t = FolderTemplate::parse("Journal/{{date}}", Some("%Y\\%m"));
+    assert_eq!(t.segments.len(), 3);
+    assert!(t.segments[1].matches("2026"));
+    assert!(t.segments[2].matches("12"));
+    assert!(!t.segments[1].matches("2026\\12"));
+}
+
 #[test]
 fn a_date_format_expands_the_chrono_specifiers_the_escaper_leaves_literal() {
     // `date_format` reaches chrono unescaped, so `%-d` and `%j` expand there.
@@ -159,37 +174,60 @@ fn a_modifier_before_the_wrong_letter_is_literal() {
 
 // ── The writer and the matcher read `%` the same way (#57) ───────────────────
 
-/// `%` plus every printable ASCII character but `\` (the writer turns it
-/// into `/`, which the matcher doesn't model), then the multi-character forms
-/// from #54, valid and with a wrong last letter.
+/// `%` plus every printable ASCII character, `\` included (the writer turns
+/// it into `/`, and so does the matcher), then the multi-character forms from
+/// #54, valid and with a wrong last letter.
 fn percent_probes() -> Vec<String> {
     let multi = [
         "%:z", "%::z", "%:::z", "%.f", "%.3f", "%.6f", "%.9f", "%3f", "%6f", "%9f", "%:q", "%::q",
         "%:::q", "%.q", "%.3q", "%3q", "%#q", "%#z", "%%%", "100%%",
     ];
     (0x20u8..0x7f)
-        .filter(|&b| b != b'\\')
         .map(|b| format!("%{}", b as char))
         .chain(multi.iter().map(|s| s.to_string()))
         .collect()
 }
 
-/// A few timestamps with one- and two-digit fields, morning and evening. The
-/// nanoseconds are non-zero because `%.f` renders nothing at zero, and an
-/// empty folder level drops out of the path.
+/// A few timestamps with one- and two-digit fields, morning and evening, and
+/// one with zero nanoseconds, where `%.f` renders nothing.
 fn instants() -> Vec<chrono::DateTime<chrono::Local>> {
     use chrono::{Local, TimeZone, Timelike};
     [
-        (2026, 1, 5, 3, 4, 5),
-        (2026, 12, 9, 14, 30, 0),
-        (1999, 10, 31, 23, 59, 59),
+        (2026, 1, 5, 3, 4, 5, 123_456_789),
+        (2026, 12, 9, 14, 30, 0, 123_456_789),
+        (1999, 10, 31, 23, 59, 59, 123_456_789),
+        (2026, 6, 1, 8, 0, 7, 0),
     ]
     .into_iter()
-    .map(|(y, mo, d, h, mi, s)| {
+    .map(|(y, mo, d, h, mi, s, ns)| {
         let t = Local.with_ymd_and_hms(y, mo, d, h, mi, s).unwrap();
-        t.with_nanosecond(123_456_789).unwrap()
+        t.with_nanosecond(ns).unwrap()
     })
     .collect()
+}
+
+/// Whether config load takes a create module whose `path` is `path`. A path
+/// it refuses never reaches the writer.
+fn module_path_loads(path: &str) -> Result<(), String> {
+    let toml = format!(
+        r#"
+[vault]
+base_path = "/tmp/vault"
+
+[modules.m]
+mode = "create"
+path = {}
+
+[[modules.m.fields]]
+name = "title"
+field_type = "text"
+prompt = "Title"
+"#,
+        toml::Value::String(path.to_string())
+    );
+    pour::config::Config::from_toml(&toml)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// Whether the folder template accepts the folder `rendered`, level by level.
@@ -214,19 +252,30 @@ fn written_folder(
     path.strip_suffix("/n.md").unwrap().to_string()
 }
 
+/// Each probe starts a folder level (`Log/%Y`) and sits mid-level
+/// (`Log/t%Y`). A path config load refuses (#62) is skipped, and only the
+/// fraction specifiers that write a dot folder may be refused.
 #[test]
 fn the_matcher_accepts_every_folder_the_writer_files_under() {
+    let mut refused = Vec::new();
     for probe in percent_probes() {
-        let folder = format!("Log/{probe}");
-        let template = FolderTemplate::parse(&folder, None);
-        for now in instants() {
-            let written = written_folder(&folder, None, now);
-            assert!(
-                accepts(&template, &written),
-                "{folder:?} wrote {written:?}, which the matcher rejects"
-            );
+        for folder in [format!("Log/{probe}"), format!("Log/t{probe}")] {
+            if let Err(e) = module_path_loads(&format!("{folder}/n.md")) {
+                assert!(e.contains("starts a folder with"), "{folder:?}: {e}");
+                refused.push(folder);
+                continue;
+            }
+            let template = FolderTemplate::parse(&folder, None);
+            for now in instants() {
+                let written = written_folder(&folder, None, now);
+                assert!(
+                    accepts(&template, &written),
+                    "{folder:?} wrote {written:?}, which the matcher rejects"
+                );
+            }
         }
     }
+    assert_eq!(refused, ["Log/%.f", "Log/%.3f", "Log/%.6f", "Log/%.9f"]);
 }
 
 #[test]
@@ -259,6 +308,7 @@ fn date_and_time_folders_accept_what_the_writer_files_under() {
         Some("%G-W%V"),
         Some("%_d %b"),
         Some("%%Y%m"),
+        Some("%Y\\%m"),
     ];
     for date_format in date_formats {
         for folder in ["Journal/{{date}}", "Log/{{date}}/{{time}}", "x/{{date}}-%H"] {
