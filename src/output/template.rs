@@ -1,8 +1,48 @@
 use crate::config::ModuleConfig;
 use crate::output::{CompositeData, render_composite_table};
 use crate::visibility::visible_field_indices;
-use chrono::{DateTime, Local};
+use anyhow::{Context, Result};
+use chrono::{DateTime, Local, TimeZone};
 use std::collections::{HashMap, HashSet};
+use std::fmt::{Display, Write};
+
+/// Characters that form a chrono strftime specifier on their own after a `%`.
+/// `%%` (a literal `%`) is one of them.
+const SINGLE_SPECIFIERS: &[char] = &[
+    'Y', 'C', 'y', 'm', 'b', 'B', 'h', 'd', 'e', 'a', 'A', 'w', 'u', 'U', 'W', 'G', 'g', 'V', 'D',
+    'x', 'F', 'v', 'H', 'k', 'I', 'l', 'P', 'p', 'M', 'S', 'f', 'R', 'T', 'X', 'r', 'Z', 'z', 'c',
+    '+', 's', 't', 'n', '%',
+];
+
+/// The multi-character specifiers chrono 0.4 can format, without their `%`:
+/// the time-zone offsets and the fractional seconds. `%#z` is missing on
+/// purpose, because chrono only parses it and formatting it fails.
+const MULTI_SPECIFIERS: &[&str] = &[
+    ":z", "::z", ":::z", ".f", ".3f", ".6f", ".9f", "3f", "6f", "9f",
+];
+
+/// How many bytes of `s` the strftime specifier at its start takes, `%`
+/// included, or `None` when `s` does not start with a specifier Pour hands
+/// to chrono.
+///
+/// This is the one table of specifiers. [`escape_nonspecifier_percent`]
+/// decides with it which `%` to keep, and the priors folder matcher
+/// (`crate::priors::folder`) decides with it which `%` starts a token, so
+/// the two read a template the same way.
+///
+/// Valid chrono specifiers that are not in the table (`%j`, `%q`, and the
+/// padding modifiers `%-d`, `%_d`, `%0d`) count as literal text. Expanding
+/// them would move notes that existing configs already write.
+pub fn specifier_len(s: &str) -> Option<usize> {
+    let after = s.strip_prefix('%')?;
+    if after.starts_with(SINGLE_SPECIFIERS) {
+        return Some(2);
+    }
+    MULTI_SPECIFIERS
+        .iter()
+        .find(|spec| after.starts_with(*spec))
+        .map(|spec| 1 + spec.len())
+}
 
 /// Escape `%` characters in a template that are NOT the start of a valid
 /// chrono strftime specifier by doubling them (`%` → `%%`).
@@ -14,54 +54,48 @@ use std::collections::{HashMap, HashSet};
 /// Chrono interprets `%%` as a literal `%`, so after `now.format()` runs, the
 /// doubled `%%` becomes `%` in the output — preserving the user's intent.
 ///
-/// The set of recognised single-character specifiers is drawn from the chrono
-/// `strftime` reference.  Multi-character specifiers that begin with `%:`,
-/// `%::`, `%:::`, `%#`, `%.`, `%3`, `%6`, `%9` are also handled.
-fn escape_nonspecifier_percent(template: &str) -> String {
-    // Single characters that follow `%` and form a valid chrono specifier.
-    const VALID_SPEC_CHARS: &[char] = &[
-        'Y', 'C', 'y', 'm', 'b', 'B', 'h', 'd', 'e', 'a', 'A', 'w', 'u', 'U', 'W', 'G', 'g', 'V',
-        'D', 'x', 'F', 'v', 'H', 'k', 'I', 'l', 'P', 'p', 'M', 'S', 'f', 'R', 'T', 'X', 'r', 'Z',
-        'z', 'c', '+', 's', 't', 'n', '%', // %% → literal %
-    ];
-
-    let chars: Vec<char> = template.chars().collect();
+/// Each specifier is read whole ([`specifier_len`]): `%%` is kept as one unit,
+/// so `100%%/` stays `100%%/`, and `%:q` is escaped because `%:` only starts
+/// a specifier when `z` follows. Every string this returns formats without
+/// error.
+pub fn escape_nonspecifier_percent(template: &str) -> String {
     let mut out = String::with_capacity(template.len() + 4);
-    let mut i = 0;
+    let mut rest = template;
 
-    while i < chars.len() {
-        if chars[i] != '%' {
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        }
-
-        // We have a `%`. Look ahead to decide if it starts a valid specifier.
-        let next = chars.get(i + 1).copied();
-
-        let is_valid = match next {
-            None => false, // trailing `%` — not a specifier
-            Some(':') => {
-                // %:z, %::z, %:::z — all valid
-                true
+    while let Some(pos) = rest.find('%') {
+        out.push_str(&rest[..pos]);
+        rest = &rest[pos..];
+        match specifier_len(rest) {
+            Some(len) => {
+                out.push_str(&rest[..len]);
+                rest = &rest[len..];
             }
-            Some('#') => true,                         // %#z
-            Some('.') => true,                         // %.f, %.3f, %.6f, %.9f
-            Some('3') | Some('6') | Some('9') => true, // %3f, %6f, %9f
-            Some(c) => VALID_SPEC_CHARS.contains(&c),
-        };
-
-        if is_valid {
-            out.push('%');
-        } else {
-            // Not a valid specifier — escape by doubling.
-            out.push('%');
-            out.push('%');
+            None => {
+                // Not a valid specifier — escape by doubling.
+                out.push_str("%%");
+                rest = &rest[1..];
+            }
         }
-        i += 1;
     }
+    out.push_str(rest);
 
     out
+}
+
+/// Format `now` with the strftime string `fmt`, returning an error where
+/// `now.format(fmt).to_string()` would panic (a specifier chrono can't
+/// format, such as `%:q` or a trailing `%`).
+///
+/// The output of [`escape_nonspecifier_percent`] never fails here. Any other
+/// format string from a config can, so a caller that formats one should go
+/// through this.
+pub fn try_format<Tz: TimeZone>(now: &DateTime<Tz>, fmt: &str) -> Result<String, std::fmt::Error>
+where
+    Tz::Offset: Display,
+{
+    let mut out = String::new();
+    write!(out, "{}", now.format(fmt))?;
+    Ok(out)
 }
 
 /// The field whose value backs the `{{slug}}` / `{{slug_or_time}}` tokens.
@@ -253,18 +287,25 @@ fn replace_bridging_quotes(haystack: &str, placeholder: &str, value: &str) -> St
 ///
 /// `now` is passed explicitly so callers can supply a `captured_at`-derived
 /// timestamp (server) or `Local::now()` (TUI) without internal clock calls.
+///
+/// # Errors
+///
+/// Returns an error if chrono fails to format the escaped template. The
+/// escape pass makes every template formattable, so this is a guard that
+/// turns a future escaper bug into a failed write instead of a panic.
 pub fn render_path(
     template: &str,
     field_values: &HashMap<String, String>,
     date_format: Option<&str>,
     now: DateTime<Local>,
-) -> String {
+) -> Result<String> {
     // Step 1: Expand strftime specifiers on the raw template FIRST so that
     // user-supplied field values containing `%` are never passed through chrono.
     // Escape `%` that is NOT part of a valid specifier (e.g. "100% Coffee") so
     // those literal percent signs survive the chrono pass unchanged.
     let escaped_template = escape_nonspecifier_percent(template);
-    let strftime_expanded = now.format(&escaped_template).to_string();
+    let strftime_expanded = try_format(&now, &escaped_template)
+        .with_context(|| format!("path {template:?} could not be formatted"))?;
 
     // Step 2: Replace special tokens using already-formatted strings.
     // These are resolved after strftime so their output (e.g. "2026-04-01") is
@@ -307,7 +348,7 @@ pub fn render_path(
     // are left untouched — only the filename stem + extension are sanitized.
     // This handles cases like {{time}} resolving to "19:30" which contains
     // a colon, illegal on Windows.
-    sanitize_path_filename(&normalized)
+    Ok(sanitize_path_filename(&normalized))
 }
 
 /// Render an append-mode template by replacing `{{field}}` placeholders
@@ -325,6 +366,11 @@ pub fn render_path(
 ///
 /// `now` is passed explicitly so callers can supply a `captured_at`-derived
 /// timestamp (server) or `Local::now()` (TUI) without internal clock calls.
+///
+/// # Errors
+///
+/// Returns an error if chrono fails to format the escaped template, as
+/// [`render_path`] does.
 pub fn render_append_template(
     template: &str,
     fields: &HashMap<String, String>,
@@ -333,7 +379,7 @@ pub fn render_append_template(
     callout_overrides: &HashMap<String, String>,
     callout_titles: &HashMap<String, String>,
     now: DateTime<Local>,
-) -> String {
+) -> Result<String> {
     // Compute visible field names once; hidden fields render as empty string.
     let visible_indices = visible_field_indices(&module.fields, fields);
     let visible_names: HashSet<&str> = visible_indices
@@ -346,7 +392,8 @@ pub fn render_append_template(
     // Escape `%` that is NOT part of a valid specifier (e.g. "100% Coffee") so
     // those literal percent signs survive the chrono pass unchanged.
     let escaped_template = escape_nonspecifier_percent(template);
-    let strftime_expanded = now.format(&escaped_template).to_string();
+    let strftime_expanded = try_format(&now, &escaped_template)
+        .with_context(|| format!("append_template {template:?} could not be formatted"))?;
 
     // Step 2: Replace special tokens — date always uses %Y-%m-%d in append mode.
     let mut special_vars: HashMap<String, String> = HashMap::new();
@@ -441,12 +488,12 @@ pub fn render_append_template(
 
     // Substitute field placeholders; leave unknowns as-is (Leave mode). A
     // multi-line value on a `>`-prefixed line keeps the quote going.
-    substitute_keys(
+    Ok(substitute_keys(
         &result,
         &resolved_vars,
         OnUnknown::Leave,
         QuotedLines::Bridge,
-    )
+    ))
 }
 
 /// Sanitize the filename portion of a vault-relative path.

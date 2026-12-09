@@ -189,7 +189,8 @@ pub(super) async fn run(ctx: &mut SubmitContext, state: &AppState) -> Result<(),
             let vault_path = crate::autocreate::note_vault_path(source, &stem);
             let content = crate::autocreate::build_note_content(&today);
 
-            match state.transport.create_file(&vault_path, &content).await {
+            match crate::autocreate::create_new_note(&state.transport, &vault_path, &content).await
+            {
                 Ok(()) => {
                     let mut cached = cache.get(source).unwrap_or_default();
                     if !crate::autocreate::is_existing_option(&stem, &cached) {

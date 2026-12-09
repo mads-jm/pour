@@ -1,3 +1,4 @@
+pub(super) mod anchor;
 pub(super) mod clip;
 pub(super) mod composite;
 pub(super) mod fields;
@@ -119,6 +120,7 @@ pub fn render(app: &App, frame: &mut Frame) {
         || form_state.callout_title_edit.is_some()
         || form_state.sub_form.is_some()
         || form_state.composite_open
+        || form_state.field_preset_picker.is_some()
         || form_state.textarea_open
         || form_state.dropdown_open;
 
@@ -212,19 +214,36 @@ pub fn render(app: &App, frame: &mut Frame) {
                         || form_state.callout_overrides.contains_key("_callout_type"))
             });
 
-        let mut spans = vec![
-            Span::styled(" s", Style::default().fg(Color::Yellow)),
-            Span::raw(" save  "),
-            Span::styled("d", Style::default().fg(Color::Yellow)),
-            Span::raw(" delete  "),
-        ];
-        if has_picker {
-            spans.push(Span::styled("p", Style::default().fg(Color::Yellow)));
-            spans.push(Span::raw(" picker  "));
+        // On a table's row with the editor closed, bare `s`/`l`/`p` act on the
+        // table's own presets, so the form preset keys are not offered there.
+        let on_table_row = !form_state.composite_open
+            && active_field_cfg
+                .is_some_and(|f| f.field_type == crate::config::FieldType::CompositeArray);
+        let mut spans = if on_table_row {
+            vec![
+                Span::styled(" s", Style::default().fg(Color::Yellow)),
+                Span::raw(" save rows  "),
+                Span::styled("l", Style::default().fg(Color::Yellow)),
+                Span::raw(" load  "),
+                Span::styled("p", Style::default().fg(Color::Yellow)),
+                Span::raw(" cycle  "),
+            ]
         } else {
-            spans.push(Span::styled("←→", Style::default().fg(Color::Yellow)));
-            spans.push(Span::raw(" cycle  "));
-        }
+            let mut spans = vec![
+                Span::styled(" s", Style::default().fg(Color::Yellow)),
+                Span::raw(" save  "),
+                Span::styled("d", Style::default().fg(Color::Yellow)),
+                Span::raw(" delete  "),
+            ];
+            if has_picker {
+                spans.push(Span::styled("p", Style::default().fg(Color::Yellow)));
+                spans.push(Span::raw(" picker  "));
+            } else {
+                spans.push(Span::styled("←→", Style::default().fg(Color::Yellow)));
+                spans.push(Span::raw(" cycle  "));
+            }
+            spans
+        };
         spans.extend([
             Span::styled("↑↓/Tab", Style::default().fg(Color::Yellow)),
             Span::raw(" navigate  "),

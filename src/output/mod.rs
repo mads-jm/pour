@@ -23,7 +23,8 @@ const DEFAULT_FRONTMATTER_DATE_FORMAT: &str = "%Y-%m-%d";
 /// Execute a **create** write: generate a new Markdown file with YAML
 /// frontmatter and an optional body, then write it via the transport.
 ///
-/// Returns the resolved vault-relative path of the created file.
+/// Returns the resolved vault-relative path of the created file. Fails, and
+/// writes nothing, when a note already exists at that path.
 ///
 /// `now` is passed explicitly so that `captured_at`-derived timestamps from
 /// the server are threaded through correctly, while the TUI passes `Local::now()`.
@@ -99,7 +100,7 @@ pub async fn write_create(
         content.push('\n');
     }
 
-    let mut vault_path = template::render_path(&module.path, field_values, date_format, now);
+    let mut vault_path = template::render_path(&module.path, field_values, date_format, now)?;
 
     // If the resolved path has no file extension, treat it as a directory
     // and auto-generate a timestamped filename for uniqueness.
@@ -115,7 +116,9 @@ pub async fn write_create(
         );
     }
 
-    transport.create_file(&vault_path, &content).await?;
+    // Never replace a note already at the path: over the API `create_file`
+    // is a plain PUT (#66).
+    crate::autocreate::create_new_note(transport, &vault_path, &content).await?;
 
     Ok(vault_path)
 }
@@ -153,7 +156,7 @@ pub async fn write_append(
             callout_overrides,
             callout_titles,
             now,
-        ),
+        )?,
         None => {
             // Fallback: join all body-target fields with newlines.
             let (_, _, body_parts) = partition_fields(
@@ -167,7 +170,7 @@ pub async fn write_append(
         }
     };
 
-    let vault_path = template::render_path(&module.path, field_values, date_format, now);
+    let vault_path = template::render_path(&module.path, field_values, date_format, now)?;
     transport
         .append_under_heading(
             &vault_path,

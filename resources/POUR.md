@@ -53,12 +53,14 @@ on_save = true                                      # tone on a saved TUI captur
 # ... (see Templates section)
 ```
 
+A `date_format` chrono can't format, such as `%:x` or a trailing `%`, fails the whole config at load.
+
 ## Modules
 
 Three modes:
 
 - **`mode = "append"`** — adds a line/block under a heading in an existing file. Required: `append_under_header`. Usually paired with `append_template` to format the output line.
-- **`mode = "create"`** — writes a new file per entry. `path` typically uses `%Y%m%d` or `{{field}}` interpolation to produce unique filenames.
+- **`mode = "create"`** — writes a new file per entry. `path` typically uses `%Y%m%d` or `{{field}}` interpolation to produce unique filenames. If a note is already at the path, the write fails and nothing is written, over the API or the filesystem, so a module captured more than once a day needs `%H%M%S` or a field token in its `path`.
 - **`mode = "update"`**: rewrites named frontmatter keys on a note that already exists (typically today's daily note). It never creates the note and never touches the body. Meant for `toggle` and `counter` habit fields. If the note lacks a key, pour inserts it and prints a notice that the template is stale. A note with no frontmatter block is an error. Rejects `append_under_header`, `append_template`, `append_shallow`, `daily_link`, `frontmatter`, `frontmatter_date_format`, and any field that is `composite_array`, `list = true`, or targets the body.
 
 Rule of thumb from the design: ambient day state (did it, how much so far) is an `update` property on the periodic note; anything with detail worth remembering is a `create` note. Never record the same signal both ways, and never mirror into frontmatter a count that can be derived from event notes.
@@ -68,7 +70,7 @@ Module keys:
 | Key | Required | Notes |
 |-----|----------|-------|
 | `mode` | yes | `"append"`, `"create"`, or `"update"` |
-| `path` | yes | Vault-relative (or relative to `base_path`, if set). strftime tokens (`%Y %m %d %H %M %S`), `{{date}}` (uses `[vault].date_format`), `{{time}}`, `{{slug}}`, `{{slug_or_time}}`, `{{field_name}}`. Unknown placeholders are stripped. A create-mode path with no extension is treated as a directory and gets a `<date> <HH-MM-SS>.md` filename |
+| `path` | yes | Vault-relative (or relative to `base_path`, if set). strftime tokens (`%Y %m %d %H %M %S`), `{{date}}` (uses `[vault].date_format`), `{{time}}`, `{{slug}}`, `{{slug_or_time}}`, `{{field_name}}`. Unknown placeholders are stripped. A create-mode path with no extension is treated as a directory and gets a `<date> <HH-MM-SS>.md` filename. `%%` writes a literal `%`, and a `%` that starts no strftime specifier stays literal, as in `100% off`. `\` separates folders as `/` does. A folder name can't start with `%.f`, `%.3f`, `%.6f` or `%.9f`, which would write a `.123`-style folder Obsidian hides; config load fails if one does |
 | `display_name` | no | Dashboard label; defaults to module key |
 | `icon` | no | Emoji shown on dashboard. In create mode, also written to output frontmatter |
 | `append_under_header` | append only | Heading text to append under (e.g. `"## Log"`) |
@@ -82,7 +84,7 @@ Module keys:
 | `base_path` | no | Per-module root override. **Absolute only — `~` is NOT expanded.** Resolution: `[modules.<n>.platform][OS]` → `base_path` → `[vault.platform][OS]` → `[vault].base_path`. Such a module always writes via the filesystem transport (the Obsidian API can only reach its own vault) and reports `FileSystem` in the summary. `path` stays root-relative — traversal is still rejected |
 | `[modules.<n>.platform]` | no | Per-OS overrides for this module's `base_path`, keyed by `std::env::consts::OS` (`linux`/`macos`/`windows`). Mirrors `[vault.platform]` |
 | `[modules.<n>.frontmatter]` | no | Create mode only. Static key→value frontmatter merged **after** captured fields, in alphabetical key order. Arrays → YAML block sequences (even single-element); scalars → scalars. **No token interpolation — values are literal.** A key that collides with a captured field is skipped (the capture wins). `date` is not permitted here |
-| `frontmatter_date_format` | no | Create mode only. strftime for the auto-injected `date` key. Absent → `%Y-%m-%d`. Emitted **unquoted**, so a format containing `": "` yields invalid YAML |
+| `frontmatter_date_format` | no | Create mode only. strftime for the auto-injected `date` key. Absent → `%Y-%m-%d`. Emitted **unquoted**, so a format containing `": "` yields invalid YAML. A value chrono can't format, such as `%:x` or a trailing `%`, fails the whole config at load |
 | `post_write_shell` | no | Shell command run after a successful write, from `base_path`. Only `{{base_path}}`, `{{rel_path}}`, `{{abs_path}}`, `{{slug}}`, `{{slug_or_time}}` interpolate — **any other token is rejected at load**. Best-effort: a failure or a 30s timeout warns, never loses the note. Runs after TUI saves (and serve captures when opted in), not after one-shot capture |
 | `post_write_shell_on_serve` | no | Whether `post_write_shell` also fires for LAN (`pour serve`) captures. **Defaults to `false`.** Requires `post_write_shell` |
 
@@ -164,18 +166,18 @@ An unknown module, unknown field, unsupported field type, bad token, or extra ar
 
 ## Priors panel
 
-`[modules.<n>.priors]` configures a read-only panel in the TUI form that shows the most similar past captures from the module's folder, one column per capture, each row on the same line as its form field. A cell equal to the form's current value shows `·`. It never writes and never blocks submit. Fields that another field's `show_when` names act as a hard filter: a capture whose value differs from a filled one is dropped. The rest score one point per agreeing `match_on` field; `rank_by` and then recency break ties. Every key is optional; without the block pour matches on every wikilink or select field, ranks ties by recency, shows every field except textarea and composite_array, and shows 3 columns.
+`[modules.<n>.priors]` configures a read-only panel in the TUI form that shows the most similar past captures from the module's folder, one column per capture, each row on the same line as its form field. A cell equal to the form's current value shows `·`. It never writes and never blocks submit. Fields that another field's `show_when` names act as a hard filter: a capture whose value differs from a filled one is dropped. The rest score one point per agreeing `match_on` field; `rank_by` and then recency break ties. Every key is optional; without the block pour matches on every wikilink or select field, ranks ties by recency, shows every field except textarea, composite_array, and body-target fields, and shows 3 columns. Without the block only `create` and `update` modules get a panel, and only when that default shows at least one field; an `append` module needs a `[priors]` block to get one.
 
 ```toml
 [modules.coffee.priors]
 match_on = ["bean", "brewer", "grinder"]   # similarity, most important first; earlier fields break equal scores
-rank_by  = "rating desc"                   # tie-breaker: "<field> desc|asc", "recent", or "none"
+rank_by  = "rating desc"                   # tie-breaker: "<field> desc|asc", "recent", or "none" (newest name first)
 show     = ["dose_g", { field = "time_s", agg = "mean" }]   # agg (median default, mean, max, min, latest) only feeds the summary column
 limit    = 3                               # one column per capture; must be > 0
 summary  = true                            # optional aggregate column; default false
 ```
 
-All referenced fields must exist on the module. `match_on` object form takes `mode = "equality"` or `"wikilink"`; `"overlap"`, `"window"`, and `rank_by` `max`/`min` are reserved and rejected at load. `Ctrl+R` collapses the panel to one line, and terminals narrower than 74 columns get that line instead of columns. Captures are read from the folder part of `path` (before the last `/`) as written, so a token there, as in `Coffee/%Y/...`, is not expanded and the panel finds nothing. Cells come from frontmatter, so fields written to the note body show blank.
+All referenced fields must exist on the module. `match_on` object form takes `mode = "equality"` or `"wikilink"`; `"overlap"`, `"window"`, and `rank_by` `max`/`min` are reserved and rejected at load. `Ctrl+R` collapses the panel to one line, and terminals narrower than 74 columns get that line instead of columns. Captures are read from the folder part of `path` up to the last `/` or `\`, and `\` separates folders as `/` does. A token there matches every folder it could have produced, so `Coffee/%Y/...` reads `Coffee/2026/` and `Coffee/2025/` but not `Coffee/Beans/`. A `{{date}}` folder matches only names in the shape of `[vault].date_format`, so changing `date_format` stops priors reading folders written under the old one, and a `{{time}}` folder matches only `HH:MM` names. Folders and notes whose names start with `.` are skipped. Each resolve reads at most 500 notes across those folders, newest name first, so the cap keeps the newest. A module with its own `base_path` or `platform` root reads its priors from that root. Cells come from frontmatter, so a body field named in a `show` you write shows blank.
 
 ## Templates (inline creation)
 
@@ -200,6 +202,8 @@ Constraints:
 - Template `path` must contain `{{name}}` and be vault-relative (no absolute, drive, or UNC path, no `..`)
 - Any other `{{token}}` in the `path` must be one of the template's fields: `Brewers/{{category}}/{{name}}.md` routes by the `category` field
 - `post_create_command` only valid when `create_template` is set
+- A `%` in the template `path` that starts no strftime specifier makes the create fail with no note written; write `%%` for a literal `%`
+- Pour never replaces an existing note. If one is already at the template path, no note is created. The TUI sub-form shows the error, and `pour serve` saves the capture with an `autocreate_failed` warning. A bare stub, for a field without `create_template`, is never written over a note either. The capture still saves, and the TUI prints the reason to stderr after it exits
 - Referenced template names in `create_template` must exist in `[templates]`
 
 ## Presets (`presets.json`)
@@ -244,7 +248,7 @@ Behavior:
 - **NEVER put a field token in `post_write_shell`.** `{{title}}`/`{{field_name}}` are **rejected at config-load time**, not stripped — that rejection is a security boundary, not a limitation to work around. The allowed tokens are all Pour-generated and cannot carry user text, which is why the command needs no quoting. If a hook seems to need a captured value, that is a request to change the execution model (argv-style), not the token list.
 - **`post_write_shell` is arbitrary command execution from config.** Do not add one on a user's behalf without asking. A hook that auto-commits and pushes turns a bad capture into public history.
 - **TOML ordering around `[modules.<n>.frontmatter]` / `[modules.<n>.platform]`** — every plain module key must come **before** these sub-table headers. A `post_write_shell` written after `[modules.<n>.frontmatter]` silently becomes a frontmatter entry instead of a hook, with no error.
-- **`{{slug}}` needs a `title` field, and `%S` in the path.** It is derived from the module's `title` field, is dash-prefixed (`-my-title`), and is empty when untitled — so two untitled captures in the same minute collide on `%Y%m%d-%H%M`. A filesystem collision is a hard error that discards the entry just typed. Use `%Y%m%d-%H%M%S{{slug}}.md`.
+- **`{{slug}}` needs a `title` field, and `%S` in the path.** It is derived from the module's `title` field, is dash-prefixed (`-my-title`), and is empty when untitled — so two untitled captures in the same minute collide on `%Y%m%d-%H%M`. A collision is a hard error on both transports and discards the entry just typed. Use `%Y%m%d-%H%M%S{{slug}}.md`.
 - **`config_version` is checked against the build.** The current schema is `"0.4.0"`; absent means `"0.1.0"`. While the major is 0, a higher *minor* than the build's is rejected at load (a `0.5.0` config fails on a `0.4.0` build); from 1.0 on, only a higher major is. Older versions always load. Set it truthfully: an older binary silently ignores keys it does not know (there is no `deny_unknown_fields`), so the version check is the only thing that stops a config using `post_write_shell` from loading on a build that never runs it.
 - **Number fields are quoted in create-mode frontmatter.** `dose_g: "15"`, not `dose_g: 15`. A YAML parser, Dataview included, reads that as the string `"15"`. Only `update` modules, composite number cells, and static `[modules.<n>.frontmatter]` numbers are written bare.
 

@@ -2288,6 +2288,629 @@ fn popout_opens_directly_below_the_active_textarea() {
     assert!(row(&shot.buf, 3 + 3).contains("Aside :"));
 }
 
+// ── Select dropdown and table editor anchors (#22) ──
+//
+// Same row math as the popout: each overlay's top border sits on the first
+// screen row under its field, however many rows the items above take.
+
+/// A textarea (with a callout when `callout`, so it takes two rows), a
+/// static select, an `allow_create` dynamic select and a table.
+fn anchor_app(callout: bool) -> App {
+    let callout_line = if callout { "callout = \"note\"" } else { "" };
+    let toml = format!(
+        r#"
+[vault]
+base_path = "/tmp/vault"
+
+[modules.anchor]
+mode = "create"
+path = "anchor.md"
+
+[[modules.anchor.fields]]
+name = "aside"
+field_type = "textarea"
+prompt = "Aside"
+{callout_line}
+
+[[modules.anchor.fields]]
+name = "origin"
+field_type = "static_select"
+prompt = "Origin"
+options = ["Ethiopia", "Colombia", "Kenya"]
+
+[[modules.anchor.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+allow_create = true
+source = "beans"
+
+[[modules.anchor.fields]]
+name = "recipe"
+field_type = "composite_array"
+prompt = "Recipe"
+
+[[modules.anchor.fields.sub_fields]]
+name = "amount"
+field_type = "number"
+prompt = "Amount"
+"#
+    );
+    let mut app = app_from(&toml, "anchor");
+    app.form_state.as_mut().unwrap().field_options.insert(
+        "bean".to_string(),
+        vec!["Ethiopia Sidama".to_string(), "Kenya AA".to_string()],
+    );
+    app
+}
+
+// active_field slots in `anchor_app` (preset row is 0).
+const ANCHOR_ORIGIN: usize = 2;
+const ANCHOR_BEAN: usize = 3;
+const ANCHOR_RECIPE: usize = 4;
+
+/// (callout above?, preset description?, rows the items above the field add).
+/// With neither, every item is one row and the overlays open where they did
+/// before the fix: under list row `active_field`.
+const ANCHOR_CASES: [(bool, bool, u16); 4] = [
+    (false, false, 0),
+    (true, false, 1),
+    (false, true, 1),
+    (true, true, 2),
+];
+
+#[test]
+fn select_dropdown_opens_directly_below_the_select_row() {
+    for (callout, described, extra) in ANCHOR_CASES {
+        let mut app = anchor_app(callout);
+        if described {
+            select_described_preset(&mut app);
+        }
+        focus(&mut app, ANCHOR_ORIGIN, "origin");
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.form_state.as_ref().unwrap().dropdown_open);
+
+        let origin_row = ANCHOR_ORIGIN as u16 + extra;
+        let shot = shoot(&app, 80, 24);
+        let p = popout(&shot);
+        assert_eq!(
+            p.y,
+            3 + origin_row + 1,
+            "callout {callout}, described {described}: dropdown top border should sit right under the select row"
+        );
+        assert!(
+            row(&shot.buf, 3 + origin_row).contains("Origin : <select> [^]"),
+            "callout {callout}, described {described}: select row hidden: {:?}",
+            row(&shot.buf, 3 + origin_row)
+        );
+    }
+}
+
+#[test]
+fn allow_create_search_text_stays_visible_above_its_dropdown() {
+    // "et" matches an option, so the Options list opens; "zz" matches none,
+    // so the "+ Create" box opens. Both anchor under the search row.
+    for search in ["et", "zz"] {
+        for (callout, described, extra) in ANCHOR_CASES {
+            let mut app = anchor_app(callout);
+            if described {
+                select_described_preset(&mut app);
+            }
+            focus(&mut app, ANCHOR_BEAN, "bean");
+            for c in search.chars() {
+                handle_key(&mut app, key(KeyCode::Char(c)));
+            }
+            assert!(app.form_state.as_ref().unwrap().dropdown_open);
+
+            let bean_row = ANCHOR_BEAN as u16 + extra;
+            let shot = shoot(&app, 80, 24);
+            let p = popout(&shot);
+            let case = format!("search {search:?}, callout {callout}, described {described}");
+            assert_eq!(
+                p.y,
+                3 + bean_row + 1,
+                "{case}: box top border should sit right under the search row"
+            );
+            assert!(
+                row(&shot.buf, 3 + bean_row).contains(&format!("Bean : {search} [^]")),
+                "{case}: search text hidden: {:?}",
+                row(&shot.buf, 3 + bean_row)
+            );
+            let expected = if search == "zz" { "Create" } else { "Options" };
+            assert!(
+                (p.y..p.bottom()).any(|y| row(&shot.buf, y).contains(expected)),
+                "{case}: expected the {expected} box"
+            );
+        }
+    }
+}
+
+#[test]
+fn table_editor_opens_directly_below_the_table_row() {
+    for (callout, described, extra) in ANCHOR_CASES {
+        let mut app = anchor_app(callout);
+        if described {
+            select_described_preset(&mut app);
+        }
+        focus(&mut app, ANCHOR_RECIPE, "recipe");
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.form_state.as_ref().unwrap().composite_open);
+
+        let recipe_row = ANCHOR_RECIPE as u16 + extra;
+        let shot = shoot(&app, 80, 24);
+        let p = popout(&shot);
+        assert_eq!(
+            p.y,
+            3 + recipe_row + 1,
+            "callout {callout}, described {described}: editor top border should sit right under the table row"
+        );
+        assert!(
+            row(&shot.buf, 3 + recipe_row).contains("Recipe : add rows [^]"),
+            "callout {callout}, described {described}: table row hidden: {:?}",
+            row(&shot.buf, 3 + recipe_row)
+        );
+    }
+}
+
+// ── Overlays at the bottom of a tall form (#22) ──
+//
+// The fields area is 18 rows (0..=17). Callout textareas push the select,
+// the dynamic select and the table onto its last rows, too close to the
+// bottom for the overlay, so it opens above the field with its bottom border
+// on the row over it, at the height it gets with room.
+
+/// `callouts` callout textareas, then the fields of `anchor_app`.
+fn tall_app(callouts: usize) -> App {
+    let mut toml = String::from(
+        "[vault]\nbase_path = \"/tmp/vault\"\n\n[modules.tall]\nmode = \"create\"\npath = \"tall.md\"\n",
+    );
+    for i in 1..=callouts {
+        toml.push_str(&format!(
+            "\n[[modules.tall.fields]]\nname = \"c{i}\"\nfield_type = \"textarea\"\nprompt = \"C{i}\"\ncallout = \"note\"\n"
+        ));
+    }
+    toml.push_str(
+        r#"
+[[modules.tall.fields]]
+name = "origin"
+field_type = "static_select"
+prompt = "Origin"
+options = ["Ethiopia", "Colombia", "Kenya"]
+
+[[modules.tall.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+allow_create = true
+source = "beans"
+
+[[modules.tall.fields]]
+name = "recipe"
+field_type = "composite_array"
+prompt = "Recipe"
+
+[[modules.tall.fields.sub_fields]]
+name = "amount"
+field_type = "number"
+prompt = "Amount"
+"#,
+    );
+    let mut app = app_from(&toml, "tall");
+    app.form_state.as_mut().unwrap().field_options.insert(
+        "bean".to_string(),
+        vec!["Ethiopia Sidama".to_string(), "Kenya AA".to_string()],
+    );
+    app
+}
+
+/// (callouts, preset description?, list row of the static select). The
+/// dynamic select and the table follow on the next two rows.
+const TALL_CASES: [(usize, bool, u16); 2] = [(7, false, 15), (6, true, 14)];
+
+/// Opens `tall_app` for each case, presses `open` on the field `offset` slots
+/// after the static select, and checks the overlay is `height` rows tall,
+/// ends on the row over the field, and leaves the field's row showing `text`.
+fn assert_opens_above(offset: usize, open: &[KeyCode], height: u16, text: &str, what: &str) {
+    for (callouts, described, origin_row) in TALL_CASES {
+        let mut app = tall_app(callouts);
+        if described {
+            select_described_preset(&mut app);
+        }
+        let slot = callouts + 1 + offset;
+        let name = ["origin", "bean", "recipe"][offset];
+        focus(&mut app, slot, name);
+        for &code in open {
+            handle_key(&mut app, key(code));
+        }
+
+        let field_row = 3 + origin_row + offset as u16;
+        let shot = shoot(&app, 80, 24);
+        let p = popout(&shot);
+        let case = format!("{what}, {callouts} callouts, described {described}");
+        assert_eq!(p.height, height, "{case}: overlay drawn at {p:?}");
+        assert_eq!(
+            p.bottom(),
+            field_row,
+            "{case}: bottom border should sit right above the field row"
+        );
+        assert!(
+            row(&shot.buf, field_row).contains(text),
+            "{case}: field row hidden: {:?}",
+            row(&shot.buf, field_row)
+        );
+    }
+}
+
+#[test]
+fn select_dropdown_moves_above_the_select_near_the_bottom() {
+    // Three options and two borders.
+    assert_opens_above(0, &[KeyCode::Enter], 5, "Origin : <select> [^]", "dropdown");
+}
+
+#[test]
+fn allow_create_boxes_move_above_the_search_text_near_the_bottom() {
+    // "a" matches both beans: two options and two borders.
+    assert_opens_above(1, &[KeyCode::Char('a')], 4, "Bean : a [^]", "options");
+    let zz = [KeyCode::Char('z'), KeyCode::Char('z')];
+    assert_opens_above(1, &zz, 3, "Bean : zz [^]", "create box");
+}
+
+#[test]
+fn table_editor_moves_above_the_table_row_near_the_bottom() {
+    // 14 rows, the most it takes with room below.
+    assert_opens_above(2, &[KeyCode::Enter], 14, "Recipe : add rows [^]", "editor");
+
+    // The preset subtitle adds a row, and the hint line still shows.
+    let mut app = tall_app(7);
+    app.form_state
+        .as_mut()
+        .unwrap()
+        .last_applied_field_preset
+        .insert("recipe".to_string(), "salty".to_string());
+    focus(&mut app, 10, "recipe");
+    handle_key(&mut app, key(KeyCode::Enter));
+    let shot = shoot(&app, 80, 24);
+    let p = popout(&shot);
+    assert_eq!(p.height, 15, "editor with subtitle drawn at {p:?}");
+    assert_eq!(p.bottom(), 3 + 17);
+    let inside: Vec<String> = (p.y..p.bottom()).map(|y| row(&shot.buf, y)).collect();
+    assert!(inside.iter().any(|r| r.contains("from preset: salty")));
+    assert!(inside.iter().any(|r| r.contains("Esc done")));
+    assert!(row(&shot.buf, 3 + 17).contains("Recipe : add rows [^]"));
+}
+
+#[test]
+fn overlays_near_the_bottom_render_at_any_terminal_height() {
+    // Short terminals leave neither side room; the render must still not panic.
+    let opens: [(usize, &[KeyCode]); 4] = [
+        (8, &[KeyCode::Enter]),
+        (9, &[KeyCode::Char('a')]),
+        (9, &[KeyCode::Char('z')]),
+        (10, &[KeyCode::Enter]),
+    ];
+    for (slot, keys) in opens {
+        let mut app = tall_app(7);
+        let name = ["origin", "bean", "recipe"][slot - 8];
+        focus(&mut app, slot, name);
+        for &code in keys {
+            handle_key(&mut app, key(code));
+        }
+        for h in 1..=30 {
+            shoot(&app, 80, h);
+        }
+    }
+}
+
+/// Checks the overlay is `height` rows tall and opens under screen row
+/// `field_row` when `below`, or ends on the row over it otherwise.
+fn assert_side(shot: &Shot, field_row: u16, below: bool, height: u16, case: &str) {
+    let p = popout(shot);
+    assert_eq!(p.height, height, "{case}: overlay drawn at {p:?}");
+    if below {
+        assert_eq!(
+            p.y,
+            field_row + 1,
+            "{case}: should open under the field row"
+        );
+    } else {
+        assert_eq!(
+            p.bottom(),
+            field_row,
+            "{case}: should end on the row over the field"
+        );
+    }
+}
+
+const TEN_BEANS: [&str; 10] = [
+    "Brazil Cerrado",
+    "Burundi Kayanza",
+    "Colombia Huila",
+    "Ethiopia Sidama",
+    "Ethiopia Yirga",
+    "Guatemala Antigua",
+    "Kenya AA",
+    "Kenya Peaberry",
+    "Peru Cajamarca",
+    "Rwanda Huye",
+];
+
+#[test]
+fn allow_create_boxes_keep_their_side_while_the_search_narrows() {
+    // Six callouts put Bean on list row 14, with 3 rows free under it at 24
+    // rows and 4 at 25. That fits the one-match list and the Create box but
+    // not three options. The side comes from all ten beans, so every step
+    // opens above, typing and backspacing alike.
+    let typed = |s: &str| s.chars().map(KeyCode::Char).collect::<Vec<_>>();
+    for h in [24, 25] {
+        let mut app = tall_app(6);
+        app.form_state.as_mut().unwrap().field_options.insert(
+            "bean".to_string(),
+            TEN_BEANS.iter().map(|b| b.to_string()).collect(),
+        );
+        focus(&mut app, 8, "bean");
+        let field_row = 3 + 14;
+        let steps = [
+            (typed("k"), "k", "Options", 5),
+            (typed("enya a"), "kenya a", "Options", 3),
+            (typed("x"), "kenya ax", "New", 3),
+            (vec![KeyCode::Backspace; 7], "k", "Options", 5),
+        ];
+        for (keys, search, title, height) in steps {
+            for code in keys {
+                handle_key(&mut app, key(code));
+            }
+            let shot = shoot(&app, 80, h);
+            let case = format!("{h} rows, search {search:?}");
+            assert_side(&shot, field_row, false, height, &case);
+            let p = popout(&shot);
+            assert!(
+                row(&shot.buf, p.y).contains(title),
+                "{case}: expected the {title} box: {:?}",
+                row(&shot.buf, p.y)
+            );
+            assert!(
+                row(&shot.buf, field_row).contains(&format!("Bean : {search} [^]")),
+                "{case}: search text hidden: {:?}",
+                row(&shot.buf, field_row)
+            );
+        }
+    }
+}
+
+#[test]
+fn overlays_stay_below_with_exactly_their_minimum_free() {
+    // `tall_app(7)` puts Origin, Bean and Recipe on list rows 15, 16 and 17,
+    // and the fields area is `h - 6` rows, so the terminal height sets the
+    // rows free under each field. With exactly the minimum free the overlay
+    // opens below, where round 1 put it; one row short, it moves above.
+    // The ten-bean list opens below with three options showing, not the
+    // twelve rows it takes above. A one-bean list lets the Create box's side
+    // need only its own 3 rows.
+    let one: &[&str] = &["Kenya AA"];
+    let enter: &[KeyCode] = &[KeyCode::Enter];
+    let zz: &[KeyCode] = &[KeyCode::Char('z'), KeyCode::Char('z')];
+    // (slot, keys, beans, minimum, height below, height above, what)
+    let cases = [
+        (8, enter, one, 5, 5, 5, "3-option dropdown"),
+        (9, enter, &TEN_BEANS, 5, 5, 12, "10-option dropdown"),
+        (9, zz, one, 3, 3, 3, "Create box, 1 option"),
+        (10, enter, one, 5, 5, 14, "editor"),
+    ];
+    for (slot, keys, beans, min, below_height, above_height, what) in cases {
+        for (free, below) in [(min, true), (min - 1, false)] {
+            let mut app = tall_app(7);
+            app.form_state.as_mut().unwrap().field_options.insert(
+                "bean".to_string(),
+                beans.iter().map(|b| b.to_string()).collect(),
+            );
+            focus(&mut app, slot, ["origin", "bean", "recipe"][slot - 8]);
+            for &code in keys {
+                handle_key(&mut app, key(code));
+            }
+            let list_row = slot as u16 + 7;
+            let shot = shoot(&app, 80, 6 + list_row + 1 + free);
+            let height = if below { below_height } else { above_height };
+            let case = format!("{what}, {free} rows free below");
+            assert_side(&shot, 3 + list_row, below, height, &case);
+        }
+    }
+
+    // Neither side has the editor's 5 rows and both have 4: it stays below,
+    // where round 1 drew it. Recipe is on list row 4 of a 9-row fields area.
+    let mut app = anchor_app(false);
+    focus(&mut app, ANCHOR_RECIPE, "recipe");
+    handle_key(&mut app, key(KeyCode::Enter));
+    let case = "editor with 4 rows on each side";
+    assert_side(&shoot(&app, 80, 15), 3 + 4, true, 4, case);
+}
+
+// ── Long dropdowns scroll with the selection (#53) ──
+//
+// `tall_app(5)` puts Origin on list row 11 and Bean on row 12 of the 18-row
+// fields area, so at 80x24 Origin's dropdown gets 4 option rows and Bean's 3.
+
+const TEN_ORIGINS: [&str; 10] = [
+    "Ethiopia",
+    "Colombia",
+    "Kenya",
+    "Peru",
+    "Brazil",
+    "Rwanda",
+    "Burundi",
+    "Guatemala",
+    "Honduras",
+    "Panama",
+];
+
+/// `tall_app(5)` with ten origins and ten beans, focused on Origin holding
+/// `value` ("" for none).
+fn long_select_app(value: &str) -> App {
+    let mut app = tall_app(5);
+    let fs = app.form_state.as_mut().unwrap();
+    fs.field_options
+        .insert("origin".to_string(), TEN_ORIGINS.map(String::from).to_vec());
+    fs.field_options
+        .insert("bean".to_string(), TEN_BEANS.map(String::from).to_vec());
+    if !value.is_empty() {
+        fs.field_values
+            .insert("origin".to_string(), value.to_string());
+    }
+    focus(&mut app, 6, "origin");
+    app
+}
+
+/// The open dropdown's option rows, trimmed and without the hints, and
+/// whether its first row shows ▲ and its last row ▼.
+fn dropdown_rows(app: &App) -> (Vec<String>, bool, bool) {
+    let shot = shoot(app, 80, 24);
+    let p = popout(&shot);
+    let rows: Vec<String> = (0..p.height - 2)
+        .map(|line| popout_row(&shot.buf, p, line))
+        .collect();
+    let up = rows[0].contains('▲');
+    let down = rows[rows.len() - 1].contains('▼');
+    let text = rows
+        .iter()
+        .map(|r| r.replace(['▲', '▼'], "").trim().to_string())
+        .collect();
+    (text, up, down)
+}
+
+#[test]
+fn dropdown_scrolls_to_keep_the_selection_in_view() {
+    // The issue's repro: ten options, 4 option rows, six Downs.
+    let mut app = long_select_app("");
+    handle_key(&mut app, key(KeyCode::Enter));
+    for _ in 0..6 {
+        handle_key(&mut app, key(KeyCode::Down));
+    }
+    assert_eq!(
+        app.form_state.as_ref().unwrap().field_values["origin"],
+        "Rwanda"
+    );
+
+    let (rows, up, down) = dropdown_rows(&app);
+    assert_eq!(rows, ["Kenya", "Peru", "Brazil", "▸ Rwanda"]);
+    assert!(up && down, "options hidden on both sides: ▲ {up}, ▼ {down}");
+
+    // The selected option keeps its look: the marker, cyan and bold.
+    let shot = shoot(&app, 80, 24);
+    let p = popout(&shot);
+    let cell = &shot.buf[(p.x + 1, p.y + 4)];
+    assert_eq!(cell.symbol(), "▸");
+    assert_eq!(cell.fg, ratatui::style::Color::Cyan);
+    assert!(cell.modifier.contains(ratatui::style::Modifier::BOLD));
+}
+
+#[test]
+fn dropdown_opens_on_its_value_with_hints_for_hidden_options() {
+    // (value, rows drawn, ▲, ▼): the top, the middle and the bottom of the list.
+    let cases: [(&str, [&str; 4], bool, bool); 4] = [
+        (
+            "Ethiopia",
+            ["▸ Ethiopia", "Colombia", "Kenya", "Peru"],
+            false,
+            true,
+        ),
+        (
+            "Peru",
+            ["Ethiopia", "Colombia", "Kenya", "▸ Peru"],
+            false,
+            true,
+        ),
+        (
+            "Honduras",
+            ["Rwanda", "Burundi", "Guatemala", "▸ Honduras"],
+            true,
+            true,
+        ),
+        (
+            "Panama",
+            ["Burundi", "Guatemala", "Honduras", "▸ Panama"],
+            true,
+            false,
+        ),
+    ];
+    for (value, expected, up, down) in cases {
+        let mut app = long_select_app(value);
+        handle_key(&mut app, key(KeyCode::Enter));
+        let (rows, got_up, got_down) = dropdown_rows(&app);
+        assert_eq!(rows, expected, "opened on {value}");
+        assert_eq!((got_up, got_down), (up, down), "opened on {value}: ▲, ▼");
+    }
+}
+
+#[test]
+fn dropdown_wraps_both_ways_and_shows_the_wrapped_selection() {
+    let mut app = long_select_app("Ethiopia");
+    handle_key(&mut app, key(KeyCode::Enter));
+
+    handle_key(&mut app, key(KeyCode::Up));
+    assert_eq!(
+        app.form_state.as_ref().unwrap().field_values["origin"],
+        "Panama"
+    );
+    let (rows, up, down) = dropdown_rows(&app);
+    assert_eq!(rows, ["Burundi", "Guatemala", "Honduras", "▸ Panama"]);
+    assert_eq!((up, down), (true, false), "last option: ▲ only");
+
+    handle_key(&mut app, key(KeyCode::Down));
+    assert_eq!(
+        app.form_state.as_ref().unwrap().field_values["origin"],
+        "Ethiopia"
+    );
+    let (rows, up, down) = dropdown_rows(&app);
+    assert_eq!(rows, ["▸ Ethiopia", "Colombia", "Kenya", "Peru"]);
+    assert_eq!((up, down), (false, true), "first option: ▼ only");
+}
+
+#[test]
+fn filtered_dropdown_scrolls_within_its_matches() {
+    // "u" matches five of the ten beans; Bean's box has 3 option rows.
+    let mut app = long_select_app("");
+    app.form_state
+        .as_mut()
+        .unwrap()
+        .field_values
+        .insert("bean".to_string(), "Kenya AA".to_string());
+    focus(&mut app, 7, "bean");
+    handle_key(&mut app, key(KeyCode::Char('u')));
+    assert!(app.form_state.as_ref().unwrap().dropdown_open);
+
+    // The current value isn't a match, so the list draws from the first match.
+    let (rows, up, down) = dropdown_rows(&app);
+    assert_eq!(
+        rows,
+        ["Burundi Kayanza", "Colombia Huila", "Guatemala Antigua"]
+    );
+    assert_eq!((up, down), (false, true));
+
+    // The first Down picks the first match, and three more reach the fourth.
+    for _ in 0..4 {
+        handle_key(&mut app, key(KeyCode::Down));
+    }
+    assert_eq!(
+        app.form_state.as_ref().unwrap().field_values["bean"],
+        "Peru Cajamarca"
+    );
+    let (rows, up, down) = dropdown_rows(&app);
+    assert_eq!(
+        rows,
+        ["Colombia Huila", "Guatemala Antigua", "▸ Peru Cajamarca"]
+    );
+    assert_eq!((up, down), (true, true));
+
+    // Down on the last match wraps to the top of the matches.
+    handle_key(&mut app, key(KeyCode::Down));
+    handle_key(&mut app, key(KeyCode::Down));
+    let (rows, up, down) = dropdown_rows(&app);
+    assert_eq!(
+        rows,
+        ["▸ Burundi Kayanza", "Colombia Huila", "Guatemala Antigua"]
+    );
+    assert_eq!((up, down), (false, true));
+}
+
 #[test]
 fn single_line_cursor_lands_on_the_active_row_below_tall_rows() {
     for (described, mood_row) in [(false, 5u16), (true, 6u16)] {

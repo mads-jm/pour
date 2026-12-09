@@ -41,7 +41,7 @@ Bypasses the dashboard and launches directly into a specific data-entry view.
 - `pour me` — Opens the journal appending view.
 - `pour coffee` — Opens the coffee logging form.
 
-*[Deviation: not in the original vision. The capture form shows a read-only priors panel to its right, one column per similar earlier capture from the same module, each row on the same line as its form field. A narrower terminal drops columns, and below 74 columns the panel shrinks to a one-line hint. It resolves when the form opens and again when a match or `show_when` gate field changes, never on submit. Ctrl+R collapses it. A module with no `[modules.<name>.priors]` block gets a zero-config panel. TUI only. See [[pour-review-priors]].]*
+*[Deviation: not in the original vision. The capture form shows a read-only priors panel to its right, one column per similar earlier capture from the same module, each row on the same line as its form field. A narrower terminal drops columns, and below 74 columns the panel shrinks to a one-line hint. It resolves when the form opens and again when a match or `show_when` gate field changes, never on submit. Ctrl+R collapses it. A `create` or `update` module with no `[modules.<name>.priors]` block gets a zero-config panel when it has a frontmatter field to show; an `append` module gets a panel only with the block. TUI only. See [[pour-review-priors]].]*
 
 ### __2.3 Post-Execution Summary__
 
@@ -82,6 +82,8 @@ When `allow_create = true` on a `dynamic_select` field, the dropdown enters sear
 When a `dynamic_select` field has `create_template` referencing a `[templates.<name>]` section, novel values trigger a __sub-form overlay__ instead of bare stub creation. The overlay prompts the user for template-defined fields (text, number, static_select), then writes a note with full YAML frontmatter. *[Deviation: not in original spec. Added to support richer inline-created notes without leaving the TUI.]*
 
 An optional `post_create_command` fires an Obsidian plugin command (e.g. `templater:run`) via the REST API's `/commands/` endpoint after note creation. This bridges Pour's structured data capture with Obsidian's plugin ecosystem — Pour handles frontmatter, the plugin handles body/presentation. The command is best-effort: silently skipped on filesystem transport. *[Deviation: command execution via REST API was not in original spec.]*
+
+*[Deviation: neither a bare stub nor a templated note replaces a note already at its path. Since v1.2.0 Pour reads the path first on both transports, because an API create is a PUT that would overwrite. A bare stub that finds a note writes nothing, and the capture saves with a warning (#65). A templated note that finds one keeps the TUI sub-form open with an error, and on `pour serve` the capture saves with a warning (#34).]*
 
 ### __3.3 Conditional Field Visibility (`show_when`)__
 
@@ -124,6 +126,8 @@ __`preset_exclude`__ — a boolean field-level config key (`Option<bool>`, defau
 Append vs. create modes, and how fields map to frontmatter/body.
 
 *[Deviation: a third mode, `update`, shipped 2026-08-06 (habit-capture v1). It rewrites the frontmatter keys a module names on a note that already exists and touches nothing else, on both transports. The three modes are now three kinds of pour; [[Pour-Types]] says which kind a signal gets, [[pour-habit-capture]] has the mechanism and its guard rails. Two frontmatter-only field types came with it, `toggle` and `counter`, plus a one-shot argv grammar (`pour <module> <field> [value]`) that skips the TUI for them.]*
+
+*[Deviation: a `create` capture never replaces a note. Since v1.2.0 a capture whose path already holds a note fails and writes nothing on both transports. Through v1.1.0 the API transport replaced the note with a PUT (#66).]*
 
 *[Deviation: v1.1.0 also added per-module output keys. `[modules.<name>.frontmatter]` merges static keys in after the captured fields, `frontmatter_date_format` shapes the auto-injected `date`, and `post_write_shell` runs a shell command after a successful write, with a 30 s timeout. A capture submitted over `pour serve` skips the hook unless `post_write_shell_on_serve = true`. See [[pour-roots-and-hooks]].]*
 
@@ -308,6 +312,8 @@ Phase 1 ships two correctness primitives:
 - __`captured_at` timestamp__: the submit body may include a client-side ISO 8601 timestamp. If present and parseable, it is used as the entry's timestamp instead of server time — preserving the moment of capture even when connectivity is restored later.
 
 Phase 2 (closed 2026-04-27): offline queue via IndexedDB, service worker app-shell cache, background sync on reconnect via `pour-queue-drain` with `window.online` fallback for iOS Safari. Synthetic 202 returned for offline submits; FIFO drain on reconnect with idempotency-key reuse for safe retries. See `[[v1.0.0-phase2-closeout]]`.
+
+*[Deviation: the queue and its background sync run in the service worker, and browsers register one only on a page served over HTTPS or from `localhost`. `pour serve` serves plain HTTP, so a phone on the LAN address it prints has no queue. A failed submit there shows an error and keeps the form, and nothing resends until the user taps Pour again (#69). TLS is still deferred, per [[pour-pwa-roadmap]] §4.1.]*
 
 ### __7.6 Module Visibility (`mobile_visible`)__
 

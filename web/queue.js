@@ -26,6 +26,8 @@
 //   idempotency_key  string  — UUIDv4, generated at QUEUE time, REUSED on every drain retry.
 //                              Contract §9 (round 5): same key + recoverable error = re-execute.
 //                              Rotated only on 2xx success. Never rotated by drain logic.
+//                              One record per key: a queued edit (Pour-Queued-Edit header)
+//                              replaces the record under its key (sw.js swEnqueue).
 //   queued_at        string  — ISO 8601 wall-clock timestamp at queue time.
 //                              Distinct from body.captured_at (the moment the user tapped Submit).
 //   attempt_count    integer — starts at 0; incremented on each failed drain attempt.

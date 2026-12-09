@@ -230,6 +230,37 @@ fn render_vault_settings_shows_base_path_label() {
     );
 }
 
+/// #58: load refuses this `date_format`, but a config built in code can carry
+/// one. The path preview leaves `{{date}}` as typed instead of panicking.
+#[test]
+fn render_path_preview_with_bad_date_format_leaves_date_token() {
+    use ratatui::{Terminal, backend::TestBackend};
+    let mut app = make_app();
+    app.config.vault.date_format = Some("%:x".to_string());
+    app.config.modules.get_mut("coffee").unwrap().path = "Daily/{{date}}/%Y.md".to_string();
+    app.configure_state = app.init_configure("coffee");
+
+    let backend = TestBackend::new(80, 24);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal
+        .draw(|frame| pour::tui::configure::render(&app, frame))
+        .expect("draw");
+
+    let content: String = terminal
+        .backend()
+        .buffer()
+        .content()
+        .iter()
+        .map(|c| c.symbol().to_owned())
+        .collect();
+    // `%Y` still expands, so the preview row draws; `{{date}}` stays put.
+    let year = chrono::Local::now().format("%Y").to_string();
+    assert!(
+        content.contains(&format!("→ Daily/{{{{date}}}}/{year}.md")),
+        "buf={content:?}"
+    );
+}
+
 #[test]
 fn render_confirm_dialog_shows_confirm_prompt() {
     use ratatui::{Terminal, backend::TestBackend};

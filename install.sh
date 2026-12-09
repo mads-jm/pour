@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Pour installer for Linux / macOS.
+# Pour installer for Linux. There is no prebuilt macOS binary; build from source.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/mads-jm/pour/main/install.sh | sh
@@ -17,10 +17,9 @@ os=$(uname -s | tr '[:upper:]' '[:lower:]')
 arch=$(uname -m)
 case "$os-$arch" in
   linux-x86_64)           target="x86_64-unknown-linux-gnu" ;;
-  darwin-arm64|darwin-aarch64) target="aarch64-apple-darwin" ;;
   *)
     printf 'Unsupported platform: %s-%s\n' "$os" "$arch" >&2
-    printf 'Prebuilt targets: linux x86_64, macOS arm64 (macOS 14.2 or later).\n' >&2
+    printf 'Prebuilt targets: linux x86_64 (and windows x86_64 via install.ps1).\n' >&2
     printf 'Build from source: cargo install --git https://github.com/%s\n' "$REPO" >&2
     exit 1 ;;
 esac

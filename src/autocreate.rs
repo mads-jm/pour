@@ -12,6 +12,7 @@ use crate::output::frontmatter::format_value;
 use crate::transport::{Transport, TransportReadError};
 use chrono::{DateTime, Local};
 use std::collections::HashMap;
+use std::fmt::Write;
 
 /// A record of a note that was auto-created during form submission.
 #[derive(Debug, Clone)]
@@ -112,7 +113,8 @@ pub fn note_vault_path(source: &str, filename_stem: &str) -> String {
 /// 1. Retrieve the submitted value and the existing options.
 /// 2. Skip if the value is empty or already exists (case-insensitive).
 /// 3. Sanitize the value into a safe filename.
-/// 4. Create the note via the transport layer (best-effort: log and continue on failure).
+/// 4. Create the note via [`create_new_note`], which refuses a path that
+///    already holds one (best-effort: log and continue on failure).
 /// 5. Append the new value to the cache for the field's source.
 ///
 /// Diagnostic messages (skips, failures) are appended to `deferred_stderr` rather
@@ -173,7 +175,7 @@ pub async fn run(
         let vault_path = note_vault_path(source, &stem);
         let content = build_note_content(today);
 
-        match transport.create_file(&vault_path, &content).await {
+        match create_new_note(transport, &vault_path, &content).await {
             Ok(()) => {
                 // Update cache: append new stem to the source's cached list.
                 let mut cached = cache.get(source).unwrap_or_default();
@@ -367,8 +369,10 @@ pub fn invalid_path_fields<'a>(
 /// that template field's value from `values`, or its default. Each value fills
 /// its own token only: a typed `%Y` or `{{category}}` stays as typed.
 ///
-/// Returns `None` if the name or a field the path uses has no usable value, or
-/// the result would contain a `.` or `..` segment.
+/// Returns `None` if the name or a field the path uses has no usable value, the
+/// result would contain a `.` or `..` segment, or the path holds a `%` that
+/// starts no specifier chrono can format (`100% off`, `%:x`). The path gets no
+/// escape pass, so such a `%` fails the create rather than staying literal.
 ///
 /// `now` is passed explicitly so callers can supply a `captured_at`-derived
 /// timestamp (server) or `Local::now()` (TUI) without internal clock calls.
@@ -381,8 +385,11 @@ pub fn resolve_template_path(
     let stem = sanitize_filename(name)?;
     // Expand strftime BEFORE substituting values to prevent user-typed
     // percent sequences (e.g. "Ethiopia %Y") from being interpreted as
-    // format specifiers.
-    let expanded = now.format(&template.path).to_string().replace('\\', "/");
+    // format specifiers. Formatted fallibly: `to_string()` panics on a `%`
+    // chrono can't format, and load doesn't check the template path.
+    let mut expanded = String::new();
+    write!(expanded, "{}", now.format(&template.path)).ok()?;
+    let expanded = expanded.replace('\\', "/");
 
     let mut resolved = String::with_capacity(expanded.len());
     for part in path_parts(&expanded) {
@@ -404,11 +411,13 @@ pub fn resolve_template_path(
     Some(resolved)
 }
 
-/// Create a templated note, refusing if one already exists at `vault_path`.
+/// Create a note, refusing if one already exists at `vault_path`.
 ///
-/// A value counts as novel when the field's `source` folder doesn't list it, but
-/// the template's `path` can put the note in a different folder, where that name
-/// may be taken. Over the API `create_file` is a plain PUT and would replace it.
+/// Over the API `create_file` is a plain PUT and would replace a note already
+/// at the path, so every create checks the vault first. A templated note can
+/// land outside the field's `source` folder, where the name may be taken. A
+/// bare stub is checked against an option list that can be stale. A `create`
+/// module's path can render to a note an earlier capture wrote (#65, #66).
 pub async fn create_new_note(
     transport: &Transport,
     vault_path: &str,

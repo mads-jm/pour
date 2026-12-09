@@ -775,6 +775,30 @@ fn resolve_path_does_not_expand_tokens_inside_values() {
     );
 }
 
+/// #58: chrono can't format these, and `to_string()` used to panic on them.
+/// The path gets no escape pass (#61), so the create fails instead.
+#[test]
+fn resolve_path_refuses_a_percent_chrono_cannot_format() {
+    for path in ["100% off/{{name}}.md", "Notes/%:x/{{name}}.md"] {
+        assert_eq!(resolve(path, "V60", chrono::Local::now()), None, "{path}");
+    }
+    // The documented way to get a literal `%`, unchanged.
+    assert_eq!(
+        resolve("100%% off/{{name}}.md", "V60", chrono::Local::now()),
+        Some("100% off/V60.md".to_string())
+    );
+}
+
+#[test]
+fn resolve_path_never_panics_on_a_percent_specifier() {
+    let now = chrono::Local::now();
+    for c in ' '..='~' {
+        let path = format!("Notes/%{c}/{{{{name}}}}.md");
+        // Some or None, but no panic.
+        let _ = resolve(&path, "V60", now);
+    }
+}
+
 #[test]
 fn invalid_path_fields_ignores_fields_the_path_does_not_use() {
     let template = path_template("Brewers/{{name}}.md");

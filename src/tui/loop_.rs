@@ -209,18 +209,20 @@ pub async fn run_loop(
                 //   3. Probe the port: bind it now to detect conflicts before printing
                 //      the banner (TOCTOU-free — the listener is passed through).
                 //   4. `print_banner` — QR code + URL + footer hint to cooked terminal.
-                //   5. `run_with_shutdown` with the oneshot shutdown future — Ctrl+C
-                //      fires the signal task, which sends on the channel, which resolves
-                //      the server's shutdown future.
-                //   6. Bounded drain: 5s timeout on the server future; force-drop on
-                //      timeout so we always return to the dashboard.
+                //   5. `server::run_until_signal` with the oneshot receiver — the server
+                //      runs until Ctrl+C fires the signal task, which sends on the channel.
+                //   6. Bounded drain: the 5s `HANDOFF_DRAIN_LIMIT` starts when the signal
+                //      fires and covers only the drain. On timeout the open connections
+                //      are aborted, and `run_until_signal` waits until their handlers
+                //      have stopped, so nothing from this server writes after we return
+                //      to the dashboard (#55).
                 //   7. `ratatui::init()` + `terminal.clear()` — re-enter alt-screen.
-                //   8. Any error (port conflict, bind error, drain timeout) is pushed to
+                //   8. Any problem (port conflict, bind error, server error, drain
+                //      timeout, Ctrl+C handler failure) is pushed to
                 //      `app.startup_warnings` so it surfaces as a dismissable overlay on
                 //      the very next dashboard render.
                 tui::Action::Serve => {
                     use std::net::SocketAddr;
-                    use std::time::Duration;
 
                     let port: u16 = 8421;
 
@@ -229,15 +231,16 @@ pub async fn run_loop(
                     // channel carries the signal to the server's shutdown future.
                     // If ctrl_c() returns Err (signal handler install fails — sandbox,
                     // conflicting handler, Windows ConsoleCtrlHandler issues), the task
-                    // just exits without sending, which means the server will drain only
-                    // on the 5s timeout — acceptable fallback behavior.
+                    // exits without sending and drops the sender. The server then stops
+                    // on its own, since nothing could stop it later, and
+                    // `run_until_signal` reports it as a warning.
                     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
                     let _signal_task = tokio::spawn(async move {
                         if tokio::signal::ctrl_c().await.is_ok() {
                             let _ = shutdown_tx.send(());
                         }
-                        // On Err: handler install failed. The server will run until the
-                        // 5s drain timeout fires, then return control to the dashboard.
+                        // On Err: handler install failed. `shutdown_tx` drops here unsent,
+                        // which stops the server and returns control to the dashboard.
                     });
 
                     // Leave TUI before printing anything.
@@ -279,50 +282,30 @@ pub async fn run_loop(
                                 },
                             );
 
-                            // Build the shutdown future from the oneshot receiver installed
-                            // above. This is safe: shutdown_rx.await resolves to Ok(()) when
-                            // the signal task fires, or Err if the sender was dropped (which
-                            // means the signal handler failed — the future still resolves and
-                            // triggers shutdown, which is the desired safe behavior).
-                            let shutdown = async move {
-                                let _ = shutdown_rx.await;
-                            };
-
                             // H1: Reconnect transport for the server using the same config.
                             // We can't move `app.transport` (app is borrowed mutably by this
                             // loop), so we connect a fresh transport from the shared config.
                             let server_transport =
                                 crate::transport::Transport::connect(&config_clone).await;
 
-                            let serve_fut = crate::server::run_with_shutdown(
+                            // Runs until Ctrl+C, then drains for at most 5s. We print
+                            // "Stopping…" + outcome after it returns.
+                            let outcome = crate::server::run_until_signal(
                                 config_clone,
                                 server_transport,
                                 port,
                                 token,
                                 listener,
-                                shutdown,
-                            );
-
-                            // Await with a 5s drain timeout. Ctrl+C fires the oneshot above;
-                            // axum drains open connections and then resolves. We print
-                            // "Stopping…" + outcome after the future resolves.
-                            match tokio::time::timeout(Duration::from_secs(5), serve_fut).await {
-                                Ok(Ok(())) => {
-                                    eprintln!("\nStopping…\nServer stopped.");
-                                }
-                                Ok(Err(e)) => {
-                                    eprintln!("\nStopping…");
-                                    app.startup_warnings
-                                        .push(format!("serve: server error: {e}"));
-                                }
-                                Err(_) => {
-                                    eprintln!("\nStopping…");
-                                    app.startup_warnings.push(
-                                        "serve: server did not drain within 5s; forced exit."
-                                            .to_string(),
-                                    );
-                                }
+                                shutdown_rx,
+                                crate::server::HANDOFF_DRAIN_LIMIT,
+                            )
+                            .await;
+                            if matches!(outcome.end, crate::server::ServeEnd::Clean) {
+                                eprintln!("\nStopping…\nServer stopped.");
+                            } else {
+                                eprintln!("\nStopping…");
                             }
+                            app.startup_warnings.extend(outcome.warnings());
 
                             *terminal = ratatui::init();
                             terminal.clear()?;
@@ -1650,7 +1633,9 @@ fn priors_trigger_values(app: &App, module_key: &str) -> Vec<String> {
 /// submit.
 ///
 /// Best-effort: a transport failure yields the empty state (a panel with no
-/// columns), never an error surfaced mid-capture.
+/// columns), never an error surfaced mid-capture. A module that gets no panel
+/// (`PriorsPlan::has_panel`) leaves `priors_panel` at `None`, which draws
+/// nothing.
 pub async fn resolve_priors(app: &mut App, module_key: &str) {
     let module = match app.config.modules.get(module_key).cloned() {
         Some(m) => m,
@@ -1664,10 +1649,15 @@ pub async fn resolve_priors(app: &mut App, module_key: &str) {
         None => return,
     };
 
-    let panel = crate::priors::resolve_panel(&app.transport, &module, &match_values).await;
+    // A module with its own root reads its priors from that root, over the
+    // filesystem, the same transport its writes use (see `handle_submit`).
+    let module_transport = crate::transport::Transport::for_module(&module);
+    let transport = module_transport.as_ref().unwrap_or(&app.transport);
+    let date_fmt = app.config.vault.date_format.as_deref();
+    let panel = crate::priors::resolve_panel(transport, &module, &match_values, date_fmt).await;
 
     if let Some(ref mut fs) = app.form_state {
-        fs.priors_panel = Some(panel);
+        fs.priors_panel = panel;
     }
 }
 
@@ -1720,12 +1710,14 @@ pub async fn fetch_current_values(app: &mut App, module_key: &str) {
         Some(fs) => fs.field_values.clone(),
         None => return,
     };
-    let vault_path = crate::output::template::render_path(
+    let Ok(vault_path) = crate::output::template::render_path(
         &module.path,
         &field_values,
         date_fmt,
         chrono::Local::now(),
-    );
+    ) else {
+        return;
+    };
 
     let module_transport = crate::transport::Transport::for_module(module);
     let transport = module_transport.as_ref().unwrap_or(&app.transport);

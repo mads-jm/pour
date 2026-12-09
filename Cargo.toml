@@ -1,6 +1,6 @@
 [package]
 name = "pour"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 
 [[bin]]
@@ -21,6 +21,10 @@ chrono = { version = "0.4", features = ["serde"] }
 cpal = "0.18"
 crossterm = "0.28"
 dirs = "6"
+# The server's own accept loop (src/server/connections.rs), so the dashboard
+# handoff can abort open connections (#55); axum 0.7 never hands its tasks
+# back. Already in the tree through axum, with these features.
+hyper-util = { version = "0.1", default-features = false, features = ["http1", "server", "service", "tokio"] }
 local-ip-address = "0.6"
 qrcode = { version = "0.14", default-features = false }
 ratatui = "0.29"
