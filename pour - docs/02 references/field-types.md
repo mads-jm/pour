@@ -754,7 +754,7 @@ path = "Daily/{{date}}.md"
 append_template = "- {{time}} | {{body}}"   # {{date}} here would be %Y-%m-%d
 ```
 
-`date_format` is editable from the dashboard via vault settings (`v` → date_format field). The configure screen refuses to save a value chrono can't format: the status line names Date Format and the value, and neither `config.toml` nor `secrets.toml` is written.
+`date_format` is editable from the dashboard via vault settings (`v` → date_format field). The configure screen refuses to save a value chrono can't format. The status line names Date Format and the value, and Pour writes neither `config.toml` nor `secrets.toml`.
 
 ## Templates
 
