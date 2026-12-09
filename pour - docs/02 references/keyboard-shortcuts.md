@@ -36,7 +36,7 @@ The main screen reached by running `pour` with no arguments.
 | `n` | Add a new module |
 | `r` | Refresh transport (re-probe API connection). Only shown in the footer when not on the API, but works either way |
 | `o` | Open vault in Obsidian (fires `obsidian://` URL) |
-| `s` | Serve the PWA. The TUI suspends and the server runs in the terminal on port 8421; `Ctrl+C` stops it and returns to the dashboard |
+| `s` | Serve the PWA. The TUI suspends and the server runs in the terminal on port 8421 until you press `Ctrl+C`. With no request open, the dashboard comes back at once. A request still open 5 s after `Ctrl+C` is stopped, and the dashboard comes back with a warning that a capture sent just before may already be saved |
 | `q` | Quit |
 | `?` | Toggle help overlay |
 | `Ctrl+Up` | Move selected module up in dashboard order |
@@ -44,7 +44,7 @@ The main screen reached by running `pour` with no arguments.
 
 ### Path Warnings Overlay
 
-Shown at startup when a module path has problems, or after `s` fails to bind the port. It takes every key until dismissed.
+Shown at startup when a module path has problems. It also shows after `s` when the port is in use, the bind fails, the server stops on an error, a request is still open at the 5 s drain limit, or the Ctrl+C handler can't be installed. It takes every key until dismissed.
 
 | Key | Action |
 |-----|--------|
@@ -66,7 +66,7 @@ Reached by launching a module from the dashboard or via `pour <module>`. The for
 | `Shift+Tab` | Move to previous row |
 | `Enter` | Text, number, toggle and counter fields: advance to next row. Select, textarea and composite fields: open their overlay. Submit row: submit |
 | `Esc` | Steps back one level: clears a select search, else closes an open dropdown, textarea editor or table, else clears the field's value, else returns to the dashboard. On the preset row or submit row it returns to the dashboard |
-| `Ctrl+R` | Collapse or expand the priors panel. A module with a `[modules.<name>.priors]` block shows it, and so does a `create` or `update` module without one, through a zero-config default. An `append` module needs the block. View only; never changes values |
+| `Ctrl+R` | Collapse or expand the priors panel. A module with a `[modules.<name>.priors]` block shows it. A `create` or `update` module without one gets a zero-config panel when its default `show` keeps a frontmatter field. An `append` module needs the block. View only; never changes values |
 
 Moving between rows with `Up`, `Down`, `Tab` or `Shift+Tab` closes any open dropdown, textarea editor or table.
 
@@ -159,7 +159,7 @@ On the table's row, editor closed:
 | `p` | Quick-cycle to the next saved per-field preset |
 | `Ctrl+S` / `Ctrl+P` | Form-level meaning, as on any row: save the form as a preset, open the `preset_axes` picker. `Ctrl+L` does nothing here |
 
-The row shows what a key did after its value: a status such as `nothing to save`, `no presets saved for this field`, `saved preset "<name>"`, `preset deleted` or `preset shape adjusted to current schema`, or `from preset: <name>` once a preset is loaded. That names the preset the rows were loaded from or last saved as, and it stays after you edit the rows, so it doesn't mean they still match. Any key clears a status message.
+The row shows what a key did after its value: a status such as `nothing to save`, `no presets saved for this field`, `saved preset "<name>"`, `preset deleted` or `preset shape adjusted to current schema`, or `from preset: <name>` once you load or save a preset. That names the preset the rows were loaded from or last saved as, and it stays after you edit the rows, so it doesn't mean they still match. Any key clears a status message.
 
 In the editor:
 

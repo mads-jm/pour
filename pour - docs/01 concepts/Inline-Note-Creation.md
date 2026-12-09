@@ -107,7 +107,7 @@ prompt = "Origin"
 options = ["Ethiopia", "Colombia", "Kenya"]
 ```
 
-`{{name}}` is replaced with the user's typed value, and the name of any template field with that field's value, so `Coffee/Beans/{{origin}}/{{name}}.md` files the note by origin. Pour refuses to create the note if one by that name is already there. The path also supports strftime tokens (`%Y`, `%m`, `%d`). See [[field-types#Templates]] for the full schema reference.
+`{{name}}` is replaced with the user's typed value, and the name of any template field with that field's value, so `Coffee/Beans/{{origin}}/{{name}}.md` files the note by origin. Pour refuses to create the note if one by that name is already there, on either transport: the TUI sub-form stays open with an error, and on `pour serve` the capture saves with an `autocreate_failed` warning. The path also supports strftime tokens (`%Y`, `%m`, `%d`). See [[field-types#Templates]] for the full schema reference.
 
 ## Config
 

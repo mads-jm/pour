@@ -178,7 +178,7 @@ Each of these is optional and documented in the [field and config reference](pou
 - **Paths that fill themselves in.** strftime tokens, `{{field_name}}`, and `{{slug}}` in the filename: `inbox/%Y%m%d-%H%M%S{{slug}}.md`.
 - **Fixed frontmatter per module.** `tags`, `cssclasses`, a custom `date` format.
 - **Captures outside the vault.** A module can set its own `base_path` and write to a notes repo or anywhere else on disk.
-- **Your past captures beside the form.** The TUI shows the earlier captures from the same module that look most like the one you're filling in, three by default, one column each, with every row beside its form field. A `·` means the capture had what the form holds now, so the differences stand out. `[modules.<name>.priors]` decides what counts as similar. Without the block, pour scores on every select and `wikilink` field. `Ctrl+R` collapses the panel.
+- **Your past captures beside the form.** The TUI shows the earlier captures from the same module that look most like the one you're filling in, three by default, one column each, with every row beside its form field. A `·` means the capture had what the form holds now, so the differences stand out. `[modules.<name>.priors]` decides what counts as similar. Without the block, a `create` or `update` module scores on every select and `wikilink` field, and an `append` module, like the default `me` and `todo`, shows no panel until you add one. `Ctrl+R` collapses the panel.
 - **Post-write hooks.** `post_write_shell` runs a command after a save, for example to commit and push a note.
 - **A completion sound.** `[sound] on_save = true` plays one short tone when a capture saves in the TUI. It's off by default, and when it's off pour never opens an audio device.
 
@@ -196,7 +196,7 @@ pour serve            # port 8421
 pour serve --port 9000
 ```
 
-It prints a QR code. Scan it, add the page to your home screen, and every module is a tile you can tap. The phone writes exactly the same Markdown the terminal does. It also queues captures while you're offline, shows a 90-day history heatmap, and lets you manage presets. From the dashboard, press `s` to start the server in place, and `Ctrl+C` to drop back into the TUI.
+It prints a QR code. Scan it, add the page to your home screen, and every module is a tile you can tap. The phone writes exactly the same Markdown the terminal does. It also queues captures while you're offline, shows a 90-day history heatmap, and lets you manage presets. The offline queue needs the page served over HTTPS or from `localhost`, the only places browsers run its service worker. On the plain `http://` LAN address `pour serve` prints, it doesn't run yet (#69). From the dashboard, press `s` to start the server in place, and `Ctrl+C` to drop back into the TUI.
 
 It's LAN-only, guarded by a token pour generates and keeps in `secrets.toml`. For access away from home, Tailscale or ZeroTier work well. Add `mobile_visible = false` to keep a module off the phone entirely. Token rotation, logging, and home-screen icons are covered in [Capturing From Your Phone](pour%20-%20docs/03%20guides/Guide-Phone-Capture.md).
 
@@ -226,6 +226,7 @@ Rust, [ratatui](https://ratatui.rs) and crossterm for the TUI, axum for `pour se
 |------|-------|
 | TUI | `ratatui` + `crossterm` |
 | HTTP server | `axum` + `tower` + `tower-http` + `tokio` |
+| Connection handling | `hyper-util` (the server's own accept loop, so the dashboard's server can stop connections still open at its drain limit, #55) |
 | HTTP client | `reqwest` |
 | Static assets | `rust-embed` (PWA shell embedded in the binary at compile time) |
 | Serialization | `serde` + `toml` + `toml_edit` + `serde_json` |

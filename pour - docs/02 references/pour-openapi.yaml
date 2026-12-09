@@ -185,6 +185,9 @@ paths:
         fallback: transport (Obsidian API or filesystem scan) → cache
         (`~/.pour/cache/state.json`) → empty. The `tier` field tells the PWA
         which level served the result so it can display "live" vs "cached" badges.
+        A listing that succeeds is the answer even when it holds no notes, so an
+        empty source folder returns `tier: transport` with `options: []`. The
+        cache answers only when the listing errors.
       parameters:
         - name: module
           in: path
@@ -358,7 +361,10 @@ paths:
         while the device is offline or the server returns 5xx). Clients written
         directly against this contract — including a future MCP companion that
         bypasses the service worker — will never see 202. They receive 201 on
-        success or the 4xx/5xx responses listed below.
+        success or the 4xx/5xx responses listed below. Browsers run the service
+        worker only on an HTTPS or `localhost` page, so a PWA loaded from the
+        plain-HTTP LAN address `pour serve` prints has none, and it gets those
+        responses unchanged (#69).
       parameters:
         - name: module
           in: path
@@ -514,8 +520,10 @@ paths:
         "500":
           description: >
             `write_error` when the engine write fails, including transport
-            failures and a missing target note in `update` mode. This endpoint
-            never returns 502. `internal_error` when the request body cannot be
+            failures, a missing target note in `update` mode, and a `create`
+            capture whose path already holds a note (`engine_error` reads
+            `a note already exists at <vault path>`, on both transports). This
+            endpoint never returns 502. `internal_error` when the request body cannot be
             read.
           content:
             application/json:
@@ -526,7 +534,7 @@ paths:
                   code: write_error
                   message: "Engine write failed."
                   details:
-                    engine_error: "file already exists"
+                    engine_error: "a note already exists at Coffee/20260425.md"
 
   /history:
     get:
@@ -1481,10 +1489,13 @@ components:
           type: string
           enum: [transport, cache, empty]
           description: >
-            Which fallback tier served the result. `transport` = live from
-            Obsidian API or filesystem scan; `cache` = from
-            `~/.pour/cache/state.json`; `empty` = no source configured or all
-            tiers returned zero results.
+            Which fallback tier served the result. `transport` = the source
+            folder listed over the Obsidian API or a filesystem scan, and
+            `options` may be empty when it holds no notes; `cache` = the
+            listing errored and `~/.pour/cache/state.json` had options; `empty`
+            = the listing errored and the cache had none. Over the API a
+            folder with no files under it at any depth answers 404, like a
+            missing folder, so it gets `cache` or `empty`.
           example: transport
 
     # -------------------------------------------------------------------------

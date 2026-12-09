@@ -170,6 +170,7 @@ __Cursor discipline:__ Always `next_cursor` from server; never derived from `ent
 - Self-signed cert generation in `pour serve --tls`
 - Setup guide for trusting the cert on iOS/Android (the part most users will hate)
 - Once TLS lands, `crypto.randomUUID()` works natively (currently using a non-secure-context fallback; see Step E iteration)
+- Once TLS lands and the phone trusts the cert, the service worker registers on the LAN address too. Browsers register one only over HTTPS or on `localhost`, so today a phone on the plain-HTTP address has no offline queue, no sync and no update banner (#69)
 
 ### 4.2 mDNS / `pour.local`
 
