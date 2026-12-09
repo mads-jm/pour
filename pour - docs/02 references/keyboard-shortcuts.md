@@ -159,7 +159,7 @@ On the table's row, editor closed:
 | `p` | Quick-cycle to the next saved per-field preset |
 | `Ctrl+S` / `Ctrl+P` | Form-level meaning, as on any row: save the form as a preset, open the `preset_axes` picker. `Ctrl+L` does nothing here |
 
-The row shows what a key did after its value: `nothing to save`, `no presets saved for this field`, `preset shape adjusted to current schema`, or `preset: <name>` once a preset is loaded. Any key clears a status message.
+The row shows what a key did after its value: a status such as `nothing to save`, `no presets saved for this field`, `saved preset "<name>"`, `preset deleted` or `preset shape adjusted to current schema`, or `preset: <name>` once a preset is loaded. Any key clears a status message.
 
 In the editor:
 

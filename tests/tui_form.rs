@@ -2452,6 +2452,155 @@ fn table_editor_opens_directly_below_the_table_row() {
     }
 }
 
+// ── Overlays at the bottom of a tall form (#22) ──
+//
+// The fields area is 18 rows (0..=17). Callout textareas push the select,
+// the dynamic select and the table onto its last rows, too close to the
+// bottom for the overlay, so it opens above the field with its bottom border
+// on the row over it, at the height it gets with room.
+
+/// `callouts` callout textareas, then the fields of `anchor_app`.
+fn tall_app(callouts: usize) -> App {
+    let mut toml = String::from(
+        "[vault]\nbase_path = \"/tmp/vault\"\n\n[modules.tall]\nmode = \"create\"\npath = \"tall.md\"\n",
+    );
+    for i in 1..=callouts {
+        toml.push_str(&format!(
+            "\n[[modules.tall.fields]]\nname = \"c{i}\"\nfield_type = \"textarea\"\nprompt = \"C{i}\"\ncallout = \"note\"\n"
+        ));
+    }
+    toml.push_str(
+        r#"
+[[modules.tall.fields]]
+name = "origin"
+field_type = "static_select"
+prompt = "Origin"
+options = ["Ethiopia", "Colombia", "Kenya"]
+
+[[modules.tall.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+allow_create = true
+source = "beans"
+
+[[modules.tall.fields]]
+name = "recipe"
+field_type = "composite_array"
+prompt = "Recipe"
+
+[[modules.tall.fields.sub_fields]]
+name = "amount"
+field_type = "number"
+prompt = "Amount"
+"#,
+    );
+    let mut app = app_from(&toml, "tall");
+    app.form_state.as_mut().unwrap().field_options.insert(
+        "bean".to_string(),
+        vec!["Ethiopia Sidama".to_string(), "Kenya AA".to_string()],
+    );
+    app
+}
+
+/// (callouts, preset description?, list row of the static select). The
+/// dynamic select and the table follow on the next two rows.
+const TALL_CASES: [(usize, bool, u16); 2] = [(7, false, 15), (6, true, 14)];
+
+/// Opens `tall_app` for each case, presses `open` on the field `offset` slots
+/// after the static select, and checks the overlay is `height` rows tall,
+/// ends on the row over the field, and leaves the field's row showing `text`.
+fn assert_opens_above(offset: usize, open: &[KeyCode], height: u16, text: &str, what: &str) {
+    for (callouts, described, origin_row) in TALL_CASES {
+        let mut app = tall_app(callouts);
+        if described {
+            select_described_preset(&mut app);
+        }
+        let slot = callouts + 1 + offset;
+        let name = ["origin", "bean", "recipe"][offset];
+        focus(&mut app, slot, name);
+        for &code in open {
+            handle_key(&mut app, key(code));
+        }
+
+        let field_row = 3 + origin_row + offset as u16;
+        let shot = shoot(&app, 80, 24);
+        let p = popout(&shot);
+        let case = format!("{what}, {callouts} callouts, described {described}");
+        assert_eq!(p.height, height, "{case}: overlay drawn at {p:?}");
+        assert_eq!(
+            p.bottom(),
+            field_row,
+            "{case}: bottom border should sit right above the field row"
+        );
+        assert!(
+            row(&shot.buf, field_row).contains(text),
+            "{case}: field row hidden: {:?}",
+            row(&shot.buf, field_row)
+        );
+    }
+}
+
+#[test]
+fn select_dropdown_moves_above_the_select_near_the_bottom() {
+    // Three options and two borders.
+    assert_opens_above(0, &[KeyCode::Enter], 5, "Origin : <select> [^]", "dropdown");
+}
+
+#[test]
+fn allow_create_boxes_move_above_the_search_text_near_the_bottom() {
+    // "a" matches both beans: two options and two borders.
+    assert_opens_above(1, &[KeyCode::Char('a')], 4, "Bean : a [^]", "options");
+    let zz = [KeyCode::Char('z'), KeyCode::Char('z')];
+    assert_opens_above(1, &zz, 3, "Bean : zz [^]", "create box");
+}
+
+#[test]
+fn table_editor_moves_above_the_table_row_near_the_bottom() {
+    // 14 rows, the most it takes with room below.
+    assert_opens_above(2, &[KeyCode::Enter], 14, "Recipe : add rows [^]", "editor");
+
+    // The preset subtitle adds a row, and the hint line still shows.
+    let mut app = tall_app(7);
+    app.form_state
+        .as_mut()
+        .unwrap()
+        .last_applied_field_preset
+        .insert("recipe".to_string(), "salty".to_string());
+    focus(&mut app, 10, "recipe");
+    handle_key(&mut app, key(KeyCode::Enter));
+    let shot = shoot(&app, 80, 24);
+    let p = popout(&shot);
+    assert_eq!(p.height, 15, "editor with subtitle drawn at {p:?}");
+    assert_eq!(p.bottom(), 3 + 17);
+    let inside: Vec<String> = (p.y..p.bottom()).map(|y| row(&shot.buf, y)).collect();
+    assert!(inside.iter().any(|r| r.contains("preset: salty")));
+    assert!(inside.iter().any(|r| r.contains("Esc done")));
+    assert!(row(&shot.buf, 3 + 17).contains("Recipe : add rows [^]"));
+}
+
+#[test]
+fn overlays_near_the_bottom_render_at_any_terminal_height() {
+    // Short terminals leave neither side room; the render must still not panic.
+    let opens: [(usize, &[KeyCode]); 4] = [
+        (8, &[KeyCode::Enter]),
+        (9, &[KeyCode::Char('a')]),
+        (9, &[KeyCode::Char('z')]),
+        (10, &[KeyCode::Enter]),
+    ];
+    for (slot, keys) in opens {
+        let mut app = tall_app(7);
+        let name = ["origin", "bean", "recipe"][slot - 8];
+        focus(&mut app, slot, name);
+        for &code in keys {
+            handle_key(&mut app, key(code));
+        }
+        for h in 1..=30 {
+            shoot(&app, 80, h);
+        }
+    }
+}
+
 #[test]
 fn single_line_cursor_lands_on_the_active_row_below_tall_rows() {
     for (described, mood_row) in [(false, 5u16), (true, 6u16)] {

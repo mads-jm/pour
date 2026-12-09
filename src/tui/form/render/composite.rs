@@ -12,12 +12,12 @@ use crate::config::FieldConfig;
 
 /// Render a bordered table editor overlay for composite_array fields.
 ///
-/// `below_row` is the first row under the table's field, counted from the top
-/// of `area`.
+/// `field_rows` are the table's rows, counted from the top of `area`. The
+/// editor opens under them, or above them near the bottom of the form.
 pub(super) fn render_composite_editor(
     frame: &mut Frame,
     area: Rect,
-    below_row: usize,
+    field_rows: std::ops::Range<usize>,
     field: &FieldConfig,
     form_state: &FormState,
 ) {
@@ -32,15 +32,22 @@ pub(super) fn render_composite_editor(
         .cloned()
         .unwrap_or_default();
 
-    // Position directly below the active field row, fill available space
-    let y_offset = u16::try_from(below_row)
-        .unwrap_or(u16::MAX)
-        .min(area.height.saturating_sub(1));
+    // An extra row fits the optional subtitle without clipping the hint.
+    let extra: u16 = if form_state.composite_status.is_some()
+        || form_state
+            .last_applied_field_preset
+            .contains_key(&field.name)
+    {
+        1
+    } else {
+        0
+    };
+    // Fill the space under the table's row, up to 14 rows plus the subtitle.
+    // With fewer than 5 rows there, fill the space above it instead.
     let editor_area = Rect {
         x: area.x + 2,
-        y: area.y + y_offset,
         width: area.width.saturating_sub(4).min(70),
-        height: area.height.saturating_sub(y_offset).clamp(5, 14),
+        ..super::anchor::overlay_rows(area, field_rows, 5, 14 + extra)
     };
 
     if editor_area.height < 4 {
@@ -196,24 +203,6 @@ pub(super) fn render_composite_editor(
         Span::styled("Esc", Style::default().fg(Color::Yellow)),
         Span::raw(" done"),
     ]));
-
-    // Extra row to fit the optional subtitle without clipping the hint.
-    let extra: u16 = if form_state.composite_status.is_some()
-        || form_state
-            .last_applied_field_preset
-            .contains_key(&field.name)
-    {
-        1
-    } else {
-        0
-    };
-    let editor_area = Rect {
-        height: editor_area.height.saturating_add(extra).min(
-            area.height
-                .saturating_sub(editor_area.y.saturating_sub(area.y)),
-        ),
-        ..editor_area
-    };
 
     let editor = Paragraph::new(lines).block(
         Block::default()

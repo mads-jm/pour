@@ -264,7 +264,7 @@ prompt = "Brew method"
 options = ["V60", "AeroPress", "Espresso", "French Press"]
 ```
 
-__TUI__: Enter toggles a dropdown overlay. Up/Down cycles options while open. Enter again confirms selection. The selected value is shown inline when the dropdown is closed.
+__TUI__: Enter toggles a dropdown overlay, directly below the field's row. When fewer than three options (or the whole list, if shorter) fit under the row, it opens above the row instead, so the row and any typed search text stay visible. The `+ Create` box shown when a search matches nothing opens above the row when its three rows don't fit under it. Up/Down cycles options while open. Enter again confirms selection. The selected value is shown inline when the dropdown is closed.
 __Output__: Selected string written to frontmatter. If `wikilink = true`, the value is wrapped in `[[...]]` before output (e.g. `roaster: "[[Onyx]]"`), creating an Obsidian backlink to the named note.
 __Extensible options__: With `allow_create = true`, a novel value typed into the open dropdown is accepted on Enter, appended to the in-memory options list, and persisted back to the field's `options` array in `config.toml`. Fields without `allow_create` remain locked to the configured options.
 __Validation__: `options` must be present and non-empty. Config load fails otherwise. `allow_create` is only valid on `static_select` and `dynamic_select` fields.
@@ -475,7 +475,7 @@ prompt = "Unit"
 options = ["g", "ml", "oz", "cups", "tbsp", "tsp"]
 ```
 
-__TUI__: Enter opens a bordered table editor overlay. Navigate cells with arrow keys. Tab advances to next cell. Enter inserts a new row below the current one, and Delete removes the current row. Space cycles a `static_select` cell. Escape closes the overlay. Empty rows are stripped on output. Inside the overlay, `Ctrl+S` saves the current rows as a per-field preset, `Ctrl+L` opens a picker over saved presets, and `Ctrl+P` cycles through them in place. On the field's row with the overlay closed, bare `s`, `l` and `p` do the same without opening it. See "Per-field presets" below. Letters type into text cells, `s`, `l` and `p` included.
+__TUI__: Enter opens a bordered table editor overlay directly below the field's row, filling the space there up to 14 rows, or 15 when it shows a preset name or status. With fewer than 5 rows free under the row, it opens above the row instead and fills the space there, so the row stays visible. Navigate cells with arrow keys. Tab advances to next cell. Enter inserts a new row below the current one, and Delete removes the current row. Space cycles a `static_select` cell. Escape closes the overlay. Empty rows are stripped on output. Inside the overlay, `Ctrl+S` saves the current rows as a per-field preset, `Ctrl+L` opens a picker over saved presets, and `Ctrl+P` cycles through them in place. On the field's row with the overlay closed, bare `s`, `l` and `p` do the same without opening it. See "Per-field presets" below. Letters type into text cells, `s`, `l` and `p` included.
 __Output (frontmatter)__: Serialized as a YAML array of objects. Number sub-fields are written as unquoted YAML numbers. Other cells follow the text quoting rules, so plain words stay bare.
 
 ```yaml

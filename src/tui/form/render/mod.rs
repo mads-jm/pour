@@ -1,3 +1,4 @@
+pub(super) mod anchor;
 pub(super) mod clip;
 pub(super) mod composite;
 pub(super) mod fields;
