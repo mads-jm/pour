@@ -66,7 +66,7 @@ Reached by launching a module from the dashboard or via `pour <module>`. The for
 | `Shift+Tab` | Move to previous row |
 | `Enter` | Text, number, toggle and counter fields: advance to next row. Select, textarea and composite fields: open their overlay. Submit row: submit |
 | `Esc` | Steps back one level: clears a select search, else closes an open dropdown, textarea editor or table, else clears the field's value, else returns to the dashboard. On the preset row or submit row it returns to the dashboard |
-| `Ctrl+R` | Collapse or expand the priors panel. Any module can show it: without a `[modules.<name>.priors]` block, pour uses a zero-config default. View only; never changes values |
+| `Ctrl+R` | Collapse or expand the priors panel. A module with a `[modules.<name>.priors]` block shows it, and so does a `create` or `update` module without one, through a zero-config default. An `append` module needs the block. View only; never changes values |
 
 Moving between rows with `Up`, `Down`, `Tab` or `Shift+Tab` closes any open dropdown, textarea editor or table.
 
