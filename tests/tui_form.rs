@@ -1055,6 +1055,133 @@ fn sub_form_error_message_can_be_cleared() {
     assert!(sf.error_message.is_none());
 }
 
+// ── Sub-form refuses an invalid format = "date" value ──
+
+const DATED_TEMPLATE_TOML: &str = r####"
+[vault]
+base_path = "/tmp/vault"
+
+[templates.bean]
+path = "Beans/{{name}}.md"
+
+[[templates.bean.fields]]
+name = "origin"
+field_type = "text"
+prompt = "Origin"
+
+[[templates.bean.fields]]
+name = "roast_date"
+field_type = "text"
+prompt = "Roast date"
+format = "date"
+
+[modules.brew]
+mode = "create"
+path = "brew.md"
+
+[[modules.brew.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+source = "Beans"
+allow_create = true
+create_template = "bean"
+post_create_command = "templater:run"
+"####;
+
+fn make_dated_subform_app() -> App {
+    let config = Config::from_toml(DATED_TEMPLATE_TOML).expect("parse");
+    let transport = Transport::Fs(FsWriter::new(std::path::PathBuf::from("/tmp/vault")));
+    let mut app = App::new(
+        config,
+        transport,
+        History::load_from(std::path::PathBuf::from("/tmp/test-form-history.json")),
+        Presets::empty(),
+        FieldPresets::empty(),
+    );
+    app.selected_module = app.module_keys.iter().position(|k| k == "brew").unwrap();
+    app.form_state = app.init_form("brew");
+    app.screen = pour::app::Screen::Form;
+    let template = app.config.templates.as_ref().unwrap()["bean"].clone();
+    app.form_state.as_mut().unwrap().sub_form = Some(pour::app::SubFormState::new(
+        "bean".to_string(),
+        "Kenya".to_string(),
+        "bean".to_string(),
+        &template,
+    ));
+    app
+}
+
+fn type_str(app: &mut App, s: &str) {
+    for c in s.chars() {
+        handle_key(app, key(KeyCode::Char(c)));
+    }
+}
+
+fn sub_form(app: &App) -> &pour::app::SubFormState {
+    app.form_state.as_ref().unwrap().sub_form.as_ref().unwrap()
+}
+
+#[test]
+fn sub_form_refuses_an_invalid_date_and_keeps_typed_values() {
+    let mut app = make_dated_subform_app();
+    type_str(&mut app, "Guji");
+    handle_key(&mut app, key(KeyCode::Tab));
+    type_str(&mut app, "09/11/2026");
+    handle_key(&mut app, key(KeyCode::Tab)); // onto [ create ]
+
+    // No CreateFromTemplate action: no note is written and no
+    // post_create_command fires, because both happen only in its handler.
+    assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), FormAction::None);
+
+    let sf = sub_form(&app);
+    let msg = sf.error_message.as_deref().expect("an error is shown");
+    // Same wording as the server's `invalid_date` message (server_submit.rs).
+    assert_eq!(
+        msg, "Roast date: enter a date as YYYY-MM-DD, e.g. 2026-09-11",
+        "names the prompt"
+    );
+    assert_eq!(sf.field_values["origin"], "Guji");
+    assert_eq!(sf.field_values["roast_date"], "09/11/2026");
+}
+
+#[test]
+fn sub_form_submits_once_the_date_is_fixed() {
+    let mut app = make_dated_subform_app();
+    handle_key(&mut app, key(KeyCode::Tab));
+    type_str(&mut app, "2026-02-30");
+    handle_key(&mut app, key(KeyCode::Tab));
+    assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), FormAction::None);
+    assert!(sub_form(&app).error_message.is_some());
+
+    // Back to roast_date, clear it, type a real date.
+    handle_key(&mut app, key(KeyCode::BackTab));
+    for _ in 0.."2026-02-30".len() {
+        handle_key(&mut app, key(KeyCode::Backspace));
+    }
+    type_str(&mut app, "2026-09-11");
+    handle_key(&mut app, key(KeyCode::Tab));
+
+    match handle_key(&mut app, key(KeyCode::Enter)) {
+        FormAction::CreateFromTemplate { field_values, .. } => {
+            assert_eq!(field_values["roast_date"], "2026-09-11");
+        }
+        other => panic!("expected CreateFromTemplate, got {other:?}"),
+    }
+    assert!(sub_form(&app).error_message.is_none(), "error cleared");
+}
+
+#[test]
+fn sub_form_submits_with_an_empty_date() {
+    let mut app = make_dated_subform_app();
+    handle_key(&mut app, key(KeyCode::Tab));
+    handle_key(&mut app, key(KeyCode::Tab)); // onto [ create ], date left empty
+    assert!(matches!(
+        handle_key(&mut app, key(KeyCode::Enter)),
+        FormAction::CreateFromTemplate { .. }
+    ));
+}
+
 // ── Callout cycling on textarea fields ──
 
 const CALLOUT_TOML: &str = r####"

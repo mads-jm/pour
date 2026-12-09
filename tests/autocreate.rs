@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
 use pour::autocreate::{
-    build_note_content, build_templated_note_content, is_existing_option, note_vault_path,
-    resolve_template_path, sanitize_filename,
+    build_note_content, build_templated_note_content, format_accepts, invalid_template_fields,
+    is_existing_option, is_iso_date, note_vault_path, resolve_template_path, sanitize_filename,
 };
 use pour::config::{
-    FieldConfig, FieldType, ModuleConfig, TemplateConfig, TemplateFieldConfig, TemplateFieldType,
-    WriteMode,
+    FieldConfig, FieldFormat, FieldType, ModuleConfig, TemplateConfig, TemplateFieldConfig,
+    TemplateFieldType, WriteMode,
 };
 use pour::data::cache::Cache;
 use pour::transport::{Transport, fs::FsWriter};
@@ -146,6 +146,7 @@ fn dynamic_field(name: &str, source: &str, allow_create: bool) -> FieldConfig {
         list: false,
         unit: None,
         goal: None,
+        format: None,
     }
 }
 
@@ -351,6 +352,7 @@ async fn transport_error_does_not_block_and_returns_empty() {
         list: false,
         unit: None,
         goal: None,
+        format: None,
     };
     let module = make_module_with_field(field);
 
@@ -482,6 +484,7 @@ fn make_template() -> TemplateConfig {
                 options: None,
                 default: None,
                 allow_create: None,
+                format: None,
             },
             TemplateFieldConfig {
                 name: "roast".to_string(),
@@ -494,6 +497,7 @@ fn make_template() -> TemplateConfig {
                 ]),
                 default: Some("Medium".to_string()),
                 allow_create: None,
+                format: None,
             },
             TemplateFieldConfig {
                 name: "rating".to_string(),
@@ -502,6 +506,7 @@ fn make_template() -> TemplateConfig {
                 options: None,
                 default: None,
                 allow_create: None,
+                format: None,
             },
         ],
     }
@@ -660,4 +665,125 @@ fn resolve_path_percent_in_name_not_expanded_as_strftime() {
     )
     .unwrap();
     assert_eq!(result, "Beans/Ethiopia %Y Blend.md");
+}
+
+// ── format = "date" helpers ─────────────────────────────────────────────────
+
+fn dated_template(default: Option<&str>) -> TemplateConfig {
+    TemplateConfig {
+        path: "Coffee/Beans/{{name}}.md".to_string(),
+        fields: vec![
+            TemplateFieldConfig {
+                name: "origin".to_string(),
+                field_type: TemplateFieldType::Text,
+                prompt: "Origin".to_string(),
+                options: None,
+                default: None,
+                allow_create: None,
+                format: None,
+            },
+            TemplateFieldConfig {
+                name: "roast_date".to_string(),
+                field_type: TemplateFieldType::Text,
+                prompt: "Roast date".to_string(),
+                options: None,
+                default: default.map(str::to_string),
+                allow_create: None,
+                format: Some(FieldFormat::Date),
+            },
+        ],
+    }
+}
+
+#[test]
+fn iso_date_accepts_a_real_zero_padded_date() {
+    assert!(is_iso_date("2026-09-11"));
+    assert!(is_iso_date("2028-02-29"), "leap day in a leap year");
+    assert!(
+        is_iso_date(" 2026-09-11 "),
+        "surrounding whitespace is ignored"
+    );
+}
+
+#[test]
+fn iso_date_rejects_other_shapes_and_impossible_dates() {
+    for bad in [
+        "2026-02-30",
+        "2027-02-29",
+        "2026-13-01",
+        "2026-9-11",
+        "2026-09-1",
+        "09/11/2026",
+        "07.15.2026",
+        "2026/09/11",
+        "+2026-09-11",
+        "20260-09-11",
+        "2026-09-11T00:00",
+        "２０２６-09-11",
+        "",
+    ] {
+        assert!(!is_iso_date(bad), "{bad:?} should fail");
+    }
+}
+
+#[test]
+fn format_accepts_empty_as_unknown() {
+    assert!(format_accepts(FieldFormat::Date, ""));
+    assert!(format_accepts(FieldFormat::Date, "   "));
+    assert!(!format_accepts(FieldFormat::Date, "09/11/2026"));
+}
+
+#[test]
+fn invalid_template_fields_reports_only_formatted_fields_that_fail() {
+    let template = dated_template(None);
+    let mut values = HashMap::new();
+    values.insert("origin".to_string(), "09/11/2026".to_string()); // no format
+    values.insert("roast_date".to_string(), "09/11/2026".to_string());
+
+    let invalid = invalid_template_fields(&template, &values);
+    assert_eq!(invalid.len(), 1);
+    assert_eq!(invalid[0].0.name, "roast_date");
+    assert_eq!(invalid[0].1, FieldFormat::Date);
+
+    values.insert("roast_date".to_string(), "2026-09-11".to_string());
+    assert!(invalid_template_fields(&template, &values).is_empty());
+
+    values.remove("roast_date");
+    assert!(
+        invalid_template_fields(&template, &values).is_empty(),
+        "an absent value passes"
+    );
+}
+
+#[test]
+fn templated_content_writes_a_formatted_value_trimmed() {
+    let template = dated_template(None);
+    let mut values = HashMap::new();
+    values.insert("origin".to_string(), " Guji ".to_string());
+    values.insert("roast_date".to_string(), " 2026-09-11\t".to_string());
+
+    let content = build_templated_note_content(&template, "Kenya", &values, "2026-04-02");
+    assert!(
+        content.contains("\nroast_date: 2026-09-11\n"),
+        "got:\n{content}"
+    );
+    // Fields without a format are written as before.
+    let origin = format!(
+        "\norigin: {}\n",
+        pour::output::frontmatter::format_value(" Guji ")
+    );
+    assert!(content.contains(&origin), "got:\n{content}");
+}
+
+#[test]
+fn templated_content_whitespace_only_date_falls_back_to_default() {
+    let template = dated_template(Some("2026-01-01"));
+    let mut values = HashMap::new();
+    values.insert("roast_date".to_string(), "   ".to_string());
+
+    let content = build_templated_note_content(&template, "Kenya", &values, "2026-04-02");
+    assert!(
+        content.contains("\nroast_date: 2026-01-01\n"),
+        "got:\n{content}"
+    );
 }

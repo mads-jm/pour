@@ -29,6 +29,38 @@ fn make_state_with_fs(config: pour::config::Config, base_path: &str) -> AppState
     }
 }
 
+static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Points `POUR_HOME` at a tempdir for the life of the guard, so the handler's
+/// `Cache::load`/`save` use an isolated `state.json`. Hold `ENV_LOCK` first.
+/// Every test here whose request lists a real folder saves the cache, so it
+/// must hold both, or it writes into another test's `POUR_HOME`.
+struct EnvGuard {
+    key: &'static str,
+    prior: Option<String>,
+}
+
+impl EnvGuard {
+    fn set(key: &'static str, value: &str) -> Self {
+        let prior = std::env::var(key).ok();
+        // SAFETY: process-global; every test that sets it holds ENV_LOCK.
+        unsafe { std::env::set_var(key, value) };
+        EnvGuard { key, prior }
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        // SAFETY: as in `set`, serialized by ENV_LOCK.
+        unsafe {
+            match &self.prior {
+                Some(v) => std::env::set_var(self.key, v),
+                None => std::env::remove_var(self.key),
+            }
+        }
+    }
+}
+
 fn make_router(state: AppState) -> axum::Router {
     use axum::{Router, middleware, routing::get};
     use pour::server::{auth, method_not_allowed_handler, no_store_middleware};
@@ -245,6 +277,9 @@ async fn options_empty_tier_when_source_not_found() {
 
 #[tokio::test]
 async fn options_transport_tier_when_source_dir_has_files() {
+    let _lock = ENV_LOCK.lock().await;
+    let home = tempfile::tempdir().unwrap();
+    let _env = EnvGuard::set("POUR_HOME", home.path().to_str().unwrap());
     let tmp = tempfile::tempdir().unwrap();
     let base = tmp.path().to_str().unwrap();
 
@@ -274,6 +309,44 @@ async fn options_transport_tier_when_source_dir_has_files() {
     );
     assert!(names.contains(&"Kenya"), "should contain Kenya");
     assert_eq!(json["source_path"], "Coffee/Beans");
+}
+
+// ---------------------------------------------------------------------------
+// 200 — empty folder is a transport answer (#40)
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn options_empty_folder_with_stale_cache_returns_transport_tier_and_no_options() {
+    let _lock = ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let _env = EnvGuard::set("POUR_HOME", home.to_str().unwrap());
+
+    // A stale cache entry left over from when the folder held a note.
+    let mut cache = pour::data::cache::Cache::load();
+    cache.set("Coffee/Beans", vec!["Old Bean".into()]);
+    cache.save().unwrap();
+
+    // The folder exists and lists, but holds no notes.
+    let vault = tmp.path().join("vault");
+    std::fs::create_dir_all(vault.join("Coffee").join("Beans")).unwrap();
+
+    let state = make_state_with_fs(coffee_config(), vault.to_str().unwrap());
+    let router = make_router(state);
+
+    let resp = router
+        .oneshot(bearer("test-token", "/api/v1/options/coffee/bean"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let json = body_json(resp.into_body()).await;
+    assert_eq!(json["options"], serde_json::json!([]), "got: {json}");
+    assert_eq!(json["tier"], "transport", "got: {json}");
+
+    // The stale entry was overwritten with the empty listing on disk.
+    let reloaded = pour::data::cache::Cache::load();
+    assert_eq!(reloaded.get("Coffee/Beans"), Some(Vec::<String>::new()));
 }
 
 // ---------------------------------------------------------------------------

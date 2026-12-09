@@ -1,7 +1,7 @@
 /// Step 3 — Auto-create novel `dynamic_select` values (§6.4, best-effort).
 ///
 /// For each visible `dynamic_select` field with `allow_create = true`:
-///   1. Fetch existing options (API → disk scan → cache fallback).
+///   1. Fetch existing options (`data::fetch_options`: listing, then cache).
 ///   2. If the submitted value is novel, create a stub or templated note.
 ///   3. On transport error, push a warning — auto-create failure is
 ///      non-fatal and must not block the main write.
@@ -58,15 +58,7 @@ pub(super) async fn run(ctx: &mut SubmitContext, state: &AppState) -> Result<(),
         };
 
         // Fetch existing options; update cache as a side effect.
-        let existing = if let Ok(items) = state.transport.list_directory(source).await
-            && !items.is_empty()
-        {
-            let norm = normalize_options(items);
-            cache.set(source, norm.clone());
-            norm
-        } else {
-            cache.get(source).unwrap_or_default()
-        };
+        let existing = crate::data::fetch_options(&state.transport, source, &mut cache).await;
 
         let stem = match crate::autocreate::sanitize_filename(&value) {
             Some(s) => s,
@@ -219,21 +211,4 @@ pub(super) async fn run(ctx: &mut SubmitContext, state: &AppState) -> Result<(),
     let _ = cache.save();
 
     Ok(())
-}
-
-/// Normalize raw directory-listing items to file stems.
-fn normalize_options(items: Vec<String>) -> Vec<String> {
-    use std::path::Path;
-    items
-        .into_iter()
-        .filter(|s| !s.ends_with('/'))
-        .map(|s| {
-            Path::new(&s)
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or(&s)
-                .to_string()
-        })
-        .filter(|s| !s.is_empty())
-        .collect()
 }

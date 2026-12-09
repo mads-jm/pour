@@ -273,6 +273,23 @@ pub(in crate::tui::form) fn handle_key(
 
         KeyCode::Enter => {
             if on_submit_button {
+                // Refuse before any note exists: no action means no write and
+                // no post_create_command. Typed values stay as they are.
+                let invalid =
+                    crate::autocreate::invalid_template_fields(template, &sub_form.field_values);
+                if !invalid.is_empty() {
+                    let prompts: Vec<&str> =
+                        invalid.iter().map(|(tf, _)| tf.prompt.as_str()).collect();
+                    // `date` is the only format, so the first field's hint
+                    // covers every prompt listed.
+                    sub_form.error_message = Some(format!(
+                        "{}: {}",
+                        prompts.join(", "),
+                        crate::autocreate::format_hint(invalid[0].1)
+                    ));
+                    return FormAction::None;
+                }
+                sub_form.error_message = None;
                 return FormAction::CreateFromTemplate {
                     field_name: sub_form.parent_field_name.clone(),
                     template_name: sub_form.template_name.clone(),

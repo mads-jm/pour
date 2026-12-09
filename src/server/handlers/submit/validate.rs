@@ -7,6 +7,7 @@
 /// - `captured_at` window validation and resolution (§10).
 /// - Visibility filtering (`show_when`).
 /// - Field-level validation (required; `number`/`toggle`/`counter` tokens).
+/// - Template-field `format` rules on `auto_create_inputs` (`invalid_date`).
 ///
 /// Returns `ValidatedData` on success; returns a ready `Response` on any
 /// failure so the caller can short-circuit immediately.
@@ -19,7 +20,7 @@ use axum::response::Response;
 use chrono::{DateTime, Local, Utc};
 use serde_json::json;
 
-use crate::config::FieldType;
+use crate::config::{FieldFormat, FieldType};
 use crate::server::{
     AppState,
     dto::{error_codes, error_response, error_response_with_details, extra_error_codes},
@@ -183,6 +184,46 @@ pub(super) async fn run(
                 "field": field.name,
                 "code": code,
                 "value": value
+            }));
+        }
+    }
+
+    // -- Template-field formats in auto_create_inputs ----------------------
+    // Checked here, before any listing or write, so a bad value can never
+    // leave one field's option note on disk while another field's inputs
+    // reject the submit. Inputs are checked whenever they are sent, even if
+    // autocreate later finds the value already exists and never uses them.
+    // The entry names the parent field: the PWA shows `details.fields[]`
+    // under `err-<field>` on the parent form, and the overlay is closed by
+    // the time the submit returns. `template_field` says which input failed,
+    // and the PWA reopens the overlay with `message` under that input.
+    for field in &module.fields {
+        if !visible_names_ref.contains(field.name.as_str())
+            || field.field_type != FieldType::DynamicSelect
+            || field.allow_create != Some(true)
+        {
+            continue;
+        }
+        let Some(inputs) = submit.auto_create_inputs.get(&field.name) else {
+            continue;
+        };
+        let Some(template) = field
+            .create_template
+            .as_deref()
+            .and_then(|name| state.config.templates.as_ref()?.get(name))
+        else {
+            continue;
+        };
+        for (tf, format) in crate::autocreate::invalid_template_fields(template, inputs) {
+            let code = match format {
+                FieldFormat::Date => "invalid_date",
+            };
+            field_errors.push(json!({
+                "field": field.name,
+                "code": code,
+                "template_field": tf.name,
+                "value": inputs.get(&tf.name).map(String::as_str).unwrap_or(""),
+                "message": format!("{}: {}", tf.prompt, crate::autocreate::format_hint(format)),
             }));
         }
     }

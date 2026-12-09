@@ -166,6 +166,8 @@ paths:
                         options: null
                         default: null
                         allow_create: false
+                        format: null
+                        format_hint: null
                 vault:
                   date_format: "%Y%m%d"
                   transport_mode: API
@@ -446,9 +448,11 @@ paths:
             missing `auto_create_inputs` for a templated field, or an
             `Idempotency-Key` that is not 1–256 ASCII printable characters.
             Per-field `details.fields[].code` is one of `required`,
-            `invalid_number`, `invalid_toggle`, `invalid_counter`, or
-            `auto_create_input_required`. Values for fields the module does
-            not define, or that `show_when` hides, are dropped, not rejected.
+            `invalid_number`, `invalid_toggle`, `invalid_counter`,
+            `invalid_date`, or `auto_create_input_required`. An `invalid_date`
+            entry also carries `template_field` and `message`. Values for
+            fields the module does not define, or that `show_when` hides, are
+            dropped, not rejected.
           content:
             application/json:
               schema:
@@ -1383,6 +1387,8 @@ components:
         - options
         - default
         - allow_create
+        - format
+        - format_hint
       properties:
         name:
           type: string
@@ -1411,6 +1417,19 @@ components:
             `static_select` only. Whether the user can type a novel value,
             which is added to the template field's `options` in `config.toml`.
           example: false
+        format:
+          type: ["string", "null"]
+          enum: [date, null]
+          description: >
+            `date` = the trimmed value is empty or a real calendar date
+            written `YYYY-MM-DD`. Null = any text.
+          example: null
+        format_hint:
+          type: ["string", "null"]
+          description: >
+            What to type instead when a value breaks `format`, for a client to
+            show after `prompt` and a colon. Null when `format` is null.
+          example: null
 
     Vault:
       type: object

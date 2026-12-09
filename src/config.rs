@@ -403,6 +403,11 @@ pub struct FieldConfig {
     /// pour never writes a goal into the vault (spec §3.2).
     #[serde(default)]
     pub goal: Option<f64>,
+    /// Template-only key. Parsed here so that load can reject it with a
+    /// pointer to `[[templates.<name>.fields]]` instead of silently ignoring
+    /// it (there is no `deny_unknown_fields`).
+    #[serde(default)]
+    pub format: Option<FieldFormat>,
 }
 
 impl FieldConfig {
@@ -481,6 +486,21 @@ pub struct TemplateFieldConfig {
     /// For `static_select` only: allow typing a novel value which is appended
     /// to the field's `options` on disk.
     pub allow_create: Option<bool>,
+    /// Value shape enforced when a note is created from the template.
+    /// Valid only on `text` template fields.
+    #[serde(default)]
+    pub format: Option<FieldFormat>,
+}
+
+/// Value shape a `text` template field must take (`format = "..."`).
+///
+/// An unknown value fails at parse time, like every other enum key.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldFormat {
+    /// A real calendar date written `YYYY-MM-DD`. Empty is allowed and reads
+    /// as unknown.
+    Date,
 }
 
 /// A template definition for auto-created notes.
@@ -3002,6 +3022,16 @@ impl Config {
                     ));
                 }
 
+                // `format` is template-field vocabulary (option-archive spec
+                // D11 applies it at create and restock). On a module field it
+                // would be silently inert.
+                if field.format.is_some() {
+                    errors.push(format!(
+                        "module '{name}', field '{}': 'format' is only valid on template fields ([[templates.<name>.fields]])",
+                        field.name
+                    ));
+                }
+
                 // `unit` and `goal` are counter vocabulary. On any other type
                 // they would be silently inert.
                 if field.field_type != FieldType::Counter {
@@ -3294,6 +3324,31 @@ impl Config {
                             "template '{name}', field '{}': allow_create is only valid on static_select template fields",
                             field.name
                         ));
+                    }
+
+                    // format is only valid on text template fields, and a
+                    // default must already satisfy it: the sub-form pre-fills
+                    // the default and the note falls back to it when empty.
+                    // The note writes a default as configured, untrimmed, so
+                    // it must be the exact value: no surrounding spaces, and
+                    // not empty (empty would write a bare `key:` line, not omit it).
+                    if let Some(format) = field.format {
+                        if field.field_type != TemplateFieldType::Text {
+                            errors.push(format!(
+                                "template '{name}', field '{}': format is only valid on text template fields",
+                                field.name
+                            ));
+                        }
+                        if let Some(default) = &field.default
+                            && (default.is_empty()
+                                || default.trim() != default
+                                || !crate::autocreate::format_accepts(format, default))
+                        {
+                            errors.push(format!(
+                                "template '{name}', field '{}': default '{default}' is not a valid date (expected YYYY-MM-DD with no surrounding spaces)",
+                                field.name
+                            ));
+                        }
                     }
                 }
             }

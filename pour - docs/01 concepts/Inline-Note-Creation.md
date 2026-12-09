@@ -28,7 +28,7 @@ This feature extends [[The-3-Tier-Data-Fallback]] with an __output side__. The f
 Vault ──[fetch]──> Cache ──> Dropdown ──[novel value]──> Auto-create ──> Vault
 ```
 
-When all three tiers fail and the dropdown is empty, `allow_create` fields accept freetext input (Tier 3 behavior). The submitted value triggers note creation, seeding the cache for future sessions.
+When the dropdown is empty, `allow_create` fields accept freetext input. That happens when the source folder lists with no notes in it, and when the listing fails with nothing cached for that source (Tier 3). The submitted value triggers note creation, seeding the cache for future sessions.
 
 ## Filename Sanitization
 
@@ -71,8 +71,11 @@ The overlay is a centered modal that appears over the main form:
 - Shows the template's fields (text, number, static_select)
 - `Tab`/`Shift+Tab` navigates fields
 - `Enter` on the submit button creates the note
+- If a `format = "date"` field holds anything other than a real `YYYY-MM-DD` date (empty is fine), `Enter` on the submit button refuses: no note is written, `post_create_command` does not fire, a red line names the field's prompt, and every typed value stays in place to fix
 - `Esc` cancels without creating anything
 - Falls back to bare stub creation if the terminal is too small
+
+The PWA's overlay makes the same check on `Confirm`. A bad date keeps the overlay open with every typed value in place and a message under the input, for example "Roast date: enter a date as YYYY-MM-DD, e.g. 2026-09-11". Otherwise `Confirm` stores the typed values, closes the overlay and moves focus to __Pour__. The server checks again at submit, which catches a page whose config is stale and a capture that was queued offline. If it rejects a value (400, `invalid_date`), the overlay reopens for that field with every typed value in place, the message under the offending input, and the same message under the parent field. If you have left the form by then, a toast says the entry was not saved. Fix the value, `Confirm`, and Pour again. `Cancel` drops the typed values, and the next Pour asks for the template from scratch.
 
 ### Post-Creation Command Hook
 

@@ -62,6 +62,11 @@ let _activePreset = null;    // name of currently applied preset, or null
 // (navigating away, opening a new module, "Pour Another" tap).
 let _pendingIdempotencyKey = null;
 
+// Counts form sessions: goes up when a form opens and when the user heads back to
+// the dashboard. handleSubmit compares it across its request to tell whether the
+// form it submitted is still the one on screen.
+let _formSession = 0;
+
 // ---------------------------------------------------------------------------
 // Phase 2 Stream A — Offline queue + service worker state
 // ---------------------------------------------------------------------------
@@ -206,13 +211,30 @@ function isNovelValue(value, options) {
   return !options.some(o => o.trim().toLowerCase() === lower);
 }
 
+// isIsoDate: client-side mirror of src/autocreate.rs is_iso_date(). True for a real
+// calendar date written YYYY-MM-DD, surrounding whitespace ignored. The caller
+// decides what an empty value means.
+//
+// The day count is worked out here because JS Date cannot answer this: it rolls
+// 2026-02-30 over to March 2 and parses 2026-9-11 and 09/11/2026.
+function isIsoDate(value) {
+  const m = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(value.trim());
+  if (!m) return false;
+  const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth[month - 1];
+}
+
 // Open the sub-form overlay for a parent dynamic_select field that has
 // create_template set and whose current typed value is novel.
 //
 // fieldName: parent field name (e.g. "bean")
 // templateName: template key from config (e.g. "bean")
 // novelValue: the typed string the user entered
-function openSubformOverlay(fieldName, templateName, novelValue) {
+// prefill: optional { templateFieldName: value } that replaces each field's
+//   default, used to reopen the overlay with what the user typed last time.
+function openSubformOverlay(fieldName, templateName, novelValue, prefill) {
   const template = (_config.templates || {})[templateName];
   if (!template) {
     // Template missing — server will 400 us, but we can't render the overlay.
@@ -252,7 +274,7 @@ function openSubformOverlay(fieldName, templateName, novelValue) {
   topError.hidden = true;
 
   // Render template fields
-  renderSubformFields(template);
+  renderSubformFields(template, prefill);
 
   // Show overlay
   const overlay = document.getElementById("subform-overlay");
@@ -322,10 +344,15 @@ function confirmSubform() {
     return;
   }
 
-  // Validate required template fields (per-field error pills)
+  // Validate template fields (per-field error pills)
   let hasError = false;
+  let firstBadDate = null;
   const inputs = {};
   for (const tf of (template.fields || [])) {
+    // Drop the message a previous Confirm or a rejected submit left here.
+    const errEl = document.getElementById("sf-err-" + tf.name);
+    if (errEl) { errEl.textContent = ""; errEl.hidden = true; }
+
     const el = getSubformFieldValue(tf);
     const val = el !== null ? el : "";
     // Empty string is the contract §6.4 convention — send "", not null/omit.
@@ -351,14 +378,38 @@ function confirmSubform() {
       showSubformFieldError(tf.name, "Required");
       hasError = true;
     }
+
+    // format = "date": refuse now what the server would reject with invalid_date.
+    // Empty passes, as it does there. The sentence is the server's own.
+    if (tf.format === "date" && val.trim() !== "" && !isIsoDate(val)) {
+      showSubformFieldError(tf.name, tf.prompt + ": " + tf.format_hint);
+      hasError = true;
+      if (!firstBadDate) firstBadDate = document.getElementById("sf-field-" + tf.name);
+    }
   }
 
-  if (hasError) return;
+  if (hasError) {
+    if (firstBadDate) { firstBadDate.focus(); firstBadDate.select(); }
+    return;
+  }
 
   // Accumulate: parent field name → template field values map.
   // If the user earlier confirmed a different novel value for this field,
   // the previous entry is overwritten by this confirm.
   _pendingAutoCreateInputs[fieldName] = inputs;
+
+  // A rejected submit left the server's message under the parent field. These
+  // inputs replace the ones it was about, so clear it.
+  const parentErr = document.getElementById("err-" + fieldName);
+  if (parentErr) { parentErr.textContent = ""; parentErr.hidden = true; }
+
+  // Return focus to Pour, the next step, not to the parent combobox. Focusing
+  // the combobox reopens the phone keyboard and its datalist suggestions, and
+  // a tap on Pour may then only dismiss them. That is the suspected cause of a
+  // first Pour tap that showed nothing in a hand check (Enter then worked).
+  // Cancel still returns focus to the parent input.
+  const pourBtn = document.querySelector(".form-actions button[type='submit']");
+  if (pourBtn) _overlayContext.focusReturnEl = pourBtn;
 
   // The parent field value stays as the typed novel value (already in the input).
   closeSubformOverlay();
@@ -381,7 +432,7 @@ function getSubformFieldValue(templateField) {
 // TASK-2.3.2 — Render template fields inside the overlay.
 // Supports: text, number, static_select (inline cycling with ◂ ▸).
 // NO <select> elements per memory feedback_subform_ux.md.
-function renderSubformFields(template) {
+function renderSubformFields(template, prefill) {
   const container = document.getElementById("subform-fields");
   container.innerHTML = "";
 
@@ -405,7 +456,7 @@ function renderSubformFields(template) {
     label.textContent = tf.prompt || tf.name;
     group.appendChild(label);
 
-    const input = buildSubformFieldInput(tf, idx, fields.length);
+    const input = buildSubformFieldInput(tf, idx, fields.length, prefill);
     group.appendChild(input);
 
     const errEl = document.createElement("div");
@@ -425,8 +476,10 @@ function renderSubformFields(template) {
 
 // Build the input element for a single template field.
 // idx and totalFields are used by the Up/Down key handler for boundary checking.
-function buildSubformFieldInput(tf, idx, totalFields) {
-  const defaultVal = tf.default || "";
+function buildSubformFieldInput(tf, idx, totalFields, prefill) {
+  const defaultVal = (prefill && typeof prefill[tf.name] === "string")
+    ? prefill[tf.name]
+    : (tf.default || "");
 
   if (tf.field_type === "static_select") {
     return buildInlineCycleControl(tf, defaultVal);
@@ -636,6 +689,46 @@ function reopenSubformWithErrors(fieldName, fieldErrors, errorBanner) {
   if (firstFocusable) firstFocusable.focus();
 }
 
+// Reopen the overlay after the server rejected a template input (400
+// validation_failed with an entry such as invalid_date). Each entry carries
+// `field` (the parent), `template_field` (the input) and `message`. Confirm checks
+// dates itself, so this covers a page whose config is stale and a capture queued
+// offline. The overlay closed on Confirm, so _overlayContext is normally null here
+// and reopenSubformWithErrors (which needs a live context) does not apply.
+// One overlay at a time: only the first parent field's entries reopen it. Any
+// other parent keeps its message under its own field until the next submit.
+function reopenSubformForTemplateErrors(fieldErrors) {
+  const fieldName = fieldErrors[0].field;
+  const parentField = (_currentModuleData ? (_currentModuleData.fields || []) : [])
+    .find(f => f.name === fieldName);
+  if (!parentField || !parentField.create_template) return;
+
+  if (!_overlayContext) {
+    const parentInput = document.getElementById("field-" + fieldName);
+    const value = parentInput ? parentInput.value : "";
+    openSubformOverlay(
+      fieldName, parentField.create_template, value, _pendingAutoCreateInputs[fieldName]
+    );
+  }
+  if (!_overlayContext || _overlayContext.fieldName !== fieldName) return;
+
+  // The overlay inputs now hold what the user typed. Drop the map entry so no
+  // later submit resends the rejected value: Confirm stores the corrected
+  // set, and Cancel leaves none (the server then asks for the template again).
+  delete _pendingAutoCreateInputs[fieldName];
+
+  let firstBad = null;
+  for (const fe of fieldErrors) {
+    if (fe.field !== fieldName) continue;
+    showSubformFieldError(fe.template_field, fe.message || fe.code || "invalid");
+    if (!firstBad) firstBad = document.getElementById("sf-field-" + fe.template_field);
+  }
+  if (firstBad) {
+    firstBad.focus();
+    if (typeof firstBad.select === "function") firstBad.select();
+  }
+}
+
 // Focus trap: Tab/Shift-Tab cycles within the overlay panel.
 document.addEventListener("keydown", e => {
   const overlay = document.getElementById("subform-overlay");
@@ -742,6 +835,7 @@ async function loadDashboard() {
   // Reset idempotency key and auto-create state when navigating away from a form session
   _pendingIdempotencyKey = null;
   _pendingAutoCreateInputs = {};
+  _formSession++;
   // CRITICAL 2 FIX: if the user abandons a queue-edit by going to the dashboard,
   // clear _editingQueueId so the abandoned record is NOT deleted on the next submit.
   _editingQueueId = null;
@@ -804,6 +898,7 @@ async function openForm(moduleKey) {
 
   _currentModule = moduleKey;
   _currentModuleData = mod;
+  _formSession++;
   _presetsCache = [];
   _activePreset = null;
   // Rotate idempotency key for this new form session
@@ -879,6 +974,9 @@ function renderFormSkeleton(mod) {
   }
 
   appendFormActions(form);
+  // The selects read "Loading…" until renderForm replaces them, and a submit would
+  // send that text as the value. A disabled Pour also blocks Enter in a text field.
+  form.querySelector("button[type='submit']").disabled = true;
 }
 
 function renderForm(mod, currentValues) {
@@ -937,20 +1035,26 @@ function renderForm(mod, currentValues) {
     form.appendChild(group);
   }
 
+  // No listeners on `form` here: it outlives every render. See wireCaptureForm.
   appendFormActions(form);
+}
+
+// Attach the capture form's own listeners. Runs once, at startup. #capture-form
+// stays in the page while renderForm replaces its children, so a listener added
+// per render would stack, and one Pour tap would submit once per form opened.
+function wireCaptureForm() {
+  const form = document.getElementById("capture-form");
 
   // Reactivity: recompute on any change or input event.
   // Both listeners are needed: "change" fires on <select> and on <input> blur;
   // "input" fires on every keystroke for text/number inputs. Together they cover
   // all field types without a stale read.
-  form.addEventListener("change", () => {
-    const vals = readCurrentFieldValues();
-    recomputeVisibility(mod.fields || [], vals);
-  });
-  form.addEventListener("input", () => {
-    const vals = readCurrentFieldValues();
-    recomputeVisibility(mod.fields || [], vals);
-  });
+  const onEdit = () => {
+    const fields = _currentModuleData ? (_currentModuleData.fields || []) : [];
+    recomputeVisibility(fields, readCurrentFieldValues());
+  };
+  form.addEventListener("change", onEdit);
+  form.addEventListener("input", onEdit);
 
   form.addEventListener("submit", async e => {
     e.preventDefault();
@@ -2217,6 +2321,7 @@ async function handleSubmit() {
     _pendingIdempotencyKey = uuidv4();
   }
   const idempotencyKey = _pendingIdempotencyKey;
+  const session = _formSession;
   const capturedAt = new Date().toISOString();
 
   // TASK-2.3.3 — Include auto_create_inputs when the map is non-empty.
@@ -2292,6 +2397,16 @@ async function handleSubmit() {
 
     // Error handling — key is NOT rotated; next tap reuses same key (idempotent retry)
     const err = await resp.json().catch(() => ({}));
+
+    // A 400 for a form the user has since left. Its errors belong to fields that are
+    // gone, or to another module's fields of the same name, and the create overlay
+    // would open over whatever is on screen now. Say it failed and stop.
+    const formGone = session !== _formSession || document.getElementById("form").hidden;
+    if (resp.status === 400 && formGone) {
+      showToast("Your last entry was not saved. The server rejected it after you left the form.");
+      return;
+    }
+
     if (resp.status === 400 && err.error && err.error.details && err.error.details.fields) {
       const fieldErrors = err.error.details.fields;
 
@@ -2327,14 +2442,18 @@ async function handleSubmit() {
       }
 
       // TASK-2.3.5 — Route validation_failed field errors to the parent form.
-      // The server's details.fields[] contains ONLY parent-field names (e.g. "bean").
-      // Template-field errors never appear here — they come via auto_create_input_required
-      // (handled above at line 2189). Routing all entries to the parent is correct and
-      // avoids false-positive overlay routing when a parent field shares a name with a
-      // template field.
+      // `fe.field` is always a parent-field name (e.g. "bean"), never a template
+      // field, so routing every entry to the parent avoids false-positive overlay
+      // routing when a parent field shares a name with a template field. Print the
+      // server's `message` when it sends one, else the bare code.
       for (const fe of fieldErrors) {
-        showFieldError(fe.field, fe.code || "invalid");
+        showFieldError(fe.field, fe.message || fe.code || "invalid");
       }
+      // A bad template input (invalid_date) also names the input in
+      // `template_field`. Reopen the create overlay with the typed values so the
+      // user fixes that input in place instead of retyping the parent value.
+      const templateErrors = fieldErrors.filter(fe => fe.template_field);
+      if (templateErrors.length > 0) reopenSubformForTemplateErrors(templateErrors);
     } else {
       const msg = (err.error && err.error.message) || ("Submit failed: " + resp.status);
       showToast(msg);
@@ -2883,6 +3002,7 @@ async function editQueueRecord(record) {
   // Pre-fill the form with the queued body.
   _currentModule = moduleKey;
   _currentModuleData = mod;
+  _formSession++;
   _presetsCache = [];
   _activePreset = null;
 
@@ -2999,6 +3119,25 @@ document.addEventListener("DOMContentLoaded", () => {
     loadDashboard();
   });
 });
+
+// Wire up the capture form
+document.addEventListener("DOMContentLoaded", wireCaptureForm);
+
+// Publish the visual viewport to CSS so the create overlay fits above the
+// on-screen keyboard. The keyboard shrinks the visual viewport but not dvh.
+function trackVisualViewport() {
+  const vv = window.visualViewport;
+  if (!vv) return; // styles.css falls back to 100dvh
+  const update = () => {
+    const style = document.documentElement.style;
+    style.setProperty("--vv-top", vv.offsetTop + "px");
+    style.setProperty("--vv-height", vv.height + "px");
+  };
+  vv.addEventListener("resize", update);
+  vv.addEventListener("scroll", update);
+  update();
+}
+document.addEventListener("DOMContentLoaded", trackVisualViewport);
 
 // Wire up sub-form overlay buttons (TASK-2.3.1, 2.3.3, 2.3.4)
 document.addEventListener("DOMContentLoaded", () => {

@@ -30,6 +30,7 @@ fn unconditional(name: &str) -> FieldConfig {
         list: false,
         unit: None,
         goal: None,
+        format: None,
     }
 }
 
@@ -60,6 +61,7 @@ fn with_equals(name: &str, controlling_field: &str, equals: &str) -> FieldConfig
         list: false,
         unit: None,
         goal: None,
+        format: None,
     }
 }
 
@@ -90,6 +92,7 @@ fn with_one_of(name: &str, controlling_field: &str, values: &[&str]) -> FieldCon
         list: false,
         unit: None,
         goal: None,
+        format: None,
     }
 }
 

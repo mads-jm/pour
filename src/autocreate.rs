@@ -4,7 +4,9 @@
 /// value is not present in the existing options list (case-insensitive), Pour
 /// creates a minimal note at `{source}/{sanitized_value}.md` before writing
 /// the main module output.
-use crate::config::{FieldConfig, FieldType, ModuleConfig, TemplateConfig};
+use crate::config::{
+    FieldConfig, FieldFormat, FieldType, ModuleConfig, TemplateConfig, TemplateFieldConfig,
+};
 use crate::data::cache::Cache;
 use crate::output::frontmatter::format_value;
 use crate::transport::Transport;
@@ -213,10 +215,16 @@ pub fn build_templated_note_content(
     lines.push(format!("name: {}", format_value(name)));
 
     for field in &template.fields {
+        // A formatted value is written trimmed, so a `format = "date"` field
+        // lands as exactly the ten-character date `format_accepts` checked.
         let value = field_values
             .get(&field.name)
+            .map(|v| match field.format {
+                Some(_) => v.trim(),
+                None => v.as_str(),
+            })
             .filter(|v| !v.is_empty())
-            .or(field.default.as_ref());
+            .or(field.default.as_deref());
 
         if let Some(val) = value {
             lines.push(format!("{}: {}", field.name, format_value(val)));
@@ -227,6 +235,65 @@ pub fn build_templated_note_content(
     let mut result = lines.join("\n");
     result.push('\n');
     result
+}
+
+/// Whether `value` is a real calendar date written exactly `YYYY-MM-DD`.
+///
+/// Zero-padded month and day are required (`2026-9-11` fails), and the date
+/// must exist (`2026-02-30` fails). Surrounding whitespace is ignored.
+pub fn is_iso_date(value: &str) -> bool {
+    let v = value.trim();
+    let bytes = v.as_bytes();
+    // chrono's `%m`/`%d` accept a single digit and `%Y` accepts a sign or
+    // more than four digits, so the shape is pinned before parsing.
+    let shape_ok = bytes.len() == 10
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            4 | 7 => *b == b'-',
+            _ => b.is_ascii_digit(),
+        });
+    shape_ok && chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d").is_ok()
+}
+
+/// Whether `value` satisfies `format`.
+///
+/// An empty or whitespace-only value always passes: template fields have no
+/// `required` key, and an empty cell reads as unknown (option-archive spec
+/// §4.2).
+pub fn format_accepts(format: FieldFormat, value: &str) -> bool {
+    if value.trim().is_empty() {
+        return true;
+    }
+    match format {
+        FieldFormat::Date => is_iso_date(value),
+    }
+}
+
+/// What to type instead, written after the field's prompt when a value breaks
+/// `format`: "Roast date: enter a date as YYYY-MM-DD, e.g. 2026-09-11". The
+/// TUI sub-form and the server's `invalid_date` entry both use it, so the two
+/// clients say the same thing.
+pub fn format_hint(format: FieldFormat) -> &'static str {
+    match format {
+        FieldFormat::Date => "enter a date as YYYY-MM-DD, e.g. 2026-09-11",
+    }
+}
+
+/// Template fields whose submitted value breaks their `format`, paired with
+/// the format they broke, in declaration order. A field absent from `values`
+/// passes; its default was checked at config load.
+pub fn invalid_template_fields<'a>(
+    template: &'a TemplateConfig,
+    values: &HashMap<String, String>,
+) -> Vec<(&'a TemplateFieldConfig, FieldFormat)> {
+    template
+        .fields
+        .iter()
+        .filter_map(|f| {
+            let format = f.format?;
+            let value = values.get(&f.name)?;
+            (!format_accepts(format, value)).then_some((f, format))
+        })
+        .collect()
 }
 
 /// Resolve a template path pattern into a concrete vault-relative path.

@@ -16,8 +16,11 @@
 //
 // ─── Version history ──────────────────────────────────────────────────────────
 //   'v1'  2026-04-27  initial shell cache (TASK-2.2.2)
+//   'v2'  2026-11-10  app.js: invalid_date reopens the create overlay
+//   'v3'  2026-12-08  app.js: Confirm checks dates, one POST per Pour tap
+//   'v4'  2026-12-08  styles.css, app.js: overlay keeps Confirm on screen
 // ─────────────────────────────────────────────────────────────────────────────
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v4';
 
 // Shell assets pre-cached on install.
 // Listed explicitly because web/ has no build manifest — any new file added

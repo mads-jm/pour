@@ -318,6 +318,36 @@ async fn config_templates_keyed_by_name() {
     );
 }
 
+/// A `format = "date"` template field tells the client its rule and the wording
+/// to show when a value breaks it. Every other template field sends null for both.
+#[tokio::test]
+async fn config_template_field_format_and_hint() {
+    let config = make_config(TEMPLATE_FORMAT_TOML);
+    let router = make_router(make_state(config));
+
+    let json = get_json(router, "test-token").await;
+    let fields = json["templates"]["bean"]["fields"].as_array().unwrap();
+
+    let date = fields.iter().find(|f| f["name"] == "roast_date").unwrap();
+    assert_eq!(date["field_type"], "text");
+    assert_eq!(date["format"], "date");
+    assert_eq!(
+        date["format_hint"], "enter a date as YYYY-MM-DD, e.g. 2026-09-11",
+        "the PWA prints this after the prompt, matching the TUI and invalid_date"
+    );
+
+    for name in ["roaster", "weight", "style"] {
+        let f = fields.iter().find(|f| f["name"] == name).unwrap();
+        for key in ["format", "format_hint"] {
+            assert_eq!(
+                f.get(key),
+                Some(&serde_json::Value::Null),
+                "'{name}' must send {key} as null"
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // field_type strings
 // ---------------------------------------------------------------------------
@@ -534,6 +564,49 @@ path = "Coffee/Beans/{{name}}.md"
 name = "roaster"
 field_type = "text"
 prompt = "Roaster"
+"#;
+
+const TEMPLATE_FORMAT_TOML: &str = r#"
+config_version = "0.4.0"
+[vault]
+base_path = "/vault"
+
+[modules.coffee]
+mode = "create"
+path = "Coffee/%Y%m%d.md"
+
+[[modules.coffee.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+source = "Coffee/Beans"
+allow_create = true
+create_template = "bean"
+
+[templates.bean]
+path = "Coffee/Beans/{{name}}.md"
+
+[[templates.bean.fields]]
+name = "roaster"
+field_type = "text"
+prompt = "Roaster"
+
+[[templates.bean.fields]]
+name = "weight"
+field_type = "number"
+prompt = "Weight"
+
+[[templates.bean.fields]]
+name = "style"
+field_type = "static_select"
+prompt = "Style"
+options = ["washed", "natural"]
+
+[[templates.bean.fields]]
+name = "roast_date"
+field_type = "text"
+prompt = "Roast date"
+format = "date"
 "#;
 
 const MOBILE_HIDDEN_TOML: &str = r#"
