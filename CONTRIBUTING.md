@@ -26,12 +26,12 @@ main            Released code. A release reaches it only through its PR.
 
 ### Release Flow
 
-`.github/workflows/release.yml` runs the tests on every push to `main`. If `Cargo.toml` then names a version that has no `v<version>` tag yet, it builds the Linux, Windows and macOS archives and waits for approval of the `production` deployment before it creates the tag and the GitHub release.
+`.github/workflows/release.yml` runs the tests on every push to `main`. If `Cargo.toml` then names a version that has no `v<version>` tag yet, it builds the Linux and Windows archives and waits for approval of the `production` deployment before it creates the tag and the GitHub release.
 
 1. On the staging branch, rename `[Unreleased]` in `CHANGELOG.md` to the new version, and bump `version` in `Cargo.toml` and `Cargo.lock`.
-2. Mark the release PR ready. CI must be green on Linux and Windows. The macOS job can't block the merge, but the release builds macOS, and a failure there stops the publish.
+2. Mark the release PR ready. CI must be green on Linux and Windows.
 3. Merge the release PR with a merge commit.
-4. Approve the `production` deployment in the Actions tab. The publish job then creates the `v<version>` tag and the GitHub release with the three archives.
+4. Approve the `production` deployment in the Actions tab. The publish job then creates the `v<version>` tag and the GitHub release with the two archives.
 
 **Don't create the release tag yourself.** The workflow skips any version whose tag already exists, so a tag pushed by hand means that version never publishes. That is how v1.1.0 was tagged and never released. If a run fails before the publish job, no tag exists yet, so re-running the workflow from the Actions tab, or the next push to `main` that carries a fix, releases the same version.
 
@@ -175,7 +175,7 @@ The `docs/` directory (distinct from `pour - docs/`) hosts the GitHub Pages site
    - What changed and why
    - How to test it (manual steps or test commands)
    - Which docs were updated
-4. **CI must pass.** The required check is `ci / all`, which needs `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test --all-features --locked` (both on Linux and Windows), `cargo doc --no-deps --all-features` with warnings as errors, and the file-size budget. A macOS compile job also runs and reports a failure without blocking merge.
+4. **CI must pass.** The required check is `ci / all`, which needs `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test --all-features --locked` (both on Linux and Windows), `cargo doc --no-deps --all-features` with warnings as errors, and the file-size budget.
 5. **Self-review before requesting review.** Read your own diff. Check for `unwrap()`, `eprintln!` in TUI paths, missing doc updates.
 
 ## Setting Up for Development

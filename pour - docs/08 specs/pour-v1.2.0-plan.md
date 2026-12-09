@@ -158,11 +158,11 @@ __v1.1.0 was never published.__ Its tag exists, but the newest GitHub release is
 
 So for anyone using the installers, v1.2.0 carries everything since v1.0.0, and its release notes should say so. `generate_release_notes` will likely start from v1.1.0.
 
-1. Mark the PR ready. CI must be green on Linux and Windows, and the macOS build job should be too. It can't block the merge, but the release builds macOS, and a failure there stops the publish.
+1. Mark the PR ready. CI must be green on Linux and Windows. macOS was dropped from CI and the release on 2026-12-09: no Mac users, and macOS runners were holding up the queue.
 2. __Don't push a `v1.2.0` tag.__ The workflow creates it.
 3. Merge. The version bump is in the PR, so __merging is releasing__.
 4. Approve the `production` deployment in the Actions tab. The publish job waits there.
-5. Check that the v1.2.0 release has three archives, and that `install.sh` picks it up.
+5. Check that the v1.2.0 release has two archives (Linux and Windows), and that `install.sh` picks it up.
 6. Close the milestone.
 
 The publish job signs in with the `RELEASE` secret, set on 2026-04-22. If that token has expired, the job fails at the last step. Check its expiry before merging.

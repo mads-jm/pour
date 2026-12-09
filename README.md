@@ -63,7 +63,7 @@ water: 64/96 oz · ✓ 20260805.md
 **Prebuilt binary** (recommended)
 
 ```bash
-# Linux / macOS
+# Linux
 curl -fsSL https://raw.githubusercontent.com/mads-jm/pour/main/install.sh | sh
 ```
 
@@ -86,7 +86,7 @@ Needs a Rust toolchain with 2024 edition support.
 **Platform notes**
 
 - **Linux** needs ALSA. Pour links `libasound.so.2` for the [completion sound](#and-the-rest), so the binary won't start without it, even with sound off. Desktop distros ship it. On a minimal server or container image, install `libasound2` (`libasound2t64` on Ubuntu 24.04+) or `alsa-lib` on Fedora and Arch. Building from source also needs `pkg-config` and the headers: `libasound2-dev` on Debian/Ubuntu, `alsa-lib-devel` on Fedora.
-- **macOS** binaries are Apple Silicon only and need macOS 14.2 or later, because `cpal` (the audio library) does. An older macOS refuses to launch the binary even with sound off. CI compiles every change for macOS, but nobody has run pour on a Mac yet. If you do, please open an issue and say how it went, good or bad.
+- **macOS** has no prebuilt binary. Build it with cargo, as above. It needs macOS 14.2 or later, because `cpal` (the audio library) does. Nothing tests pour on a Mac, so if you try it, please open an issue and say how it went.
 - **Windows** needs nothing extra.
 
 ## Quick start
