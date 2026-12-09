@@ -42,6 +42,10 @@ User-typed values are sanitized before becoming filenames:
 
 Duplicate detection is __case-insensitive__ and checks both the raw typed value and its sanitized form against existing options.
 
+## Archived Options
+
+When the field's `create_template` has an archive table ([[pour-option-archive]]), a value missing from the dropdown's listing is checked against `{source}/{archive.folder}/` before anything is created, by the same rule as above. A match is not novel. Until the restock prompt exists, Pour links it as a use once: the field takes the archived note's name, nothing is created, and nothing in the vault changes. The TUI says `'<name>' is archived; linked without restocking`, and `pour serve` returns an `option_archived` warning. If the archive folder can't be read for any reason other than not being there, Pour creates nothing, since it can't rule out a duplicate. A template that routes notes into subfolders keeps one archive per subfolder, and this check reads only the one under `source`. See [[field-types#Auto-create Behavior]].
+
 ## Best-Effort Semantics
 
 Note creation is best-effort. If the transport layer fails (network error, permission issue), the main form write still proceeds. The failure is logged to stderr but does not block the user's capture flow.
@@ -62,7 +66,7 @@ create_template = "bean"
 post_create_command = "templater:run"  # optional — fires an Obsidian command after creation
 ```
 
-When the user types a novel value, a __sub-form overlay__ appears with the template's fields. The user fills them in without leaving Pour, and the created note gets full structured frontmatter.
+When the user types a novel value, a __sub-form overlay__ appears with the template's fields. The user fills them in without leaving Pour, and the created note gets full structured frontmatter. If the template has an archive table, the note also starts with its log: the summary keys and one open row built from the values just collected.
 
 ### Sub-Form Overlay
 
@@ -84,6 +88,8 @@ The PWA's overlay makes the same check on `Confirm`. A bad date keeps the overla
 - Pour writes frontmatter (structured data it collected)
 - Templater (or any plugin) adds body content, formatting, and dynamic expressions
 - Only fires when connected via API; silently skipped on filesystem transport
+
+When the template has an archive table, the log is already in the note Pour first writes, so the command runs on a note that has the log heading. The Templater template must not write that heading itself: a second copy makes archive and restock refuse the note.
 
 ### Template Definition
 

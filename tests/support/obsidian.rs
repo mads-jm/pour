@@ -73,8 +73,9 @@ impl Obsidian {
     }
 
     /// A vault kept on disk at `root`, as Obsidian keeps it: a GET reads the
-    /// note there, or 404s, and a PUT writes it. `first` answers a request
-    /// instead, when it returns `Some`.
+    /// note there, or 404s, and a PUT writes it. A GET ending in `/` lists the
+    /// folder, as [`listing`] does. `first` answers a request instead, when it
+    /// returns `Some`.
     pub fn over(root: &Path, first: impl Fn(&Request) -> Option<Reply> + Send + 'static) -> Self {
         let root = root.to_path_buf();
         Self::start(move |request| {
@@ -86,6 +87,7 @@ impl Obsidian {
             };
             let file = root.join(percent_decode(path));
             match request.method.as_str() {
+                "GET" if path.ends_with('/') => listing(&file),
                 "GET" => std::fs::read(file).map_or(Reply::Status(404), Reply::Ok),
                 "PUT" => match std::fs::write(file, &request.body) {
                     Ok(()) => Reply::Status(204),
@@ -108,6 +110,51 @@ impl Obsidian {
     pub fn transport(&self, vault: &Path) -> Transport {
         transport_on(self.port, vault)
     }
+}
+
+/// A folder listing as the Local REST API gives one: `{"files": [...]}`, a
+/// subfolder with a trailing `/`, hidden entries left out. A missing folder is
+/// a 404, and so is one with no files under it at any depth, as the plugin
+/// answers (CHANGELOG, #40).
+pub fn listing(dir: &Path) -> Reply {
+    fn has_files(dir: &Path) -> bool {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| {
+                let path = e.path();
+                if path.is_dir() {
+                    has_files(&path)
+                } else {
+                    true
+                }
+            })
+    }
+    if !dir.is_dir() || !has_files(dir) {
+        return Reply::Status(404);
+    }
+    let mut files: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                return None;
+            }
+            Some(if e.path().is_dir() {
+                format!("{name}/")
+            } else {
+                name
+            })
+        })
+        .collect();
+    files.sort();
+    Reply::Ok(
+        serde_json::json!({ "files": files })
+            .to_string()
+            .into_bytes(),
+    )
 }
 
 pub fn transport_on(port: u16, vault: &Path) -> Transport {

@@ -384,7 +384,7 @@ __Engine semantics preserved:__
 }
 ```
 
-*[Deviation: warning codes in use on a 201 are `autocreate_failed`, `history_record_failed`, `frontmatter_update_notice` (an `update` capture added a key the note was missing) and `post_write_shell_failed`.]*
+*[Deviation: warning codes in use on a 201 are `autocreate_failed`, `history_record_failed`, `frontmatter_update_notice` (an `update` capture added a key the note was missing), `post_write_shell_failed` and `option_archived` (a `dynamic_select` value named a note in its archive folder, so the capture links it and no note was created; see [[pour-option-archive]] §9). `autocreate_failed` also covers an archive folder that couldn't be read. Neither message holds the typed value or a path.]*
 
 ### 6.5 `GET /api/v1/history` — AMENDED 2026-04-26
 

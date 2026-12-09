@@ -319,7 +319,13 @@ impl ApiClient {
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            anyhow::bail!("API list_directory failed ({}): {}", status, body);
+            let message = format!("API list_directory failed ({status}): {body}");
+            // A 404 carries `NotFound` underneath, for
+            // `Transport::list_directory_entries_if_present`.
+            if status == reqwest::StatusCode::NOT_FOUND {
+                return Err(anyhow::Error::new(TransportReadError::NotFound).context(message));
+            }
+            anyhow::bail!(message);
         }
 
         resp.json()

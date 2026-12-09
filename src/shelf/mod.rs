@@ -11,6 +11,9 @@
 //! and use no TUI or server types, so the TUI and, later, the server can share
 //! them. Every heading, column and key comes from the template's
 //! [`ArchiveConfig`].
+//!
+//! [`seed_new_note`] is the one piece autocreate calls: it gives a note created
+//! through an archive-enabled template its log from the start (§6.4).
 
 mod archive;
 mod log;
@@ -25,7 +28,7 @@ use chrono::NaiveDate;
 use crate::autocreate::is_iso_date;
 use crate::config::{ArchiveConfig, FieldFormat, TemplateConfig};
 use crate::output::frontmatter::FrontmatterValue;
-use crate::output::note_edit::{TableEdit, TableEdits};
+use crate::output::note_edit::{NoteEdits, TableEdit, TableEdits, apply_edits};
 use crate::transport::{MoveError, RewriteError, Transport, TransportReadError};
 
 /// Which folder an option's note is in.
@@ -129,11 +132,7 @@ impl OptionNote<'_> {
 
     /// The log's heading and columns, with `edits` to make to it.
     fn table(&self, edits: Vec<TableEdit>) -> TableEdits {
-        TableEdits {
-            heading: self.archive.heading().to_string(),
-            columns: self.archive.header_row(),
-            edits,
-        }
+        log_table(self.archive, edits)
     }
 
     /// The header of the `removed` column, which is always the last.
@@ -156,9 +155,7 @@ impl OptionNote<'_> {
             .collect()
     }
 
-    /// The status, count and date keys both operations set. `rows` is the
-    /// number of rows the log will have after the edit, which is what the
-    /// count key holds, whatever it said before.
+    /// The status, count and date keys both operations set. See [`summary`].
     fn summary(
         &self,
         status: &str,
@@ -166,22 +163,72 @@ impl OptionNote<'_> {
         date_key: &str,
         date: &str,
     ) -> Vec<(String, FrontmatterValue)> {
-        let keys = self.archive.keys();
-        vec![
-            (
-                keys.status().to_string(),
-                FrontmatterValue::Text(status.to_string()),
-            ),
-            (
-                keys.count().to_string(),
-                FrontmatterValue::Number(rows as f64),
-            ),
-            (
-                date_key.to_string(),
-                FrontmatterValue::Text(date.to_string()),
-            ),
-        ]
+        summary(self.archive, status, rows, date_key, date)
     }
+}
+
+/// The log's heading and columns, with `edits` to make to it.
+fn log_table(archive: &ArchiveConfig, edits: Vec<TableEdit>) -> TableEdits {
+    TableEdits {
+        heading: archive.heading().to_string(),
+        columns: archive.header_row(),
+        edits,
+    }
+}
+
+/// The status, count and date keys that archive, restock and a new note's
+/// seed set. `rows` is the number of rows the log will have after the edit,
+/// which is what the count key holds, whatever it said before.
+fn summary(
+    archive: &ArchiveConfig,
+    status: &str,
+    rows: usize,
+    date_key: &str,
+    date: &str,
+) -> Vec<(String, FrontmatterValue)> {
+    let keys = archive.keys();
+    vec![
+        (
+            keys.status().to_string(),
+            FrontmatterValue::Text(status.to_string()),
+        ),
+        (
+            keys.count().to_string(),
+            FrontmatterValue::Number(rows as f64),
+        ),
+        (
+            date_key.to_string(),
+            FrontmatterValue::Text(date.to_string()),
+        ),
+    ]
+}
+
+/// A new option note's log (spec §6.4, D10): `content`, as autocreate built
+/// it, with the status key set to the `shelf` value, the count key to 1 and
+/// `last_added` to `added`, and the log heading, header row and one open row
+/// below the frontmatter.
+///
+/// `restock` holds row 1's restock cells in column order, each the value the
+/// note's frontmatter got for that field, or empty. Row 1's `added` is `added`
+/// and its `removed` is blank. The keys and the table go through
+/// [`apply_edits`], the code `rewrite_note` uses, so the note reads back as
+/// one whose log archive and restock wrote.
+pub fn seed_new_note(
+    content: &str,
+    archive: &ArchiveConfig,
+    added: &str,
+    restock: Vec<String>,
+) -> anyhow::Result<String> {
+    let keys = archive.keys();
+    let row = std::iter::once(added.to_string())
+        .chain(restock)
+        .chain(std::iter::once(String::new()))
+        .collect();
+    let edits = NoteEdits {
+        frontmatter: summary(archive, keys.shelf(), 1, keys.last_added(), added),
+        table: Some(log_table(archive, vec![TableEdit::Seed(vec![row])])),
+    };
+    apply_edits(content, &edits)
 }
 
 fn added(row: &[String]) -> Option<&str> {

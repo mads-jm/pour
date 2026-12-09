@@ -514,7 +514,7 @@ MyVault/
 Your config might be:
 
 ```toml
-config_version = "0.4.0"
+config_version = "0.5.0"
 module_order = ["journal", "recipe", "note"]
 
 [vault]

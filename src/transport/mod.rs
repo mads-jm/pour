@@ -228,6 +228,21 @@ impl Transport {
         }
     }
 
+    /// [`Transport::list_directory_entries`], with a folder that isn't there
+    /// as `None`: a missing folder on disk, or a 404 from the API. The Local
+    /// REST API also answers 404 for a folder with no files under it at any
+    /// depth, so that reads as `None` too. Every other failure is an error.
+    pub async fn list_directory_entries_if_present(
+        &self,
+        vault_dir_path: &str,
+    ) -> Result<Option<Vec<VaultEntry>>> {
+        match self.list_directory_entries(vault_dir_path).await {
+            Ok(entries) => Ok(Some(entries)),
+            Err(e) if matches!(e.downcast_ref(), Some(TransportReadError::NotFound)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Read a single file at `vault_path` and return its UTF-8 content.
     ///
     /// Returns a typed `TransportReadError` so callers can distinguish "not

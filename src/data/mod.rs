@@ -9,6 +9,8 @@ pub mod preset_tree;
 pub mod presets;
 pub mod wikilink;
 
+use crate::autocreate::{is_existing_option, sanitize_filename};
+use crate::config::{Config, FieldConfig};
 use crate::transport::{Transport, VaultEntry};
 use cache::Cache;
 
@@ -85,6 +87,59 @@ pub async fn fetch_options(
     fetch_options_with_tier(transport, source_path, cache)
         .await
         .0
+}
+
+/// The archived note a value names, for a value the on-shelf listing doesn't
+/// hold (option-archive spec §6.4, §9).
+///
+/// Only a field whose `create_template` has an archive table is checked. Any
+/// other field returns `Ok(None)` without a request. For one that is, this
+/// lists `<source>/<folder>/` through the active transport and returns the
+/// first note whose name matches `value` as the on-shelf check matches it:
+/// [`is_existing_option`] on the raw value or its [`sanitize_filename`] stem,
+/// so case and surrounding spaces don't matter. The name comes back as the
+/// folder lists it.
+///
+/// A missing folder, or a 404 over the API, means nothing is archived. Any
+/// other failure is an error: Pour can't rule out a duplicate, so callers
+/// create nothing. The `state.json` cache is never read or written, since it
+/// holds the on-shelf listing only.
+///
+/// The folder is the field's `source` plus `archive.folder`, never the
+/// archive folder of wherever the template's `path` would put the note. A
+/// template that routes into subfolders keeps one archive per subfolder, and
+/// those aren't checked.
+pub async fn find_archived(
+    transport: &Transport,
+    config: &Config,
+    field: &FieldConfig,
+    value: &str,
+) -> anyhow::Result<Option<String>> {
+    let Some(archive) = config.field_archive(field) else {
+        return Ok(None);
+    };
+    let Some(source) = field.source.as_deref().filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let source = source.replace('\\', "/");
+    let source = source.trim_end_matches('/');
+    let folder = if source.is_empty() {
+        archive.folder().to_string()
+    } else {
+        format!("{source}/{}", archive.folder())
+    };
+
+    let Some(entries) = transport.list_directory_entries_if_present(&folder).await? else {
+        return Ok(None);
+    };
+    let stem = sanitize_filename(value);
+    Ok(note_stems(entries).into_iter().find(|name| {
+        let listed = std::slice::from_ref(name);
+        is_existing_option(value, listed)
+            || stem
+                .as_deref()
+                .is_some_and(|s| is_existing_option(s, listed))
+    }))
 }
 
 /// Keep the notes from a directory listing, as stems. Subfolders (such as

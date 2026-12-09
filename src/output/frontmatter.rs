@@ -428,6 +428,8 @@ fn strip_comment(value: &str) -> &str {
 /// one, and whether the value opens a quote, `[` or `{` that the line doesn't
 /// close. Quotes and brackets only count in a value that starts with one. In a
 /// plain value they are text, and only a `#` after whitespace means anything.
+/// That whitespace is a space or a tab, as in YAML: `Market\u{a0}#2` is one
+/// value, with no comment.
 fn scan_value(value: &str) -> (Option<usize>, bool) {
     let flow = value.starts_with(['"', '\'', '[', '{']);
     let mut depth = 0usize;
@@ -444,7 +446,7 @@ fn scan_value(value: &str) -> (Option<usize>, bool) {
             }
             (Some(q), _) if c == q => quote = None,
             (Some(_), _) => {}
-            (None, '#') if last.is_whitespace() => return (Some(at), depth > 0),
+            (None, '#') if matches!(last, ' ' | '\t') => return (Some(at), depth > 0),
             (None, _) if !flow => {}
             (None, '"' | '\'') if token == c || "[{,:".contains(token) => quote = Some(c),
             (None, '[' | '{') => depth += 1,

@@ -99,6 +99,61 @@ fn handle_novel_value(
     is_static_allow_create: bool,
     active_config_idx: Option<usize>,
 ) -> FormAction {
+    let field = app
+        .config
+        .modules
+        .get(module_key)
+        .and_then(|m| m.fields.iter().find(|f| f.name == field_name));
+    let archive_enabled = field.is_some_and(|f| app.config.field_archive(f).is_some());
+    let sub_form = opens_sub_form(app, module_key, field_name);
+
+    // The archive folder is read only here, once the value would otherwise be
+    // novel. That takes the transport, so the event loop does it and then
+    // calls `take_novel_value` on no match.
+    if archive_enabled {
+        return FormAction::CheckArchived {
+            field_name: field_name.to_string(),
+            value: search.to_string(),
+            sub_form,
+        };
+    }
+    take_novel_value(
+        app,
+        module_key,
+        field_name,
+        search,
+        sub_form,
+        is_static_allow_create,
+        active_config_idx,
+    )
+}
+
+/// Whether a novel value on this field opens the sub-form: the field has a
+/// `create_template` that exists, and the terminal is big enough to show it.
+/// Otherwise the typed text is taken as is, and submit creates a bare stub.
+fn opens_sub_form(app: &App, module_key: &str, field_name: &str) -> bool {
+    let template = app
+        .config
+        .modules
+        .get(module_key)
+        .and_then(|m| m.fields.iter().find(|f| f.name == field_name))
+        .and_then(|f| f.create_template.as_deref())
+        .and_then(|name| app.config.templates.as_ref()?.get(name));
+    let term_size = crossterm::terminal::size().unwrap_or((80, 24));
+    template.is_some() && term_size.1 >= 10 && term_size.0 >= 30
+}
+
+/// Take `search` as a novel value: open the sub-form when `sub_form` is set,
+/// or else accept the typed text (adding it to a static select's options).
+pub(crate) fn take_novel_value(
+    app: &mut App,
+    module_key: &str,
+    field_name: &str,
+    search: &str,
+    sub_form: bool,
+    is_static_allow_create: bool,
+    active_config_idx: Option<usize>,
+) -> FormAction {
     // Check for create_template on the field
     let create_template = app
         .config
@@ -107,28 +162,25 @@ fn handle_novel_value(
         .and_then(|m| m.fields.iter().find(|f| f.name == field_name))
         .and_then(|f| f.create_template.clone());
 
-    if let Some(ref tpl_name) = create_template {
-        let term_size = crossterm::terminal::size().unwrap_or((80, 24));
-        if term_size.1 >= 10 && term_size.0 >= 30 {
-            let template = app
-                .config
-                .templates
-                .as_ref()
-                .and_then(|t| t.get(tpl_name.as_str()))
-                .cloned();
+    if sub_form && let Some(ref tpl_name) = create_template {
+        let template = app
+            .config
+            .templates
+            .as_ref()
+            .and_then(|t| t.get(tpl_name.as_str()))
+            .cloned();
 
-            if let Some(template) = template {
-                let form_state = app.form_state.as_mut().unwrap();
-                form_state.dropdown_open = false;
-                form_state.sub_form = Some(SubFormState::new(
-                    tpl_name.clone(),
-                    search.to_string(),
-                    field_name.to_string(),
-                    &template,
-                ));
-                form_state.search_buffers.remove(field_name);
-                return FormAction::None;
-            }
+        if let Some(template) = template {
+            let form_state = app.form_state.as_mut().unwrap();
+            form_state.dropdown_open = false;
+            form_state.sub_form = Some(SubFormState::new(
+                tpl_name.clone(),
+                search.to_string(),
+                field_name.to_string(),
+                &template,
+            ));
+            form_state.search_buffers.remove(field_name);
+            return FormAction::None;
         }
     }
 

@@ -101,7 +101,7 @@ Or write the config by hand. Point it at your vault:
 
 ```toml
 # ~/.pour/config.toml
-config_version = "0.4.0"
+config_version = "0.5.0"
 
 [vault]
 base_path = "/path/to/your/vault"

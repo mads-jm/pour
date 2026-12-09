@@ -775,6 +775,8 @@ fn read_frontmatter_uncommented_drops_a_trailing_comment() {
         ("plain #", "plain"),
         // Not comments: no space before the `#`, or inside quotes.
         ("market#2", "market#2"),
+        // Only a space or a tab starts one, as in YAML.
+        ("Market\u{a0}#2", "Market\u{a0}#2"),
         ("\"a # b\"", "a # b"),
         ("'a # b' # c", "a # b"),
         // In a plain value a quote is text, so it can't hide a comment.
@@ -906,6 +908,9 @@ fn patch_accepts_a_value_that_only_looks_unfinished() {
         "isn't [open",
         "plain\n\n# a comment",
         "plain\n  # an indented comment",
+        // A no-break space isn't the space or tab a comment needs, so `#]` is
+        // text and the bracket closes.
+        "[a\u{a0}#]",
     ] {
         let note = format!("---\nnote: {value}\nother: x\n---\n\n  - body\n");
         let (first_line, rest) = value.split_once('\n').unwrap_or((value, ""));

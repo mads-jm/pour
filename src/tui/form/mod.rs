@@ -3,6 +3,8 @@ mod key;
 pub(super) mod overlays;
 pub mod render;
 
+pub(crate) use key::select::take_novel_value;
+
 use ratatui::Frame;
 
 use crate::app::{
@@ -479,6 +481,15 @@ pub enum FormAction {
     None,
     Submit,
     Cancel,
+    /// A value typed into an archive-enabled select would be novel. The event
+    /// loop checks the archive folder for it, then links the archived note or
+    /// carries on with the novel value. `sub_form` is whether that opens the
+    /// sub-form; when it's false, the typed text is taken as is.
+    CheckArchived {
+        field_name: String,
+        value: String,
+        sub_form: bool,
+    },
     /// User submitted the sub-form overlay for template-driven note creation.
     CreateFromTemplate {
         field_name: String,
