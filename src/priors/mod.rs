@@ -34,7 +34,8 @@ pub use resolver::{
 ///
 /// Fetches the module's corpus via the transport (API `/search/`-family or FS
 /// scan) and runs the pure resolver. A panel with no columns is the empty
-/// state.
+/// state. `None` means the module gets no panel at all
+/// ([`PriorsPlan::has_panel`]), and nothing is read.
 ///
 /// This is the single entry point the TUI calls at form-open and when a
 /// `match_on` or gate field changes.
@@ -42,11 +43,18 @@ pub async fn resolve_panel(
     transport: &Transport,
     module: &ModuleConfig,
     form_values: &HashMap<String, String>,
-) -> ResolvedPanel {
+) -> Option<ResolvedPanel> {
+    if !PriorsPlan::has_panel(module) {
+        return None;
+    }
     let plan = PriorsPlan::build(module);
     let module_dir = module_directory(&module.path);
     let corpus = search::fetch_corpus(transport, &module_dir).await;
-    resolve(&plan, &corpus, &visible_form_values(module, form_values))
+    Some(resolve(
+        &plan,
+        &corpus,
+        &visible_form_values(module, form_values),
+    ))
 }
 
 /// The form values the resolver may compare: only those of fields

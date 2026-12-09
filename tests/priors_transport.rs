@@ -274,9 +274,241 @@ prompt = "Bean"
     form.insert("brew_method".to_string(), "Espresso".to_string());
     form.insert("brewer".to_string(), "V60".to_string());
 
-    let panel = resolve_panel(&transport, &module, &form).await;
+    let panel = resolve_panel(&transport, &module, &form)
+        .await
+        .expect("a [priors] block turns the panel on");
     assert_eq!(panel.columns.len(), 2);
     assert!(panel.columns.iter().all(|c| c.score == 0));
     assert!(!panel.no_close_match, "nothing visible was filled to miss");
     assert_eq!(panel.header(), "similar");
+}
+
+// ── resolve_priors: the TUI entry point ──────────────────────────────────────
+
+/// An app whose vault is `vault`, configured from `modules_toml` (the
+/// `[modules.*]` tables), with the form for `module` open.
+fn app_over(vault: &std::path::Path, modules_toml: &str, module: &str) -> pour::app::App {
+    let toml = format!(
+        "[vault]\nbase_path = {:?}\n\n{modules_toml}",
+        vault.to_string_lossy()
+    );
+    let config = Config::from_toml(&toml).expect("parse");
+    let mut app = pour::app::App::new(
+        config,
+        Transport::Fs(FsWriter::new(vault.to_path_buf())),
+        pour::data::history::History::load_from(vault.join("history.json")),
+        pour::data::presets::Presets::empty(),
+        pour::data::field_presets::FieldPresets::empty(),
+    );
+    app.selected_module = app.module_keys.iter().position(|k| k == module).unwrap();
+    app.form_state = app.init_form(module);
+    app.screen = pour::app::Screen::Form;
+    app
+}
+
+/// Write `content` to `rel` under `root`, creating parent folders.
+fn write_note(root: &std::path::Path, rel: &str, content: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, content).unwrap();
+}
+
+/// Render the open form at `width` × 24 and return each screen row.
+fn screen_rows(app: &pour::app::App, width: u16) -> Vec<String> {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 24)).expect("terminal");
+    terminal
+        .draw(|frame| pour::tui::form::render(app, frame))
+        .expect("render must not panic");
+    let buffer = terminal.backend().buffer();
+    (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect()
+        })
+        .collect()
+}
+
+/// "No panel" is what a form with no panel shows: no columns, no `priors:`
+/// hint, nothing on `fs.priors_panel`.
+fn assert_no_panel(app: &pour::app::App) {
+    let fs = app.form_state.as_ref().unwrap();
+    assert!(
+        fs.priors_panel.is_none(),
+        "expected no panel, got {:?}",
+        fs.priors_panel.as_ref().map(|p| p.columns.len())
+    );
+    let rows = screen_rows(app, 100);
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.contains("priors:") || r.contains("similar")),
+        "{rows:#?}"
+    );
+}
+
+/// Three dated notes with a frontmatter key no body field writes.
+fn three_daily_notes(vault: &std::path::Path) {
+    for day in ["2026-12-01", "2026-12-02", "2026-12-03"] {
+        write_note(
+            vault,
+            &format!("Daily/{day}.md"),
+            "---\nmood: fine\n---\n\n## Log\n- entry\n",
+        );
+    }
+}
+
+/// #36 repro: an `append` module on a dated daily note whose fields both go
+/// to the body drew three columns of blank cells.
+#[tokio::test]
+async fn the_body_only_append_module_from_issue_36_gets_no_panel() {
+    let vault = tempfile::tempdir().unwrap();
+    three_daily_notes(vault.path());
+    let mut app = app_over(
+        vault.path(),
+        r###"
+[modules.log]
+mode = "append"
+path = "Daily/%Y-%m-%d.md"
+append_under_header = "## Log"
+
+[[modules.log.fields]]
+name = "summary"
+field_type = "text"
+prompt = "Summary"
+target = "body"
+
+[[modules.log.fields]]
+name = "notes"
+field_type = "textarea"
+prompt = "Notes"
+target = "body"
+"###,
+        "log",
+    );
+
+    pour::tui::resolve_priors(&mut app, "log").await;
+    assert_no_panel(&app);
+}
+
+/// `write_append` never writes frontmatter, so a zero-config panel on an
+/// `append` module could only show keys some other module wrote.
+#[tokio::test]
+async fn an_append_module_without_a_priors_block_gets_no_panel() {
+    let vault = tempfile::tempdir().unwrap();
+    three_daily_notes(vault.path());
+    let mut app = app_over(
+        vault.path(),
+        r###"
+[modules.log]
+mode = "append"
+path = "Daily/%Y-%m-%d.md"
+append_under_header = "## Log"
+
+[[modules.log.fields]]
+name = "mood"
+field_type = "text"
+prompt = "Mood"
+"###,
+        "log",
+    );
+
+    pour::tui::resolve_priors(&mut app, "log").await;
+    assert_no_panel(&app);
+}
+
+#[tokio::test]
+async fn a_create_module_whose_only_field_is_a_textarea_gets_no_panel() {
+    let vault = tempfile::tempdir().unwrap();
+    for n in 1..=3 {
+        write_note(
+            vault.path(),
+            &format!("Thoughts/{n}.md"),
+            "---\ncreated: today\n---\n\nbody\n",
+        );
+    }
+    let mut app = app_over(
+        vault.path(),
+        r###"
+[modules.thought]
+mode = "create"
+path = "Thoughts/{{date}}.md"
+
+[[modules.thought.fields]]
+name = "body"
+field_type = "textarea"
+prompt = "Body"
+"###,
+        "thought",
+    );
+
+    pour::tui::resolve_priors(&mut app, "thought").await;
+    assert_no_panel(&app);
+}
+
+/// A `[priors]` block is the opt-in, in every mode: the same `append` module
+/// that gets no zero-config panel gets columns once it asks for them.
+#[tokio::test]
+async fn a_priors_block_turns_the_panel_on_for_an_append_module() {
+    let vault = tempfile::tempdir().unwrap();
+    three_daily_notes(vault.path());
+    let mut app = app_over(
+        vault.path(),
+        r###"
+[modules.log]
+mode = "append"
+path = "Daily/%Y-%m-%d.md"
+append_under_header = "## Log"
+
+[modules.log.priors]
+show = ["mood"]
+
+[[modules.log.fields]]
+name = "mood"
+field_type = "text"
+prompt = "Mood"
+"###,
+        "log",
+    );
+
+    pour::tui::resolve_priors(&mut app, "log").await;
+    let panel = app.form_state.as_ref().unwrap().priors_panel.as_ref();
+    let panel = panel.expect("a [priors] block turns the panel on");
+    assert_eq!(panel.columns.len(), 3);
+    assert_eq!(panel.cell(&panel.columns[0], "mood"), Some("fine"));
+}
+
+/// An `update` module whose fields land in frontmatter keeps its zero-config
+/// panel, as `create` modules do.
+#[tokio::test]
+async fn an_update_module_with_frontmatter_fields_keeps_its_zero_config_panel() {
+    let vault = tempfile::tempdir().unwrap();
+    for day in ["20261201", "20261202"] {
+        write_note(
+            vault.path(),
+            &format!("daily/{day}.md"),
+            "---\nwater: 40\n---\n\nbody\n",
+        );
+    }
+    let mut app = app_over(
+        vault.path(),
+        r###"
+[modules.habit]
+mode = "update"
+path = "daily/{{date}}.md"
+
+[[modules.habit.fields]]
+name = "water"
+field_type = "counter"
+prompt = "Water"
+"###,
+        "habit",
+    );
+
+    pour::tui::resolve_priors(&mut app, "habit").await;
+    let panel = app.form_state.as_ref().unwrap().priors_panel.as_ref();
+    let panel = panel.expect("update modules keep the zero-config panel");
+    assert_eq!(panel.columns.len(), 2);
+    assert_eq!(panel.cell(&panel.columns[0], "water"), Some("40"));
 }

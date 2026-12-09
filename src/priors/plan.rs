@@ -9,7 +9,9 @@
 //! happened in `Config::validate` — this module assumes a valid config and
 //! falls back sensibly on anything it does not recognise.
 
-use crate::config::{FieldConfig, FieldType, MatchOn, ModuleConfig, ShowField};
+use crate::config::{
+    FieldConfig, FieldTarget, FieldType, MatchOn, ModuleConfig, ShowField, WriteMode,
+};
 
 /// Default number of priors (one column each) when `limit` is absent (§3).
 pub const DEFAULT_LIMIT: usize = 3;
@@ -140,6 +142,19 @@ impl PriorsPlan {
         }
     }
 
+    /// Whether the module gets a panel at all.
+    ///
+    /// A `[priors]` block turns it on in every mode. Without one, only
+    /// `create` and `update` modules get the zero-config panel, and only when
+    /// its default `show` keeps at least one field. `append` never writes
+    /// frontmatter, so a zero-config panel there could only show keys some
+    /// other module wrote, and an empty `show` is a panel of blank cells (#36).
+    pub fn has_panel(module: &ModuleConfig) -> bool {
+        module.priors.is_some()
+            || (matches!(module.mode, WriteMode::Create | WriteMode::Update)
+                && !default_show(module).is_empty())
+    }
+
     /// The form fields whose change re-resolves the panel: every `match_on`
     /// field plus every gate, without duplicates, in that order.
     pub fn trigger_fields(&self) -> Vec<&str> {
@@ -205,8 +220,10 @@ fn gate_keys(module: &ModuleConfig) -> Vec<MatchKey> {
 }
 
 /// Default `show` (no block, or a block without `show`): every field in config
-/// order except `textarea` and `composite_array`. Textarea values live in the
-/// body, and composite rows render blank because presets cover them (§8.1).
+/// order except `textarea`, `composite_array`, and any field whose effective
+/// target is the body. Cells are read from frontmatter, so a body field's row
+/// would always be blank (#36). Composite rows render blank because presets
+/// cover them (§8.1).
 fn default_show(module: &ModuleConfig) -> Vec<ShowColumn> {
     module
         .fields
@@ -215,7 +232,7 @@ fn default_show(module: &ModuleConfig) -> Vec<ShowColumn> {
             !matches!(
                 f.field_type,
                 FieldType::Textarea | FieldType::CompositeArray
-            )
+            ) && f.effective_target() == FieldTarget::Frontmatter
         })
         .map(|f| ShowColumn {
             field: f.name.clone(),
