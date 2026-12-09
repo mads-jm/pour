@@ -645,6 +645,19 @@ async fn handoff_drain_timeout_waits_for_a_handler_inside_a_sync_write() {
         matches!(outcome.end, ServeEnd::DrainTimedOut(_)),
         "expected a drain timeout, got {outcome:?}"
     );
+    // If the append failed or was cut off after its read, the note is still the
+    // FIFO, and the writer thread has already closed its end. Reading it then
+    // would block forever while this test holds `StateHome`'s lock, so check
+    // the file type first and fail instead.
+    let kind = std::fs::symlink_metadata(&note)
+        .expect("stat note after the run")
+        .file_type();
+    assert!(
+        kind.is_file(),
+        "the append never replaced the FIFO with the note: it failed or was cut off \
+         after its read (still a FIFO: {})",
+        kind.is_fifo()
+    );
     let written = std::fs::read_to_string(&note).expect("read note after the run");
     assert!(
         written.contains("held"),

@@ -313,7 +313,7 @@ where
 ///
 /// Blocks until the process is interrupted (Ctrl+C via OS signal).
 /// The CLI relies on the process being killed externally; the shutdown future
-/// never resolves so axum blocks indefinitely, matching the old behavior.
+/// never resolves, so `connections::serve` accepts until the process ends.
 pub async fn run(config: Config, transport: Transport, port: u16, token: String) -> Result<()> {
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -409,7 +409,9 @@ impl HandoffOutcome {
 /// in the middle of a synchronous filesystem write finishes that write first,
 /// along with any other synchronous work up to its next yield. This waits
 /// for every task to stop before it returns, so no handler from this server
-/// runs after it, and the return can come a little after `drain_limit`.
+/// runs after it, and the return can come a little after `drain_limit`. The
+/// wait has no bound: if a filesystem call never returns (a dead network
+/// mount, say), neither does this, and the dashboard does not come back.
 pub async fn run_until_signal(
     config: Config,
     transport: Transport,
@@ -420,8 +422,8 @@ pub async fn run_until_signal(
     drain_limit: Duration,
 ) -> HandoffOutcome {
     // The shutdown future reports which way `signal` resolved on `fired_tx`
-    // before it returns, so axum only begins its graceful shutdown after the
-    // report is sent.
+    // before it returns, so `connections::serve` only begins its graceful
+    // shutdown after the report is sent.
     let (fired_tx, mut fired_rx) = tokio::sync::oneshot::channel::<ShutdownTrigger>();
     let shutdown = async move {
         let trigger = match signal.await {
