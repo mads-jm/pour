@@ -26,10 +26,16 @@ fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
 /// specifiers, leaving `{{field}}` placeholders visible so the user can see
 /// which parts are dynamic.
 fn preview_path_template(template: &str, date_format: Option<&str>) -> String {
+    use std::fmt::Write;
     let now = chrono::Local::now();
     let mut result = template.to_string();
     let date_fmt = date_format.unwrap_or("%Y%m%d");
-    result = result.replace("{{date}}", &now.format(date_fmt).to_string());
+    // Load refuses a date format chrono can't render, but a config built in
+    // code can still carry one. Leave `{{date}}` unexpanded rather than panic.
+    let mut date = String::new();
+    if write!(date, "{}", now.format(date_fmt)).is_ok() {
+        result = result.replace("{{date}}", &date);
+    }
     result = result.replace("{{time}}", &now.format("%H:%M").to_string());
     // Temporarily replace {{…}} placeholders so strftime doesn't mangle them.
     let mut placeholders: Vec<String> = Vec::new();
@@ -45,7 +51,6 @@ fn preview_path_template(template: &str, date_format: Option<&str>) -> String {
     }
     // Use write! to catch fmt::Error from invalid partial strftime specifiers
     // (e.g. a trailing `%` mid-edit). Fall back to the un-expanded string.
-    use std::fmt::Write;
     let mut buf = String::new();
     if write!(buf, "{}", now.format(&result)).is_ok() {
         result = buf;

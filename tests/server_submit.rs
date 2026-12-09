@@ -1376,6 +1376,70 @@ async fn submit_does_not_replace_a_note_in_the_routed_folder() {
     assert_eq!(std::fs::read_to_string(&existing).unwrap(), "mine");
 }
 
+/// #58: a template `path` with a `%` chrono can't format used to panic the
+/// handler. Now the capture saves, the auto-create warns, and no note is made.
+#[tokio::test]
+async fn submit_with_an_unformattable_template_path_warns_and_creates_no_note() {
+    let _home = StateHome::new().await;
+    for template_path in ["100% off/{{name}}.md", "Notes/%:x/{{name}}.md"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let toml = format!(
+            r#"
+config_version = "0.3.0"
+[vault]
+base_path = "{base}"
+
+[templates.bean]
+path = "{template_path}"
+
+[[templates.bean.fields]]
+name = "origin"
+field_type = "text"
+prompt = "Origin"
+
+[modules.brew]
+mode = "create"
+path = "Brew/note.md"
+
+[[modules.brew.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+source = "Beans"
+allow_create = true
+create_template = "bean"
+"#,
+            base = fwd(tmp.path())
+        );
+        let config = pour::config::Config::from_toml(&toml).expect("template path is not checked");
+        let req = json_request(
+            "brew",
+            Some("test-token"),
+            json!({
+                "field_values": { "bean": "Kenya" },
+                "auto_create_inputs": { "bean": { "origin": "Nyeri" } }
+            }),
+        );
+        let resp = make_router(make_state(config, tmp.path()))
+            .oneshot(req)
+            .await
+            .unwrap();
+        let status = resp.status();
+        let json = body_json(resp.into_body()).await;
+
+        assert_eq!(status, StatusCode::CREATED, "{template_path}: {json}");
+        assert_eq!(json["warnings"][0]["code"], "autocreate_failed", "{json}");
+        assert_eq!(json["warnings"][0]["field"], "bean", "{json}");
+        assert_eq!(json["auto_created"].as_array().unwrap().len(), 0, "{json}");
+        // Only the capture itself was written.
+        let entries: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, ["Brew"], "{template_path}");
+    }
+}
+
 /// Auto-create failure: transport write fails → still returns 201 with warning.
 #[tokio::test]
 async fn submit_auto_create_failure_populates_warnings_and_still_returns_201() {

@@ -551,7 +551,7 @@ These keys are set on the module itself, not on individual fields:
 | `base_path` | string | no | Per-module root override. When set, this module's `path` resolves against it instead of `[vault].base_path`. __Absolute only — `~` is not expanded__ (Pour expands it nowhere). Absent → the vault, exactly as before. See [[#Per-module root (`base_path`)]]. |
 | `[modules.<name>.platform]` | table | no | Per-OS overrides for this module's `base_path`, keyed by `std::env::consts::OS` (`linux`, `macos`, `windows`). Mirrors `[vault.platform]`. |
 | `[modules.<name>.frontmatter]` | table | no | Static key→value frontmatter merged into __create__-mode output. Arrays render as YAML block sequences; scalars as scalars. __No token interpolation__ — values are emitted literally. See [[#Static module frontmatter]]. |
-| `frontmatter_date_format` | string | no | strftime format for the auto-injected create-mode `date` key. Absent → `%Y-%m-%d`. Per-module only; there is no global equivalent. Create mode only. |
+| `frontmatter_date_format` | string | no | strftime format for the auto-injected create-mode `date` key. Absent → `%Y-%m-%d`. Per-module only; there is no global equivalent. Create mode only. A value chrono can't format, such as `%:x` or a trailing `%`, fails the whole config at load, and the error names the module. |
 | `post_write_shell` | string | no | Shell command run after a successful write. Only the tokens in [[#`post_write_shell`]] may be interpolated; anything else is rejected at load. |
 | `post_write_shell_on_serve` | boolean | no | Whether `post_write_shell` also fires for captures submitted over the LAN (`pour serve`). __Defaults to `false`.__ Requires `post_write_shell`. |
 
@@ -718,7 +718,7 @@ title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
 | `[vault.platform]` | table | Per-OS overrides for `base_path`, keyed by `std::env::consts::OS` (`linux`, `macos`, `windows`). A key matching the running OS wins; otherwise `base_path` is used. |
 | `[vault].api_port` | integer | REST API port (default: `27124`) |
 | `[vault].api_key` | string | Bearer token for API auth (overridden by `POUR_API_KEY` env var). Prefer `~/.pour/secrets.toml` over storing here. |
-| `[vault].date_format` | string | strftime format string used to expand the `{{date}}` placeholder in module `path` values. Also names the `daily_link` target and the file pour generates when a create-mode `path` has no extension. Defaults to `"%Y%m%d"` when absent. Example: `"%Y-%m-%d"` produces `2026-04-21`. It does not apply to `append_template`, where `{{date}}` is always `%Y-%m-%d`. |
+| `[vault].date_format` | string | strftime format string used to expand the `{{date}}` placeholder in module `path` values. Also names the `daily_link` target and the file pour generates when a create-mode `path` has no extension. Defaults to `"%Y%m%d"` when absent. Example: `"%Y-%m-%d"` produces `2026-04-21`. It does not apply to `append_template`, where `{{date}}` is always `%Y-%m-%d`. A value chrono can't format, such as `%:x` or a trailing `%`, fails at load. |
 | `module_order` | string[] | Optional dashboard display ordering. Modules not listed appear alphabetically after listed ones |
 | `[sound].on_save` | boolean | Play one short synthesized tone when a TUI capture saves (the summary reads `▽ saved`). Default `false`, and when off pour opens no audio device. Never plays on `! error`, for one-shot capture, or for `pour serve`. Saves during a tone queue and play in turn. If playback fails (no output device, an SSH session), a one-line status toast says so and the capture is unaffected. That toast shows at most once per session and never replaces another toast. |
 
@@ -754,7 +754,7 @@ path = "Daily/{{date}}.md"
 append_template = "- {{time}} | {{body}}"   # {{date}} here would be %Y-%m-%d
 ```
 
-`date_format` is editable from the dashboard via vault settings (`v` → date_format field).
+`date_format` is editable from the dashboard via vault settings (`v` → date_format field). The configure screen refuses to save a value chrono can't format. The status line names Date Format and the value, and Pour writes neither `config.toml` nor `secrets.toml`.
 
 ## Templates
 
@@ -764,7 +764,7 @@ Templates define the note structure created when a `dynamic_select` field with `
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
-| `path` | string | yes | Vault-relative output path for the created note. Must contain `{{name}}` (replaced with the user's typed value). Any template field's name works as a token too: `Brewers/{{category}}/{{name}}.md` files the note under the `category` the user picked. Supports strftime tokens (`%Y`, `%m`, `%d`). Must not contain `..` path traversal. See [[#Field Tokens in the Path]]. |
+| `path` | string | yes | Vault-relative output path for the created note. Must contain `{{name}}` (replaced with the user's typed value). Any template field's name works as a token too: `Brewers/{{category}}/{{name}}.md` files the note under the `category` the user picked. Supports strftime tokens (`%Y`, `%m`, `%d`). A `%` that starts no specifier, as in `100% off` or `%:x`, makes the create fail with an error and write no note; write `%%` for a literal `%`. Must not contain `..` path traversal. See [[#Field Tokens in the Path]]. |
 | `fields` | array | yes | At least one field definition (see below) |
 
 ### Template Field Keys
@@ -835,6 +835,8 @@ This means Pour handles *data capture* and Templater handles *presentation* — 
 - `[modules.<name>.frontmatter]` values must be a string, number, boolean, or a flat array of those — nested tables and TOML datetimes are rejected
 - `date` is not a permitted `[modules.<name>.frontmatter]` key (auto-injected; use `frontmatter_date_format`)
 - `[modules.<name>.frontmatter]` and `frontmatter_date_format` are `create`-mode only
+- `frontmatter_date_format` must be a strftime string chrono can format (each `%` starts a specifier or is written `%%`); a bad one fails the whole config, not just its module
+- `[vault].date_format` must be a strftime string chrono can format, by the same rule
 - `post_write_shell` may only interpolate `{{base_path}}`, `{{rel_path}}`, `{{abs_path}}`, `{{slug}}`, `{{slug_or_time}}`; any other token is a load error
 - `post_write_shell` must not be empty
 - `post_write_shell_on_serve` requires `post_write_shell`

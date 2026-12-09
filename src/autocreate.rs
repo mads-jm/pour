@@ -12,6 +12,7 @@ use crate::output::frontmatter::format_value;
 use crate::transport::{Transport, TransportReadError};
 use chrono::{DateTime, Local};
 use std::collections::HashMap;
+use std::fmt::Write;
 
 /// A record of a note that was auto-created during form submission.
 #[derive(Debug, Clone)]
@@ -367,8 +368,10 @@ pub fn invalid_path_fields<'a>(
 /// that template field's value from `values`, or its default. Each value fills
 /// its own token only: a typed `%Y` or `{{category}}` stays as typed.
 ///
-/// Returns `None` if the name or a field the path uses has no usable value, or
-/// the result would contain a `.` or `..` segment.
+/// Returns `None` if the name or a field the path uses has no usable value, the
+/// result would contain a `.` or `..` segment, or the path holds a `%` that
+/// starts no specifier chrono can format (`100% off`, `%:x`). The path gets no
+/// escape pass, so such a `%` fails the create rather than staying literal.
 ///
 /// `now` is passed explicitly so callers can supply a `captured_at`-derived
 /// timestamp (server) or `Local::now()` (TUI) without internal clock calls.
@@ -381,8 +384,11 @@ pub fn resolve_template_path(
     let stem = sanitize_filename(name)?;
     // Expand strftime BEFORE substituting values to prevent user-typed
     // percent sequences (e.g. "Ethiopia %Y") from being interpreted as
-    // format specifiers.
-    let expanded = now.format(&template.path).to_string().replace('\\', "/");
+    // format specifiers. Formatted fallibly: `to_string()` panics on a `%`
+    // chrono can't format, and load doesn't check the template path.
+    let mut expanded = String::new();
+    write!(expanded, "{}", now.format(&template.path)).ok()?;
+    let expanded = expanded.replace('\\', "/");
 
     let mut resolved = String::with_capacity(expanded.len());
     for part in path_parts(&expanded) {
