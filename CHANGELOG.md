@@ -6,7 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version
 
 ---
 
-## [Unreleased]
+## [1.2.0] — 2026-12-09 — Priors Panel, Completion Sound & Fixes
 
 Until this release the installers fetched v1.0.0, because v1.1.0 was tagged and never published. If you installed with `install.sh` or `install.ps1` before this release, you are coming from v1.0.0, so read [1.1.0] below as well. The upgrade notes cover both.
 
