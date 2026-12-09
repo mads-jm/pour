@@ -106,6 +106,29 @@ pub(crate) fn date_format_error(label: &str, format: &str) -> Option<String> {
         })
 }
 
+/// Why a module `path` can't load because a folder level starts with `%.f`,
+/// `%.3f`, `%.6f` or `%.9f`, or `None` when none does (#62).
+///
+/// Those specifiers render as a `.` and digits (`.123`), so the folder's name
+/// starts with `.` and Obsidian hides every note in it. A folder level starts
+/// at the beginning of the path or after a `/` or `\`, and the last level is
+/// the filename, which is left alone. The specifiers are the ones in the
+/// table behind [`crate::output::template::specifier_len`] that start with
+/// `%.`, so the check reads `%` the way the writer does: `%%.3f` is a literal
+/// `%` and passes.
+fn dot_folder_error(label: &str, path: &str) -> Option<String> {
+    use crate::output::template::specifier_len;
+    let mut levels: Vec<&str> = path.split(['/', '\\']).collect();
+    levels.pop();
+    levels.into_iter().find_map(|level| {
+        let len = specifier_len(level).filter(|_| level.starts_with("%."))?;
+        let spec = &level[..len];
+        Some(format!(
+            "{label}: '{path}' starts a folder with {spec}, which names the folder with a leading '.' and hides its notes from Obsidian — put text before it, such as 't{spec}'"
+        ))
+    })
+}
+
 /// A single module definition (e.g. `[modules.coffee]`).
 #[derive(Debug, Clone, Deserialize)]
 pub struct ModuleConfig {
@@ -2921,6 +2944,10 @@ impl Config {
                 &format!("module '{name}', path"),
                 &mut errors,
             );
+            errors.extend(dot_folder_error(
+                &format!("module '{name}', path"),
+                &module.path,
+            ));
 
             // Append mode requires append_under_header
             if module.mode == WriteMode::Append && module.append_under_header.is_none() {

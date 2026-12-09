@@ -3,7 +3,8 @@
 //! produced, not a literal `Coffee/%Y` that never exists (#35).
 //!
 //! The template is the folder part of the module's `path`
-//! ([`super::module_directory`]). It is split into `/` segments. A segment
+//! ([`super::module_directory`]). It is split into segments at `/` and at
+//! `\`, which the writer turns into `/` after substitution. A segment
 //! with no tokens is a literal folder name. A segment with tokens becomes a
 //! pattern that accepts the names those tokens could render to:
 //!
@@ -14,8 +15,8 @@
 //! - A composite specifier (`%F`, `%D`, `%T`, ...) is read as the specifiers
 //!   it stands for, so `%D` (`%m/%d/%y`) spans three folder levels.
 //! - `{{date}}` is read as `[vault].date_format` (default `%Y%m%d`), so
-//!   `Journal/{{date}}` accepts `20261209` but not `archive`, and a `/` in
-//!   the format spans folder levels as it does at write time. `{{time}}` is
+//!   `Journal/{{date}}` accepts `20261209` but not `archive`, and a `/` or
+//!   `\` in the format spans folder levels as it does at write time. `{{time}}` is
 //!   read as `%H:%M`.
 //! - Any other specifier (`%Z`, `%s`, `%f`, `%:z`, ...) and every other
 //!   `{{...}}` token accepts any text. A `{{field}}` matches every value the
@@ -52,11 +53,11 @@ enum Piece {
     Letters,
     /// Any run of characters, empty included.
     Any,
-    /// A `/` folder separator. Only present while tokenizing.
+    /// A `/` or `\` folder separator. Only present while tokenizing.
     Sep,
 }
 
-/// One `/`-separated level of a folder template.
+/// One level of a folder template, between `/` or `\` separators.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Segment {
     /// A folder name with no tokens, used as written.
@@ -203,14 +204,16 @@ fn push_spec(
     }
 }
 
-/// Turn a folder template into pieces, `/` included as [`Piece::Sep`].
+/// Turn a folder template into pieces, `/` and `\` included as
+/// [`Piece::Sep`]. The writer turns `\` into `/` after every substitution,
+/// so a `\` from the path or from `{{date}}` starts a folder level.
 fn tokenize(template: &str, date_format: &str, dialect: Dialect, out: &mut Vec<Piece>) {
     let chars: Vec<char> = template.chars().collect();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
 
-        if c == '/' {
+        if c == '/' || c == '\\' {
             out.push(Piece::Sep);
             i += 1;
             continue;
