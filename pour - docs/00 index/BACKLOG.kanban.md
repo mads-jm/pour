@@ -20,20 +20,19 @@ tags:
 - [ ] User-configurable Obsidian commands
 - [ ] Multi-path resolution / fallbacks
 - [ ] Complex tuple array field — `composite_array` evolution
-- [ ] Configuration validation UI
 - [ ] Vault configuration sync
 - [ ] Icon validation (length, grapheme, control chars)
 - [ ] TUI test coverage for icon rendering
 - [ ] `secrets.toml` file permissions on Unix
 - [ ] `App.deferred_stderr` not drained on panic — autocreate diagnostics may be lost
 - [ ] `required` + `show_when` — clear value on hide or preserve for toggle-back?
-- [ ] Config migration — aspirational or planned? Annotate docs accordingly.
 - [ ] `semver` crate vs hand-rolled — ~30KB, eliminates edge cases.
 - [ ] Field vs module icon asymmetry — field icons cosmetic only, intentional?
 - [ ] Icon ordering in frontmatter — position 0 deliberate for Dataview sorting?
 
 # Scoping
 
+- [ ] Config authoring (v1.3, with the option archive) — key table, one token grammar, one field type, `pour config check`/`preview`/`migrate`, intent-first new-module flow. Folds in "Configuration validation UI", "Config migration" and [#41](https://github.com/mads-jm/pour/issues/41). Spec: [[pour-config-authoring]].
 - [ ] Priors / review panel __L2__ — `overlap`/`window` match modes, select/tag `mode` summaries, `me`/`note` recent-N + `#tag` overlap, PWA panel + `POST /api/v1/priors/{module}`. Spec: [[pour-review-priors]] §10 (L2).
 
 # Ready
