@@ -835,20 +835,41 @@ async function loadDashboard() {
   // Reset idempotency key and auto-create state when navigating away from a form session
   _pendingIdempotencyKey = null;
   _pendingAutoCreateInputs = {};
-  _formSession++;
+  const session = ++_formSession;
   // CRITICAL 2 FIX: if the user abandons a queue-edit by going to the dashboard,
   // clear _editingQueueId so the abandoned record is NOT deleted on the next submit.
   _editingQueueId = null;
 
-  try {
-    const resp = await apiFetch("/api/v1/config");
-    if (!resp.ok) { showToast("Failed to load config (" + resp.status + ")"); return; }
-    _config = await resp.json();
-  } catch (_e) {
-    showToast("Failed to load config — server unreachable.");
-    return;
+  // Leave the form before the fetch below. Its edit state is cleared above, so a
+  // form left on screen while the fetch is slow to fail would let Pour queue an
+  // edited capture again under a new key. Any open form implies _config is set.
+  // Pour is disabled too, so the hidden form can't submit; the next form
+  // renders a new button.
+  const submitBtn = document.querySelector("#capture-form button[type='submit']");
+  if (submitBtn) submitBtn.disabled = true;
+  const shown = !!_config;
+  if (shown) {
+    renderModuleGrid();
+    showView("dashboard");
   }
 
+  try {
+    const resp = await apiFetch("/api/v1/config");
+    if (resp.ok) _config = await resp.json();
+    else showToast("Failed to load config (" + resp.status + ")");
+  } catch (_e) {
+    if (!getToken()) return; // 401 or no token: apiFetch already showed the token gate
+    showToast("Failed to load config — server unreachable.");
+  }
+  // The user opened a form or a queued edit while this loaded: stay there.
+  if (session !== _formSession || !_config) return;
+
+  renderModuleGrid();
+  // Already on screen: don't pull the user off a view they reached since (history).
+  if (!shown) showView("dashboard");
+}
+
+function renderModuleGrid() {
   const grid = document.getElementById("module-grid");
   grid.innerHTML = "";
 
@@ -884,8 +905,6 @@ async function loadDashboard() {
       grid.appendChild(btn);
     }
   }
-
-  showView("dashboard");
 }
 
 // ---------------------------------------------------------------------------
@@ -982,7 +1001,9 @@ function renderFormSkeleton(mod) {
   form.querySelector("button[type='submit']").disabled = true;
 }
 
-function renderForm(mod, currentValues) {
+// compositeRows: { fieldName: [[cell, …], …] } to prefill composite_array
+// editors, as when editing a queued capture.
+function renderForm(mod, currentValues, compositeRows = {}) {
   const form = document.getElementById("capture-form");
   form.innerHTML = "";
 
@@ -1025,7 +1046,10 @@ function renderForm(mod, currentValues) {
     }
     group.appendChild(label);
 
-    const input = buildFieldInput(field, currentValues[field.name] || "");
+    const initial = field.field_type === "composite_array"
+      ? (compositeRows[field.name] || [])
+      : (currentValues[field.name] || "");
+    const input = buildFieldInput(field, initial);
     group.appendChild(input);
 
     const errEl = document.createElement("div");
@@ -1194,13 +1218,18 @@ function buildFieldInput(field, currentValue) {
         const sel = document.createElement("select");
         sel.id = "field-" + field.name;
         sel.name = field.name;
+        // A queued capture being edited can hold a value the loaded options lack
+        // (offline, the list is empty). Keep it as a choice so saving sends it.
+        const choices = currentValue && !opts.includes(currentValue)
+          ? opts.concat([currentValue])
+          : opts;
         const blank = document.createElement("option");
         blank.value = "";
-        blank.textContent = opts.length === 0
+        blank.textContent = choices.length === 0
           ? "No options yet — pour something via the TUI first."
           : "— select —";
         sel.appendChild(blank);
-        for (const opt of opts) {
+        for (const opt of choices) {
           const o = document.createElement("option");
           o.value = opt;
           o.textContent = opt;
@@ -1216,8 +1245,9 @@ function buildFieldInput(field, currentValue) {
       }
     }
     case "composite_array": {
-      // TODO(phase-2): prefill from preset apply — thread currentValue here when presets land.
-      return buildCompositeEditor(field, []);
+      // currentValue is an array of rows when renderForm prefills (queued edit).
+      // TODO(phase-2): prefill from preset apply.
+      return buildCompositeEditor(field, Array.isArray(currentValue) ? currentValue : []);
     }
     default: {
       // text and fallback
@@ -2328,7 +2358,8 @@ async function handleSubmit() {
   // The queued record this submit replaces, or null. Read now: by the time the
   // response arrives, _editingQueueId may name a record the user opened since.
   const editingId = _editingQueueId;
-  const capturedAt = new Date().toISOString();
+  // An edit of a queued capture keeps the moment it was captured (contract §10).
+  const capturedAt = (editingId !== null && _editingCapturedAt) || new Date().toISOString();
 
   // TASK-2.3.3 — Include auto_create_inputs when the map is non-empty.
   // The map is keyed by parent field name → template field values map.
@@ -2350,7 +2381,11 @@ async function handleSubmit() {
     const resp = await apiFetch("/api/v1/submit/" + _currentModule, {
       method: "POST",
       body: JSON.stringify(body),
-      headers: { "Idempotency-Key": idempotencyKey },
+      // Pour-Queued-Edit tells the service worker that, if it queues this
+      // submit, the edit replaces the queued record under the same key.
+      headers: editingId !== null
+        ? { "Idempotency-Key": idempotencyKey, "Pour-Queued-Edit": "1" }
+        : { "Idempotency-Key": idempotencyKey },
     });
 
     // Whether the user has left the form this submit came from. Read it after the
@@ -2671,8 +2706,9 @@ function handleSwMessage(event) {
       break;
 
     case 'QUEUED':
-      // TASK-2.1.2: a submit was queued offline. Increment badge count.
-      _queueCount++;
+      // TASK-2.1.2: a submit was queued offline. Increment badge count, unless
+      // it replaced a record under the same key (a queued edit, TASK-2.1.5).
+      _queueCount = Math.max(0, _queueCount + 1 - (event.data.replaced || 0));
       updateQueueBadge();
       break;
 
@@ -3001,8 +3037,10 @@ function retryQueueRecord(_id) {
 // the page never knew), the resubmit replays the cached response — user sees
 // "This was already saved". If no cached response, the edited body executes fresh.
 //
-// captured_at stays ORIGINAL (the user is editing content, not the moment).
-// The IDB record is NOT deleted until the edit is resubmitted successfully.
+// captured_at stays ORIGINAL (the user is editing content, not the moment):
+// handleSubmit sends _editingCapturedAt. The IDB record stays until the edit is
+// saved (handleSubmit's 201 path deletes it) or queued (the service worker
+// swaps it for the edit, matched by the key, in one transaction).
 async function editQueueRecord(record) {
   // Close the queue panel first
   closeQueuePanel();
@@ -3032,6 +3070,7 @@ async function editQueueRecord(record) {
   // below, so that leaving the form clears it. Set after, it would attach to
   // whatever form is open by then, and saving that form would delete this record.
   _editingQueueId = record.id;
+  _editingCapturedAt = record.body.captured_at || null;
 
   // Restore the original Idempotency-Key — NOT rotated (critical for §9 compliance).
   _pendingIdempotencyKey = record.idempotency_key;
@@ -3053,9 +3092,9 @@ async function editQueueRecord(record) {
   if (session !== _formSession) return; // the user left while this loaded
   _presetsCache = presets || [];
 
-  // Render with the queued field values pre-filled.
+  // Render with the queued field values and composite rows pre-filled.
   const fieldValues = record.body.field_values || {};
-  renderForm(mod, fieldValues);
+  renderForm(mod, fieldValues, record.body.composite_data || {});
 
   // Show a banner indicating this is an edit of a queued capture.
   const capturedAt = record.body.captured_at;
@@ -3068,12 +3107,16 @@ async function editQueueRecord(record) {
   // show "This was already saved — opened the original." per contract §9 round 5.
   // The submit handler in handleSubmit reads the Idempotency-Replay header and
   // shows the toast. The IDB record is deleted after a successful resubmit (see
-  // handleSubmit's 201 path — the key rotation signals success).
+  // handleSubmit's 201 path), or replaced if the resubmit is queued (sw.js swEnqueue).
 }
 
 // ID of the IDB record being edited via editQueueRecord(), or null.
 // Set by editQueueRecord. Cleared by a successful submit, and by leaving the form.
 let _editingQueueId = null;
+// That record's body.captured_at, which handleSubmit sends instead of now.
+// Set alongside _editingQueueId and read only while it is non-null, so a stale
+// value never reaches a fresh capture.
+let _editingCapturedAt = null;
 
 // Helper: format a queued_at ISO string as a relative time ("3m ago", "2h ago", etc.)
 function relativeTime(isoString) {

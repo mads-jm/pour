@@ -20,8 +20,10 @@
 //   'v3'  2026-12-08  app.js: Confirm checks dates, one POST per Pour tap
 //   'v4'  2026-12-08  styles.css, app.js: overlay keeps Confirm on screen
 //   'v5'  2026-12-08  app.js: a late response can't delete a queued capture
+//   'v6'  2026-12-08  sw.js, app.js: a queued edit replaces its original, keeps rows and time
+//                     (also app.js: Back leaves the form before the config fetch)
 // ─────────────────────────────────────────────────────────────────────────────
-const CACHE_VERSION = 'v5';
+const CACHE_VERSION = 'v6';
 
 // Shell assets pre-cached on install.
 // Listed explicitly because web/ has no build manifest — any new file added
@@ -66,15 +68,43 @@ function swOpenQueue() {
   });
 }
 
-async function swEnqueue(record) {
+// Adds `record`. With `replaceSameKey` (the page marked the submit as an edit
+// of a queued capture, TASK-2.1.5), the same transaction deletes any queued
+// record with the same idempotency key: a key names one capture (contract §9).
+// The replacement gets a new id, so a drain still holding the old id can't
+// delete or patch it, and it takes the earliest queued_at so it keeps its place
+// in line. Resolves { id, replaced } once the transaction commits; if it aborts
+// (QuotaExceededError can arrive at commit), nothing is deleted.
+async function swEnqueue(record, replaceSameKey) {
   const db = await swOpenQueue();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(IDB_STORE, 'readwrite');
     const store = tx.objectStore(IDB_STORE);
-    const req = store.add(record);
+    let id;
+    let replaced = 0;
+    store.getAll().onsuccess = e => {
+      const entry = Object.assign({}, record);
+      for (const old of (e.target.result || [])) {
+        if (!replaceSameKey || !record.idempotency_key) break;
+        if (old.idempotency_key !== record.idempotency_key) continue;
+        if (old.queued_at < entry.queued_at) entry.queued_at = old.queued_at;
+        store.delete(old.id);
+        replaced++;
+      }
+      store.add(entry).onsuccess = e2 => { id = e2.target.result; };
+    };
+    tx.oncomplete = () => resolve({ id, replaced });
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+async function swGetRecord(id) {
+  const db = await swOpenQueue();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readonly');
+    const req = tx.objectStore(IDB_STORE).get(id);
     req.onsuccess = e => resolve(e.target.result);
     req.onerror = e => reject(e.target.error);
-    tx.onerror = e => reject(e.target.error);
   });
 }
 
@@ -98,15 +128,21 @@ async function swListQueue() {
   });
 }
 
+// Resolves true if a record was there to delete. False means an edit replaced
+// it or the user discarded it while its request was out.
 async function swRemoveRecord(id) {
   const db = await swOpenQueue();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(IDB_STORE, 'readwrite');
     const store = tx.objectStore(IDB_STORE);
-    const req = store.delete(id);
-    req.onsuccess = () => resolve();
-    req.onerror = e => reject(e.target.error);
+    let existed = false;
+    store.get(id).onsuccess = e => {
+      existed = e.target.result !== undefined;
+      if (existed) store.delete(id);
+    };
+    tx.oncomplete = () => resolve(existed);
     tx.onerror = e => reject(e.target.error);
+    tx.onabort = () => reject(tx.error); // a commit-time abort fires abort, not error
   });
 }
 
@@ -274,6 +310,12 @@ async function handleSubmitRequest(request) {
   // (see drainQueue). If no client is open, drain is deferred.
   const idempotencyKey = request.headers.get('Idempotency-Key') || '';
 
+  // Set by app.js when the submit is an edit of a queued capture. Only a page
+  // that sets it also keeps the capture's rows, time and select values in the
+  // edit, so only then may the edit replace the queued original. An older page
+  // under this worker gets the old behavior: the edit queues beside it.
+  const isQueuedEdit = request.headers.get('Pour-Queued-Edit') === '1';
+
   // Clone the request body before reading it (Request body can only be consumed once).
   // SW MUST NOT log the body (contract §14).
   let bodyText;
@@ -330,9 +372,12 @@ async function handleSubmitRequest(request) {
     last_error: null,
   };
 
+  // An edit of a queued capture replaces that record (same key) here, in one
+  // transaction, so the original can't drain after the edit is stored.
   let queueId;
+  let replaced;
   try {
-    queueId = await swEnqueue(record);
+    ({ id: queueId, replaced } = await swEnqueue(record, isQueuedEdit));
   } catch (err) {
     // QuotaExceededError: IDB storage full.
     // Return a synthetic error response that the page can detect.
@@ -361,7 +406,8 @@ async function handleSubmitRequest(request) {
   }
 
   // Notify page clients that a new record was queued (updates badge count).
-  notifyClients({ type: 'QUEUED', queue_id: queueId, module_key: moduleKey });
+  // `replaced` > 0 means it took an existing record's place: no net change.
+  notifyClients({ type: 'QUEUED', queue_id: queueId, module_key: moduleKey, replaced });
 
   // Return synthetic 202 to the page (contract §6.4 round-6 amendment).
   // The page treats 202 as "Queued — will sync when online", NOT "Saved".
@@ -422,7 +468,17 @@ async function drainQueue() {
   // Announce drain start so the page can show "Syncing…" in the queue panel.
   notifyClients({ type: 'DRAIN_STARTED', count: records.length });
 
-  for (const record of records) {
+  for (const listed of records) {
+    // The list above can be stale by now: an edit may have replaced this record
+    // (new id, same key) or the user discarded it. Re-read it, and skip it if
+    // it's gone, so an edited capture's old body is never sent.
+    let record;
+    try {
+      record = await swGetRecord(listed.id);
+    } catch (_e) {
+      break; // IDB unavailable — stop here; the records stay queued
+    }
+    if (!record) continue;
     const { id, module_key, body, idempotency_key, attempt_count } = record;
 
     let response;
@@ -459,10 +515,12 @@ async function drainQueue() {
     const status = response.status;
 
     if (status >= 200 && status < 300) {
-      // 2xx success: delete the record and notify the page.
+      // 2xx success: delete the record and notify the page. If the record left
+      // while its request was out (an edit replaced it, or a discard), there is
+      // nothing to delete and the page's badge already accounts for it.
       let responseBody = {};
       try { responseBody = await response.json(); } catch (_e) {}
-      await swRemoveRecord(id);
+      if (!(await swRemoveRecord(id))) continue;
       notifyClients({
         type: 'DRAINED',
         queue_id: id,
