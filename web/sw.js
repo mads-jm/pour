@@ -21,6 +21,7 @@
 //   'v4'  2026-12-08  styles.css, app.js: overlay keeps Confirm on screen
 //   'v5'  2026-12-08  app.js: a late response can't delete a queued capture
 //   'v6'  2026-12-08  sw.js, app.js: a queued edit replaces its original, keeps rows and time
+//                     (also app.js: Back leaves the form before the config fetch)
 // ─────────────────────────────────────────────────────────────────────────────
 const CACHE_VERSION = 'v6';
 
@@ -141,6 +142,7 @@ async function swRemoveRecord(id) {
     };
     tx.oncomplete = () => resolve(existed);
     tx.onerror = e => reject(e.target.error);
+    tx.onabort = () => reject(tx.error); // a commit-time abort fires abort, not error
   });
 }
 

@@ -773,3 +773,35 @@ async fn app_js_and_sw_js_share_queued_edit_header() {
         );
     }
 }
+
+/// loadDashboard bumps _formSession and leaves the form before it awaits the
+/// config fetch. Drawn after the await, the form stays up with its edit state
+/// cleared while a slow fetch is pending, and Pour forks a queued edit (#47).
+#[tokio::test]
+async fn app_js_load_dashboard_leaves_form_before_config_fetch() {
+    let router = make_router(test_state());
+    let resp = router.oneshot(get_req("/app.js")).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = to_bytes(resp.into_body(), 524288).await.unwrap();
+    let body = std::str::from_utf8(&bytes).unwrap_or("");
+    let start = body
+        .find("async function loadDashboard()")
+        .expect("app.js must define loadDashboard");
+    let func = &body[start..];
+    let func = &func[..func.find("\n}\n").expect("loadDashboard must end")];
+    let pos = |needle: &str| {
+        func.find(needle)
+            .unwrap_or_else(|| panic!("loadDashboard must contain {needle}"))
+    };
+    let fetch = pos("await apiFetch(\"/api/v1/config\")");
+    for before in [
+        "++_formSession",
+        "_editingQueueId = null",
+        "showView(\"dashboard\")",
+    ] {
+        assert!(
+            pos(before) < fetch,
+            "loadDashboard must run {before} before awaiting the config fetch"
+        );
+    }
+}

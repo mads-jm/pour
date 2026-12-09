@@ -835,10 +835,23 @@ async function loadDashboard() {
   // Reset idempotency key and auto-create state when navigating away from a form session
   _pendingIdempotencyKey = null;
   _pendingAutoCreateInputs = {};
-  _formSession++;
+  const session = ++_formSession;
   // CRITICAL 2 FIX: if the user abandons a queue-edit by going to the dashboard,
   // clear _editingQueueId so the abandoned record is NOT deleted on the next submit.
   _editingQueueId = null;
+
+  // Leave the form before the fetch below. Its edit state is cleared above, so a
+  // form left on screen while the fetch is slow to fail would let Pour queue an
+  // edited capture again under a new key. Any open form implies _config is set.
+  // Pour is disabled too, so the hidden form can't submit; the next form
+  // renders a new button.
+  const submitBtn = document.querySelector("#capture-form button[type='submit']");
+  if (submitBtn) submitBtn.disabled = true;
+  const shown = !!_config;
+  if (shown) {
+    renderModuleGrid();
+    showView("dashboard");
+  }
 
   try {
     const resp = await apiFetch("/api/v1/config");
@@ -848,11 +861,15 @@ async function loadDashboard() {
     if (!getToken()) return; // 401 or no token: apiFetch already showed the token gate
     showToast("Failed to load config — server unreachable.");
   }
-  // When the fetch fails, draw the dashboard from the config already loaded.
-  // Staying put would leave the form on screen with its edit state cleared
-  // above, and Pour would then queue an edited capture again under a new key.
-  if (!_config) return;
+  // The user opened a form or a queued edit while this loaded: stay there.
+  if (session !== _formSession || !_config) return;
 
+  renderModuleGrid();
+  // Already on screen: don't pull the user off a view they reached since (history).
+  if (!shown) showView("dashboard");
+}
+
+function renderModuleGrid() {
   const grid = document.getElementById("module-grid");
   grid.innerHTML = "";
 
@@ -888,8 +905,6 @@ async function loadDashboard() {
       grid.appendChild(btn);
     }
   }
-
-  showView("dashboard");
 }
 
 // ---------------------------------------------------------------------------
