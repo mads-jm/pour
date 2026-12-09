@@ -171,8 +171,9 @@ pub(super) fn render_composite_editor(
         }
     }
 
-    // Status / preset subtitle: shows the last applied preset name (if any) or
-    // a transient status message (e.g. "preset shape adjusted").
+    // Status / preset subtitle: a transient status message (e.g. "preset shape
+    // adjusted"), or else the preset the rows were loaded from or last saved
+    // as. "from" because edits since then don't clear it.
     if let Some(status) = &form_state.composite_status {
         lines.push(Line::from(Span::styled(
             format!(" {status}"),
@@ -180,7 +181,7 @@ pub(super) fn render_composite_editor(
         )));
     } else if let Some(name) = form_state.last_applied_field_preset.get(&field.name) {
         lines.push(Line::from(Span::styled(
-            format!(" preset: {name}"),
+            format!(" from preset: {name}"),
             Style::default().fg(Color::DarkGray),
         )));
     }
@@ -215,7 +216,8 @@ pub(super) fn render_composite_editor(
 }
 
 /// What the table's row shows after its value while the editor is closed: the
-/// last row-key status ("nothing to save"), or else the last applied preset.
+/// last row-key status ("nothing to save"), or else the preset the rows were
+/// loaded from or last saved as.
 /// The same text the open editor shows under its rows, so a row key's result
 /// is visible without opening the editor.
 pub(super) fn row_note(field: &FieldConfig, form_state: &FormState) -> Option<Span<'static>> {
@@ -225,7 +227,7 @@ pub(super) fn row_note(field: &FieldConfig, form_state: &FormState) -> Option<Sp
     let note = match &form_state.composite_status {
         Some(status) => status.clone(),
         None => format!(
-            "preset: {}",
+            "from preset: {}",
             form_state.last_applied_field_preset.get(&field.name)?
         ),
     };

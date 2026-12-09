@@ -1006,10 +1006,74 @@ fn applied_preset_name_shows_on_the_table_row() {
 
     let screen = screen_of(&app);
     assert!(
-        recipe_row(&screen).contains("1 row [v]  preset: Hoffmann"),
+        recipe_row(&screen).contains("1 row [v]  from preset: Hoffmann"),
         "got {:?}",
         recipe_row(&screen)
     );
+}
+
+/// Load `Hoffmann` from the row, open the editor, append a digit to the
+/// first row's weight, and close the editor again.
+fn load_then_edit_a_cell(app: &mut App) {
+    seed_presets(app, &["Hoffmann"]);
+    on_table_row(app, Vec::new());
+    app.apply_field_preset("recipe", "Hoffmann");
+    handle_key(app, key(KeyCode::Enter));
+    handle_key(app, key(KeyCode::Tab));
+    handle_key(app, key(KeyCode::Char('5')));
+    let fs = app.form_state.as_ref().unwrap();
+    assert_eq!(
+        fs.composite_values["recipe"][0][1], "605",
+        "the cell changed"
+    );
+    handle_key(app, key(KeyCode::Esc));
+    assert!(!app.form_state.as_ref().unwrap().composite_open);
+}
+
+#[test]
+fn from_preset_marker_stays_after_the_rows_change() {
+    let mut app = make_app();
+    load_then_edit_a_cell(&mut app);
+
+    let screen = screen_of(&app);
+    assert!(
+        recipe_row(&screen).contains("1 row [v]  from preset: Hoffmann"),
+        "got {:?}",
+        recipe_row(&screen)
+    );
+
+    // The open editor's subtitle reads the same.
+    handle_key(&mut app, key(KeyCode::Enter));
+    let screen = screen_of(&app).join("\n");
+    assert!(screen.contains(" from preset: Hoffmann"), "{screen}");
+
+    // Drop the only row: the row still names where the rows came from.
+    handle_key(&mut app, key(KeyCode::Delete));
+    handle_key(&mut app, key(KeyCode::Esc));
+    let screen = screen_of(&app);
+    assert!(
+        recipe_row(&screen).contains("from preset: Hoffmann"),
+        "got {:?}",
+        recipe_row(&screen)
+    );
+}
+
+#[test]
+fn save_after_an_edit_still_prefills_the_loaded_preset_name() {
+    let mut app = make_app();
+    load_then_edit_a_cell(&mut app);
+
+    // `s` on the row.
+    handle_key(&mut app, key(KeyCode::Char('s')));
+    let fs = app.form_state.as_mut().unwrap();
+    assert_eq!(fs.preset_overlay.as_ref().unwrap().name_buffer, "Hoffmann");
+    fs.preset_overlay = None;
+
+    // `Ctrl+S` in the editor.
+    handle_key(&mut app, key(KeyCode::Enter));
+    handle_key(&mut app, ctrl(KeyCode::Char('s')));
+    let fs = app.form_state.as_ref().unwrap();
+    assert_eq!(fs.preset_overlay.as_ref().unwrap().name_buffer, "Hoffmann");
 }
 
 #[test]
