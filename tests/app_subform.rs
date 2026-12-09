@@ -37,6 +37,7 @@ fn make_template() -> TemplateConfig {
                 format: None,
             },
         ],
+        archive: None,
     }
 }
 

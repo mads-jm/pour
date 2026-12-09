@@ -6,7 +6,7 @@ aliases:
   - shelf
   - bag log
 date created: Tuesday, November 10th 2026, 4:29:24 pm
-status: draft — in progress (§12 steps 1 to 3 done)
+status: draft — in progress (§12 steps 1 to 4 done)
 date modified: Tuesday, November 10th 2026, 6:39:52 pm
 ---
 
@@ -103,7 +103,7 @@ last_removed: 2026-04-20
 - **Columns.** `added`, then one column per `restock` field in config order, then `removed`. Headers are field names unless `labels` overrides them (§5).
 - **Open row.** A row with an empty `removed` cell. An option on the shelf has exactly one open row, the last one. An archived option has none.
 - **Current-bag keys.** Each `restock` field also exists as a top-level frontmatter key holding the open (or most recent) bag's value. Restock overwrites them. That's what lets `days_off_roast`, priors and future [[pour-lookup-fields]] read `roast_date` without parsing the table.
-- **Summary keys.** `bags` (row count), `last_added` and `last_removed`. Names can be changed in config.
+- **Summary keys.** `bags` (row count), `last_added` and `last_removed`. Names can be changed in config. *[Note: `bags` is the bean config's name for the `count` key, which defaults to `stocked` (§5).]*
 - **Cell values.** Pour escapes `|` in cell values as `\|` and replaces newlines with spaces. Empty means unknown.
 - **Placement.** Pour reads the first table under the log heading. Text before or after the table in that section is left alone. Templater content elsewhere in the body is never touched.
 
@@ -116,7 +116,7 @@ path = "02 - Areas/204 - Cooking/Coffee/Beans/{{name}}.md"
 [templates.bean.archive]
 folder  = "archive"                                          # required
 restock = ["roast_date", "bag_weight_g", "price", "source"]  # template field names
-heading = "## Bags"                                          # optional, default "## Bags"
+heading = "## Bags"                                          # optional, default "## Log"
 labels  = { roast_date = "roast", bag_weight_g = "g", price = "$" }  # optional table headers
 order   = ["roast_date", "last_added", "date"]               # optional shelf order (D12)
 
@@ -145,6 +145,8 @@ field_type = "text"
 prompt = "Bought from"
 ```
 
+*[Deviation: `order` in this example waits for step 7, as do the field-level `order` key and the `archive.order` rules below. Until then Pour ignores `order` in the table like any unknown key. The keys comment is out of date too. No entry can be `""`, per the `keys` rule below.]*
+
 A `dynamic_select` gets archive behavior when its `create_template` names a template that has an `archive` table. No key goes on the field. Every field that shares the template agrees.
 
 `archive.order` is the shelf order. It lists frontmatter date keys, and an option sorts by the first one that holds a parseable `YYYY-MM-DD` date, oldest first. Options with none of them go last, in listing order. Absent, it defaults to `[<last_added key>, "date"]`, which is FIFO by when the option went on the shelf. For beans, `roast_date` first means the bag with the most days off roast sits at the top.
@@ -162,16 +164,16 @@ Absent, `order` is `"shelf"` on an archive-enabled field and `"listing"` everywh
 
 **Validation at config load:**
 
-- `folder` is a single path segment. No `/`, `\`, `..`, or empty string.
-- Every `restock` name is a field on the same template. `restock` may be empty, in which case the log has only `added` and `removed`.
-- `restock` fields must be frontmatter-shaped: `text`, `number`, `static_select`, `toggle`. `textarea` and `composite_array` are rejected, since a table cell can't hold them.
-- `heading` starts with `#`.
-- `labels` keys must be `restock` names, `added` or `removed`. Rendered headers must be unique.
-- `keys` values must be unique and must not collide with a template field name or with `date`/`name`.
+- `folder` is a single path segment. No `/`, `\`, `..`, or empty string. *[Deviation: `folder` is required, and it must name one child folder. Load also rejects `.`, which is the note's own folder, and any name starting with `.`, because Obsidian doesn't index dot-folders, so links to archived notes would stop resolving and a restock's API read would 404. And it rejects anything the `{{field}}` path-value rule would refuse or change, such as `CON`, a `:`, surrounding spaces or `--`, since one `config.toml` serves every OS.]*
+- Every `restock` name is a field on the same template. `restock` may be empty, in which case the log has only `added` and `removed`. *[Deviation: `restock` is required. A typo like `restok = [...]` would otherwise load with an empty log. `[]` still loads. A name listed twice is rejected.]*
+- `restock` fields must be frontmatter-shaped: `text`, `number`, `static_select`, `toggle`. `textarea` and `composite_array` are rejected, since a table cell can't hold them. *[Deviation: no code checks this. Template fields can only be `text`, `number` or `static_select`, so every restock field already qualifies. Templates have no `toggle`.]*
+- `heading` starts with `#`. *[Deviation: defaults to `"## Log"`, not `"## Bags"`, so no `src` file names a coffee word. It must also be one line that `rewrite_note` reads as a heading: 1 to 6 `#`, then a space, a tab or nothing. `#Bags` is an Obsidian tag and `####### Bags` isn't a heading, so both fail load instead of failing every archive.]*
+- `labels` keys must be `restock` names, `added` or `removed`. Rendered headers must be unique. *[Deviation: headers are compared after the trimming and escaping `rewrite_note` applies, so `"g"` and `"g "` collide. A label that is empty after trimming is rejected.]*
+- `keys` values must be unique and must not collide with a template field name or with `date`/`name`. *[Deviation: every entry must be non-empty and must not start or end with whitespace, so `""` and `"status "` fail load, and "set a key to `""` to stop writing it" is dropped. Steps 7 and 8 read these keys, and optional keys would need a fallback in each. Allowing `""` later can't break a config that loads. Padding is refused because the frontmatter patcher matches a line on its trimmed key, so `"status "` would slip past the exact-string uniqueness check and then write a second `status` key. The uniqueness and collision rules apply to the four key names: `status`, `count`, `last_added` and `last_removed`. `shelf` and `archived` are values written into the status key, so they are checked only against each other.]*
 - `format = "date"` is valid only on `text` fields. *[As built: template `text` fields only. A module field with `format` fails to load as template-only, because D11 applies the rule at create and restock, both template contexts. A `default` on the field must itself be a valid date, with no surrounding spaces.]*
-- `archive.order` is non-empty if present, with unique entries. Entries should be `format = "date"` fields, `date`, or the `last_added`/`last_removed` keys. Any other key warns, since Pour can only sort on values that parse as dates.
-- `order` is valid only on `static_select` and `dynamic_select`. `"recent"` works on both. `"shelf"` requires an archive-enabled `create_template`.
-- A field with a `create_template` that has `archive` must also have a `source`. Its source should be the template's folder (a mismatch warns but doesn't fail, since a templated path can route elsewhere).
+- `archive.order` is non-empty if present, with unique entries. Entries should be `format = "date"` fields, `date`, or the `last_added`/`last_removed` keys. Any other key warns, since Pour can only sort on values that parse as dates. *[Deviation: not yet checked. `archive.order` waits for step 7.]*
+- `order` is valid only on `static_select` and `dynamic_select`. `"recent"` works on both. `"shelf"` requires an archive-enabled `create_template`. *[Deviation: not yet checked. The field `order` key waits for step 7.]*
+- A field with a `create_template` that has `archive` must also have a `source`. Its source should be the template's folder (a mismatch warns but doesn't fail, since a templated path can route elsewhere). *[Deviation: the `source` requirement needed no new rule, since `create_template` is valid only on `dynamic_select`, which already requires `source`. The mismatch warning names the module, field, `source` and template folder. It shows only in the dashboard's startup overlay, and in the configure screen's status line after a save. `pour <module>` and `pour serve` print nothing new. Pour compares the two after trimming trailing slashes and reading `\` as `/`. It skips a template whose folder holds a `{{token}}` or a strftime `%`, as `check_paths` skips templated paths.]*
 
 ## 6. Operations
 
@@ -345,7 +347,7 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 1. ~~#40: an empty listing is a valid answer. A shared options helper used by all three callers.~~ Done: `data::fetch_options_with_tier`.
 2. ~~`format = "date"` on `text` fields (TUI and server validation, `invalid_date` error code).~~ Done, on template `text` fields only (see §5).
 3. ~~`move_note` and `rewrite_note` on both transports, with tests for the mtime guard, the API move, and table edits on fixtures shaped like real bean notes.~~ Done, with the changes noted in §7. Nothing calls them yet.
-4. Config schema for `[templates.<n>.archive]` and validation.
+4. ~~Config schema for `[templates.<n>.archive]` and validation.~~ Done, with the deviations noted in §5. Nothing acts on the table yet.
 5. §6 operations, including the lazy seed. The archived-match check in autocreate (TUI and server).
 6. Dropdown keys, the D7 prompt and the restock overlay.
 7. Shelf order (`archive.order`, the age hint, the `order` key), then `order = "recent"` and `recent_options.json`.

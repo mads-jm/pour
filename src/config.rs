@@ -6,6 +6,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
 
+pub use crate::config_archive::{ArchiveConfig, ArchiveKeys};
+
 /// Top-level configuration, deserialized from `config.toml`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
@@ -508,6 +510,10 @@ pub enum FieldFormat {
 pub struct TemplateConfig {
     pub path: String,
     pub fields: Vec<TemplateFieldConfig>,
+    /// `[templates.<n>.archive]`: makes every `dynamic_select` whose
+    /// `create_template` names this template archive-enabled.
+    #[serde(default)]
+    pub archive: Option<ArchiveConfig>,
 }
 
 /// Controls whether a field value goes into YAML frontmatter or the Markdown body.
@@ -1888,6 +1894,8 @@ impl Config {
     /// - For `create` mode modules: the parent directory of `module.path` must exist.
     /// - For `append` and `update` mode modules: the file at `module.path` must exist.
     /// - For `dynamic_select` fields with a `source`: the source directory must exist.
+    /// - For archive-enabled fields: `source` must be the template's folder
+    ///   ([`Config::archive_source_warnings`], which reads no files).
     ///
     /// Paths containing `{{` (template variables) are skipped entirely — they
     /// cannot be resolved at config-load time.
@@ -1941,6 +1949,7 @@ impl Config {
             }
         }
 
+        warnings.extend(self.archive_source_warnings());
         warnings
     }
 
@@ -3361,6 +3370,10 @@ impl Config {
                             ));
                         }
                     }
+                }
+
+                if let Some(archive) = &template.archive {
+                    archive.validate(name, template, &mut errors);
                 }
             }
         }
