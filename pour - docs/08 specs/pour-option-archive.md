@@ -6,7 +6,7 @@ aliases:
   - shelf
   - bag log
 date created: Tuesday, November 10th 2026, 4:29:24 pm
-status: draft — in progress (§12 steps 1 to 4 done)
+status: draft — in progress (§12 steps 1 to 4 and 5a done)
 date modified: Tuesday, November 10th 2026, 6:39:52 pm
 ---
 
@@ -103,7 +103,7 @@ last_removed: 2026-04-20
 - **Columns.** `added`, then one column per `restock` field in config order, then `removed`. Headers are field names unless `labels` overrides them (§5).
 - **Open row.** A row with an empty `removed` cell. An option on the shelf has exactly one open row, the last one. An archived option has none.
 - **Current-bag keys.** Each `restock` field also exists as a top-level frontmatter key holding the open (or most recent) bag's value. Restock overwrites them. That's what lets `days_off_roast`, priors and future [[pour-lookup-fields]] read `roast_date` without parsing the table.
-- **Summary keys.** `bags` (row count), `last_added` and `last_removed`. Names can be changed in config. *[Note: `bags` is the bean config's name for the `count` key, which defaults to `stocked` (§5).]*
+- **Summary keys.** `bags` (row count), `last_added` and `last_removed`. Names can be changed in config. *[Note: `bags` is the bean config's name for the `count` key, which defaults to `stocked` (§5).]* *[As built: archive and restock both rewrite the count key from the log's row count after the edit, every time, so a count set or changed by hand is replaced.]*
 - **Cell values.** Pour escapes `|` in cell values as `\|` and replaces newlines with spaces. Empty means unknown.
 - **Placement.** Pour reads the first table under the log heading. Text before or after the table in that section is left alone. Templater content elsewhere in the body is never touched.
 
@@ -169,7 +169,7 @@ Absent, `order` is `"shelf"` on an archive-enabled field and `"listing"` everywh
 - `restock` fields must be frontmatter-shaped: `text`, `number`, `static_select`, `toggle`. `textarea` and `composite_array` are rejected, since a table cell can't hold them. *[Deviation: no code checks this. Template fields can only be `text`, `number` or `static_select`, so every restock field already qualifies. Templates have no `toggle`.]*
 - `heading` starts with `#`. *[Deviation: defaults to `"## Log"`, not `"## Bags"`, so no `src` file names a coffee word. It must also be one line that `rewrite_note` reads as a heading: 1 to 6 `#`, then a space, a tab or nothing. `#Bags` is an Obsidian tag and `####### Bags` isn't a heading, so both fail load instead of failing every archive.]*
 - `labels` keys must be `restock` names, `added` or `removed`. Rendered headers must be unique. *[Deviation: headers are compared after the trimming and escaping `rewrite_note` applies, so `"g"` and `"g "` collide. A label that is empty after trimming is rejected.]*
-- `keys` values must be unique and must not collide with a template field name or with `date`/`name`. *[Deviation: every entry must be non-empty and must not start or end with whitespace, so `""` and `"status "` fail load, and "set a key to `""` to stop writing it" is dropped. Steps 7 and 8 read these keys, and optional keys would need a fallback in each. Allowing `""` later can't break a config that loads. Padding is refused because the frontmatter patcher matches a line on its trimmed key, so `"status "` would slip past the exact-string uniqueness check and then write a second `status` key. The uniqueness and collision rules apply to the four key names: `status`, `count`, `last_added` and `last_removed`. `shelf` and `archived` are values written into the status key, so they are checked only against each other.]*
+- `keys` values must be unique and must not collide with a template field name or with `date`/`name`. *[Deviation: every entry must be non-empty and must not start or end with whitespace, so `""` and `"status "` fail load, and "set a key to `""` to stop writing it" is dropped. Steps 7 and 8 read these keys, and optional keys would need a fallback in each. Allowing `""` later can't break a config that loads. Padding is refused because the frontmatter patcher matches a line on its trimmed key, so `"status "` would slip past the exact-string uniqueness check and then write a second `status` key. Step 5a added the rest of that rule: the four key names, and every `restock` field name, can't hold a `:` or a line break or start with `#` or `-`, since the patcher couldn't find any of those again after writing it. The uniqueness and collision rules apply to the four key names: `status`, `count`, `last_added` and `last_removed`. `shelf` and `archived` are values written into the status key, so they are checked only against each other.]*
 - `format = "date"` is valid only on `text` fields. *[As built: template `text` fields only. A module field with `format` fails to load as template-only, because D11 applies the rule at create and restock, both template contexts. A `default` on the field must itself be a valid date, with no surrounding spaces.]*
 - `archive.order` is non-empty if present, with unique entries. Entries should be `format = "date"` fields, `date`, or the `last_added`/`last_removed` keys. Any other key warns, since Pour can only sort on values that parse as dates. *[Deviation: not yet checked. `archive.order` waits for step 7.]*
 - `order` is valid only on `static_select` and `dynamic_select`. `"recent"` works on both. `"shelf"` requires an archive-enabled `create_template`. *[Deviation: not yet checked. The field `order` key waits for step 7.]*
@@ -179,15 +179,25 @@ Absent, `order` is `"shelf"` on an archive-enabled field and `"listing"` everywh
 
 All of these are shared code in `src/data/` (or a new `src/shelf/`), called the same way by the TUI and, in v2, the server. Each one is at most **one note rewrite plus one move**.
 
+*[As built: `src/shelf/`. `archive` and `restock` take today's date as an argument and use no TUI or server types. Nothing in the app calls them yet; step 6 gives them keys. `shelf::find` reads a note's log and returns the earliest date each operation accepts and restock's prompt defaults, so step 6 only draws the prompts. Both operations refuse, writing nothing, when the folder the option is listed in is itself named `archive.folder` (§4.1), and when the name is in both folders (§10).]*
+
 ### 6.1 Archive
 
 1. The user confirms a removal date (default today, `YYYY-MM-DD`, not in the future, not before the open row's `added`).
 2. Rewrite the note (§7.2): put the date in the open row's `removed` cell. Set `status = archived` and `last_removed = <date>`.
 3. Move `<dir>/<name>.md` to `<dir>/archive/<name>.md` (§7.1).
 
+*[As built: a blank or unparseable `added` sets no lower bound. Step 2 also writes the count key, as the row count. Before step 2, archive calls `Transport::check_move`, which runs every check the move makes without moving. In API mode that's the same-vault check, then on disk a regular file at the source and nothing at the destination. A wrong `base_path` or a taken archive name stops archive there, with nothing written.]*
+
+*[Deviation: a note whose log exists but has no open row, because its last row has a `removed` date or the table has no rows, is refused with nothing written or moved. The message names the note and says to clear the last row's `removed` cell or add a row. Only a note with no log heading at all takes the seed below.]*
+
 With no `## Bags` section (D6), step 2 first seeds one: the heading, a header row and row 1, with `added` from the note's `date` key (blank if none) and each restock column copied from the matching top-level key. That row is then closed with the removal date. `bags = 1`.
 
+*[As built: the seed's row 1 is written closed in one edit. The `date` key bounds the removal date, when it is a `YYYY-MM-DD` date, since it becomes row 1's `added`.]*
+
 If step 2 fails, nothing has changed and the user sees the error. If step 3 fails, the note says archived but sits on the shelf. The user sees a warning, and the shelf screen shows the mismatch with a one-key fix (§8.3).
+
+*[As built: if Obsidian doesn't confirm the rewrite (`RewriteError::MaybeWritten`), archive doesn't move the note, and the result says it may be marked archived while still on the shelf. `ArchiveError`'s variants tell success, a refusal, this case and a failed move apart.]*
 
 ### 6.2 Restock
 
@@ -197,9 +207,23 @@ If step 2 fails, nothing has changed and the user sees the error. If step 3 fail
 2. Move `<dir>/archive/<name>.md` back to `<dir>/<name>.md`.
 3. Rewrite the note: append a row (`added`, restock values, empty `removed`). Set each restock field's top-level key to the new value. Set `status = shelf`, `count += 1`, `last_added = <added>`.
 
+*[Deviation: `added` must be `YYYY-MM-DD` and not after today. When restock closes a row (on the shelf), `added` can't be before that row's `added`, so the closed row never ends before it began. With no log, that's the seeded row 1, whose `added` is the `date` key. When it closes nothing (from the archive, or on the shelf with no open row), `added` can't be before the last row's `removed`. A blank or unparseable cell sets no bound. Each value passes its template field's `format` check, as at create.]*
+
+*[Deviation: `count += 1` is the log's row count after the edit, as §4.2 defines it, so a count that drifted from the table is corrected rather than carried forward.]*
+
+*[Deviation: an empty restock value writes its key with an empty value and leaves its cell blank. It neither keeps the last bag's value, since a stale `roast_date` would make `days_off_roast` and shelf order count from the previous bag, nor deletes the key. Create omits a field with no value, so this is the one place the two differ. A non-empty value is written exactly as create writes it. Only a value passed in as empty blanks a key: a restock field missing from the values passed in is refused (`Refusal::MissingValue`), with nothing written or moved.]*
+
 The move goes first because it's what the user asked for. If the rewrite fails, the option is back on the shelf without a row, and the warning says so. With no `## Bags` section, step 3 seeds it with the old bag as row 1 (`added` from `date`, `removed` blank) before appending. That leaves two rows, the first with an empty `removed`. The shelf screen shows a first row like that as "removed: unknown", not as a second open bag, because only the last row can be open.
 
+*[As built: before the move, restock applies its edits to the note in memory, so a note the rewrite would refuse stays in the archive. If the rewrite fails with nothing written, `RestockError::NoRow` says the note is back on the shelf without a new row. If Obsidian doesn't confirm it, `RestockError::MaybeWritten` says the row may have been written. The seeded row 1 copies each restock cell from its top-level key, as archive's seed does. A trailing YAML comment on that key (`bag_weight_g: 340  # this bag`) isn't copied, in either operation's seed or in restock's prompt defaults, and a commented `date` still bounds the date.]*
+
+*[Deviation: restocking an archived note whose last row is still open, as a hand move into `archive/` leaves it, appends the new row and leaves the old row's `removed` blank. Pour doesn't know when that one ran out, so it writes no date and refuses nothing. It's the same blank `removed` above the last row that the seed produces.]*
+
 Restocking an option that's already on the shelf is allowed from the shelf screen, for buying the next bag before the last one runs out. It closes the open row with `removed = added` of the new row, then appends. No move.
+
+*[Deviation: an on-shelf note whose log has no open row, because its last row is closed or the table has no rows, gets the new row appended and nothing closed. An on-shelf note with no log gets the seed above, and row 1 is then closed with the new `added`, since that bag is the one on the shelf. It ends the same as a note whose one-row log was open. From the archive, the seeded row 1 keeps its blank `removed`.]*
+
+*[As built: when restock closes a row, it also sets `last_removed` to the new `added`.]*
 
 ### 6.3 Use once
 
@@ -221,7 +245,7 @@ New `Transport::move_note(from, to)`:
 
 - **Filesystem.** Fail if `to` exists, or if `from` is missing or isn't a regular file. Create the archive folder if it's missing. Then `std::fs::rename`, which is atomic on the same volume. Across volumes it fails, and Pour doesn't copy instead.
 - **API.** The same rename, under `VaultConfig::effective_base_path()`. The Local REST API has no move endpoint, and Pour sends no write for a move. *[Changed 2026-12-08: this was GET, PUT, compare and DELETE, which could leave two copies.]*
-- **Same-vault check.** In API mode, `base_path` might not be the vault Obsidian has open. So the move first GETs `from` and refuses unless the bytes match the file under `base_path`. It also refuses if Obsidian has closed since Pour started. `Transport::check_same_vault` runs the check alone. Archive should call it before its rewrite, or a wrong `base_path` would mark the note archived on every attempt and never move it. A wrong `base_path` usually gives `SourceMissing`, not `SameVaultCheckFailed`, because the check looks on disk before it asks Obsidian. Either one should stop the archive.
+- **Same-vault check.** In API mode, `base_path` might not be the vault Obsidian has open. So the move first GETs `from` and refuses unless the bytes match the file under `base_path`. It also refuses if Obsidian has closed since Pour started. `Transport::check_same_vault` runs the check alone. Archive should call it before its rewrite, or a wrong `base_path` would mark the note archived on every attempt and never move it. A wrong `base_path` usually gives `SourceMissing`, not `SameVaultCheckFailed`, because the check looks on disk before it asks Obsidian. Either one should stop the archive. *[As built: archive calls `Transport::check_move`, which runs this check and then the move's own disk checks, without moving.]*
 - **Module `base_path` roots.** These already write over the filesystem (`Transport::for_module`). No change.
 
 Wikilinks resolve by name, so moving doesn't break links and Pour doesn't rewrite any.
@@ -322,7 +346,7 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 ## 10. Edge cases
 
 - **Hand moves in Obsidian.** Moving a note into or out of `archive/` by hand works. Pour trusts the folder, and the shelf screen flags the stale `status` and the missing log entry.
-- **Same name in both folders.** From a hand copy or a sync conflict. The dropdown shows the on-shelf copy. Archive and restock refuse to act on that name and point at the shelf screen.
+- **Same name in both folders.** From a hand copy or a sync conflict. The dropdown shows the on-shelf copy. Archive and restock refuse to act on that name and point at the shelf screen. *[As built: the refusal says the name is in both folders and to keep one of the two notes. There's no shelf screen to point at yet.]*
 - **Empty shelf.** Archiving the last on-shelf option leaves an empty list. That is a valid answer, not a cue to serve the cache. Depends on #40.
 - **Offline / cache tier.** The cache stores the on-shelf listing only. Archive and restock need a live transport. With none, the keys show "vault unavailable".
 - **No `date` key.** Lazy seed leaves `added` blank.
@@ -348,7 +372,9 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 2. ~~`format = "date"` on `text` fields (TUI and server validation, `invalid_date` error code).~~ Done, on template `text` fields only (see §5).
 3. ~~`move_note` and `rewrite_note` on both transports, with tests for the mtime guard, the API move, and table edits on fixtures shaped like real bean notes.~~ Done, with the changes noted in §7. Nothing calls them yet.
 4. ~~Config schema for `[templates.<n>.archive]` and validation.~~ Done, with the deviations noted in §5. Nothing acts on the table yet.
-5. §6 operations, including the lazy seed. The archived-match check in autocreate (TUI and server).
+5. Split in two:
+   - 5a. ~~§6 operations, including the lazy seed.~~ Done in `src/shelf/`, with the changes noted in §6, and a config rule that the archive key names and `restock` fields are keys Pour can write and find again (§5). Nothing calls them yet.
+   - 5b. §6.4's bag-1 seed in autocreate (TUI and server), the archived-match check sharing one helper with the listing (§9), the server's `option_archived` warning, and the `config_version` question. The CHANGELOG entry for the archive table goes here, where the table first changes what Pour writes.
 6. Dropdown keys, the D7 prompt and the restock overlay.
 7. Shelf order (`archive.order`, the age hint, the `order` key), then `order = "recent"` and `recent_options.json`.
 8. Shelf screen.

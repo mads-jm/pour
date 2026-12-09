@@ -12,6 +12,7 @@ pub mod output;
 pub mod paths;
 pub mod priors;
 pub mod server;
+pub mod shelf;
 pub mod sound;
 pub mod transport;
 pub mod tui;

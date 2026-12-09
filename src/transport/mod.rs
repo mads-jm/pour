@@ -309,6 +309,19 @@ impl Transport {
         }
     }
 
+    /// Every check [`Transport::move_note`] makes before it renames, without
+    /// renaming: the same-vault check, a regular file at `from`, and nothing at
+    /// `to`. A caller that edits a note and then moves it asks this first, so a
+    /// move that would fail stops it before the edit.
+    ///
+    /// A file can still appear at `to` between this check and the move.
+    pub async fn check_move(&self, from: &str, to: &str) -> std::result::Result<(), MoveError> {
+        self.check_same_vault(from).await?;
+        match self {
+            Transport::Api(_, vault) | Transport::Fs(vault) => vault.check_move(from, to).map(drop),
+        }
+    }
+
     /// Check that the note Pour would move on disk is the one Obsidian has.
     ///
     /// Over the API, the bytes of `vault_path` under the configured `base_path`

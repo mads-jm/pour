@@ -59,6 +59,39 @@ pub fn apply_edits(content: &str, edits: &NoteEdits) -> Result<String> {
     Ok(text)
 }
 
+/// The rows of the first table under `heading`, found and checked by the rules
+/// the table edits use. Each cell is trimmed and read back to the value it was
+/// written from, so `\|` is `|` again. `None` when the note has no `heading`.
+///
+/// A table this returns can take any [`TableEdit`] but [`TableEdit::Seed`], and
+/// one it refuses, every edit refuses.
+pub fn read_table(
+    content: &str,
+    heading: &str,
+    columns: &[String],
+) -> Result<Option<Vec<Vec<String>>>> {
+    let log = TableEdits {
+        heading: heading.to_string(),
+        columns: columns.to_vec(),
+        edits: Vec::new(),
+    };
+    let body = Body::parse(content)?;
+    let Some(at) = body.find_heading(heading)? else {
+        return Ok(None);
+    };
+    let table = body.find_table(Some(at), &log)?;
+    let rows = table
+        .rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| unescape_cell(content[cell.clone()].trim()))
+                .collect()
+        })
+        .collect();
+    Ok(Some(rows))
+}
+
 fn apply_table_edit(text: &str, log: &TableEdits, edit: &TableEdit) -> Result<String> {
     let body = Body::parse(text)?;
     let heading = body.find_heading(&log.heading)?;
@@ -84,8 +117,9 @@ fn apply_table_edit(text: &str, log: &TableEdits, edit: &TableEdit) -> Result<St
                 .position(|c| c == column)
                 .with_context(|| format!("there is no {column:?} column"))?;
             let cell = table
-                .last_row_cells
-                .get(index)
+                .rows
+                .last()
+                .and_then(|row| row.get(index))
                 .with_context(|| format!("the table under {:?} has no rows", log.heading))?;
             Ok(format!(
                 "{} {} {}",
@@ -178,6 +212,30 @@ pub(crate) fn escape_cell(value: &str) -> String {
     out
 }
 
+/// A cell's text as [`escape_cell`] was given it. Inside a cell every `|` has
+/// an odd run of backslashes before it, `2k + 1` of them for a value that had
+/// `k`, so the run is halved and the pipe kept.
+fn unescape_cell(cell: &str) -> String {
+    let mut out = String::with_capacity(cell.len());
+    let mut backslashes = 0;
+    for c in cell.chars() {
+        if c == '\\' {
+            backslashes += 1;
+            continue;
+        }
+        let kept = if c == '|' {
+            backslashes / 2
+        } else {
+            backslashes
+        };
+        out.push_str(&"\\".repeat(kept));
+        out.push(c);
+        backslashes = 0;
+    }
+    out.push_str(&"\\".repeat(backslashes));
+    out
+}
+
 /// A line of the note's body, as byte offsets into the whole note.
 struct Line<'a> {
     text: &'a str,
@@ -208,8 +266,8 @@ struct Table {
     header: usize,
     /// The last row, or the delimiter row of a table that has none.
     last_line: usize,
-    /// Byte ranges into the note, between the pipes. Empty with no rows.
-    last_row_cells: Vec<Range<usize>>,
+    /// Each row's cells, as byte ranges into the note between the pipes.
+    rows: Vec<Vec<Range<usize>>>,
 }
 
 impl<'a> Body<'a> {
@@ -300,7 +358,7 @@ impl<'a> Body<'a> {
         let mut table = Table {
             header,
             last_line: header + 1,
-            last_row_cells: Vec::new(),
+            rows: Vec::new(),
         };
         for (i, line) in self.lines.iter().enumerate().skip(header) {
             // What ends a table in Markdown, short of the end of the note.
@@ -324,10 +382,12 @@ impl<'a> Body<'a> {
             );
             if i > header + 1 {
                 table.last_line = i;
-                table.last_row_cells = cells
-                    .into_iter()
-                    .map(|r| line.start + r.start..line.start + r.end)
-                    .collect();
+                table.rows.push(
+                    cells
+                        .into_iter()
+                        .map(|r| line.start + r.start..line.start + r.end)
+                        .collect(),
+                );
             }
         }
         Ok(table)
