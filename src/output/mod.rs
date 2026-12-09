@@ -99,7 +99,7 @@ pub async fn write_create(
         content.push('\n');
     }
 
-    let mut vault_path = template::render_path(&module.path, field_values, date_format, now);
+    let mut vault_path = template::render_path(&module.path, field_values, date_format, now)?;
 
     // If the resolved path has no file extension, treat it as a directory
     // and auto-generate a timestamped filename for uniqueness.
@@ -153,7 +153,7 @@ pub async fn write_append(
             callout_overrides,
             callout_titles,
             now,
-        ),
+        )?,
         None => {
             // Fallback: join all body-target fields with newlines.
             let (_, _, body_parts) = partition_fields(
@@ -167,7 +167,7 @@ pub async fn write_append(
         }
     };
 
-    let vault_path = template::render_path(&module.path, field_values, date_format, now);
+    let vault_path = template::render_path(&module.path, field_values, date_format, now)?;
     transport
         .append_under_heading(
             &vault_path,

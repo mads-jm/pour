@@ -40,7 +40,9 @@
 //! its parent and descends into every child folder the token could have
 //! produced ([`super::folder`]). Notes are read only from folders at the full
 //! depth of the template, so `Coffee/2026/old/x.md` stays out, as a subfolder
-//! of a flat folder always has.
+//! of a flat folder always has. A folder or note whose name starts with `.`
+//! (`.trash/`, `.draft.md`) is never read, on either transport
+//! ([`pick_entries`]).
 //!
 //! Every level is walked Z to A by name, re-sorted here rather than trusting
 //! either transport's listing order, so both transports build the same corpus
@@ -53,7 +55,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::data::frontmatter_read::{Frontmatter, FrontmatterValue, parse_frontmatter};
-use crate::transport::{Transport, TransportReadError};
+use crate::transport::{Transport, TransportReadError, VaultEntry};
 
 use super::folder::{FolderTemplate, Segment};
 use super::jsonlogic::build_predicate;
@@ -68,12 +70,17 @@ const MAX_CORPUS: usize = 500;
 /// Fetch the module's prior captures from every vault folder the folder
 /// template `module_dir` (the folder part of the module's `path`, tokens and
 /// all) could have produced. See the module docs for the walk and its order.
+/// `date_format` is `[vault].date_format`, which shapes a `{{date}}` folder.
 ///
 /// Returns an empty vec (never an error) when no folder exists or the
 /// transport is unavailable — the panel then shows its empty state rather than
 /// surfacing an error mid-capture. A folder that fails to list is skipped.
-pub async fn fetch_corpus(transport: &Transport, module_dir: &str) -> Vec<Capture> {
-    let segments = FolderTemplate::parse(module_dir).segments;
+pub async fn fetch_corpus(
+    transport: &Transport,
+    module_dir: &str,
+    date_format: Option<&str>,
+) -> Vec<Capture> {
+    let segments = FolderTemplate::parse(module_dir, date_format).segments;
     let mut captures = Vec::new();
 
     // Depth-first: (folder, index of the next segment). Children are pushed
@@ -88,31 +95,53 @@ pub async fn fetch_corpus(transport: &Transport, module_dir: &str) -> Vec<Captur
             depth += 1;
         }
 
-        let Ok(mut entries) = transport.list_directory_entries(&folder).await else {
+        let Ok(entries) = transport.list_directory_entries(&folder).await else {
             continue;
         };
-        entries.sort_by(|a, b| b.name.cmp(&a.name));
+        let segment = segments.get(depth);
+        let picked = pick_entries(&entries, segment);
 
-        let Some(segment) = segments.get(depth) else {
-            for entry in entries.iter().filter(|e| !e.is_dir) {
+        if segment.is_none() {
+            for name in picked {
                 if captures.len() >= MAX_CORPUS {
                     break;
                 }
-                let vault_path = join_vault_path(&folder, &entry.name);
+                let vault_path = join_vault_path(&folder, name);
                 if let Some(cap) = fetch_one(transport, &vault_path).await {
                     captures.push(cap);
                 }
             }
             continue;
-        };
-        for entry in entries.iter().rev() {
-            if entry.is_dir && segment.matches(&entry.name) {
-                stack.push((join_folder(&folder, &entry.name), depth + 1));
-            }
+        }
+        for name in picked.into_iter().rev() {
+            stack.push((join_folder(&folder, name), depth + 1));
         }
     }
 
     captures
+}
+
+/// What the corpus walk takes from one folder's listing, Z to A by name.
+///
+/// With `segment` as `None` the folder sits at the template's full depth, and
+/// the walk takes its notes. Otherwise it takes the child folders `segment`
+/// could have produced. A name starting with `.` is never taken: `.trash/`
+/// and `.obsidian/` hold no captures, and a `.draft.md` is hidden from
+/// Obsidian. The filesystem listing already skips such names, but the API
+/// listing keeps them for autocreate's existing-note check, so the skip
+/// lives here to cover both transports.
+pub fn pick_entries<'a>(entries: &'a [VaultEntry], segment: Option<&Segment>) -> Vec<&'a str> {
+    let mut names: Vec<&str> = entries
+        .iter()
+        .filter(|e| !e.name.starts_with('.'))
+        .filter(|e| match segment {
+            None => !e.is_dir,
+            Some(segment) => e.is_dir && segment.matches(&e.name),
+        })
+        .map(|e| e.name.as_str())
+        .collect();
+    names.sort_by(|a, b| b.cmp(a));
+    names
 }
 
 /// Fetch a single capture. On the API path this uses note+json (Obsidian parses

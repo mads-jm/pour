@@ -41,18 +41,20 @@ pub use resolver::{
 /// ([`PriorsPlan::has_panel`]), and nothing is read.
 ///
 /// This is the single entry point the TUI calls at form-open and when a
-/// `match_on` or gate field changes.
+/// `match_on` or gate field changes. `date_format` is `[vault].date_format`,
+/// which shapes a `{{date}}` folder in the module's `path`.
 pub async fn resolve_panel(
     transport: &Transport,
     module: &ModuleConfig,
     form_values: &HashMap<String, String>,
+    date_format: Option<&str>,
 ) -> Option<ResolvedPanel> {
     if !PriorsPlan::has_panel(module) {
         return None;
     }
     let plan = PriorsPlan::build(module);
     let module_dir = module_directory(&module.path);
-    let corpus = search::fetch_corpus(transport, &module_dir).await;
+    let corpus = search::fetch_corpus(transport, &module_dir, date_format).await;
     Some(resolve(
         &plan,
         &corpus,

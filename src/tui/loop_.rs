@@ -1651,7 +1651,8 @@ pub async fn resolve_priors(app: &mut App, module_key: &str) {
     // filesystem, the same transport its writes use (see `handle_submit`).
     let module_transport = crate::transport::Transport::for_module(&module);
     let transport = module_transport.as_ref().unwrap_or(&app.transport);
-    let panel = crate::priors::resolve_panel(transport, &module, &match_values).await;
+    let date_fmt = app.config.vault.date_format.as_deref();
+    let panel = crate::priors::resolve_panel(transport, &module, &match_values, date_fmt).await;
 
     if let Some(ref mut fs) = app.form_state {
         fs.priors_panel = panel;
@@ -1707,12 +1708,14 @@ pub async fn fetch_current_values(app: &mut App, module_key: &str) {
         Some(fs) => fs.field_values.clone(),
         None => return,
     };
-    let vault_path = crate::output::template::render_path(
+    let Ok(vault_path) = crate::output::template::render_path(
         &module.path,
         &field_values,
         date_fmt,
         chrono::Local::now(),
-    );
+    ) else {
+        return;
+    };
 
     let module_transport = crate::transport::Transport::for_module(module);
     let transport = module_transport.as_ref().unwrap_or(&app.transport);

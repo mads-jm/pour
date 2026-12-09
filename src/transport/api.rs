@@ -245,59 +245,13 @@ impl ApiClient {
 
     /// List directory entries with type information.
     ///
-    /// Sends a GET to `/vault/{vault_dir_path}/`. Entries ending in `/` are
-    /// treated as directories. Returns entries sorted directories-first, then
-    /// alphabetically within each group. File names are returned without their
-    /// `.md` extension; non-`.md` files are excluded.
+    /// Sends a GET to `/vault/{vault_dir_path}/` and shapes the listing with
+    /// [`entries_from_listing`].
     pub async fn list_directory_entries(&self, vault_dir_path: &str) -> Result<Vec<VaultEntry>> {
         let listing = self.fetch_directory_listing(vault_dir_path).await?;
-
-        let mut entries: Vec<VaultEntry> = listing
-            .files
-            .into_iter()
-            .filter_map(|entry| {
-                let raw = entry.into_path();
-                if raw.ends_with('/') {
-                    // Directory: strip trailing slash, use bare name component
-                    let name = raw
-                        .trim_end_matches('/')
-                        .rsplit('/')
-                        .next()
-                        .unwrap_or(&raw)
-                        .to_string();
-                    if name.is_empty() {
-                        return None;
-                    }
-                    Some(VaultEntry { name, is_dir: true })
-                } else {
-                    // File: only include .md files, strip extension
-                    let stem = if let Some(s) = raw.rsplit('/').next() {
-                        s
-                    } else {
-                        &raw
-                    };
-                    if !stem.ends_with(".md") {
-                        return None;
-                    }
-                    let name = stem.strip_suffix(".md").unwrap_or(stem).to_string();
-                    if name.is_empty() {
-                        return None;
-                    }
-                    Some(VaultEntry {
-                        name,
-                        is_dir: false,
-                    })
-                }
-            })
-            .collect();
-
-        entries.sort_by(|a, b| match (a.is_dir, b.is_dir) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => a.name.cmp(&b.name),
-        });
-
-        Ok(entries)
+        Ok(entries_from_listing(
+            listing.files.into_iter().map(DirectoryEntry::into_path),
+        ))
     }
 
     /// Shared helper: fetch and deserialise a directory listing from the API.
@@ -523,6 +477,47 @@ impl ApiClient {
 
         Ok(())
     }
+}
+
+/// Shape a raw `GET /vault/{dir}/` listing into [`VaultEntry`]s, the same
+/// shape the filesystem listing returns.
+///
+/// Entries ending in `/` are directories. Files keep only `.md` notes, named
+/// without the extension. Entries come back directories first, then by name
+/// within each group.
+///
+/// Dot-named entries (`.obsidian/`, `.draft.md`) are kept. Autocreate checks a
+/// value against this list before it creates a note, and over the API
+/// `create_file` is a PUT that replaces whatever is there, so dropping
+/// `.draft` here would let a submit of `.draft` overwrite `.draft.md`. The
+/// priors walk skips dot names itself (`priors::search::pick_entries`).
+pub fn entries_from_listing(raw_paths: impl IntoIterator<Item = String>) -> Vec<VaultEntry> {
+    let mut entries: Vec<VaultEntry> = raw_paths
+        .into_iter()
+        .filter_map(|raw| {
+            let (name, is_dir) = if raw.ends_with('/') {
+                // Directory: strip trailing slash, use bare name component
+                let name = raw.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+                (name.to_string(), true)
+            } else {
+                // File: only include .md files, strip extension
+                let stem = raw.rsplit('/').next().unwrap_or(&raw);
+                (stem.strip_suffix(".md")?.to_string(), false)
+            };
+            if name.is_empty() {
+                return None;
+            }
+            Some(VaultEntry { name, is_dir })
+        })
+        .collect();
+
+    entries.sort_by(|a, b| match (a.is_dir, b.is_dir) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.name.cmp(&b.name),
+    });
+
+    entries
 }
 
 /// Percent-encode a vault path for use in a URL.

@@ -187,7 +187,7 @@ pub async fn write_update(
         bail!("write_update called on a non-update module");
     }
 
-    let vault_path = template::render_path(&module.path, field_values, date_format, now);
+    let vault_path = template::render_path(&module.path, field_values, date_format, now)?;
     let fallback = FsWriter::new(PathBuf::from(fallback_root));
 
     let content = read_note(transport, &fallback, &vault_path).await?;

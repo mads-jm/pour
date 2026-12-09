@@ -156,7 +156,7 @@ async fn fs_scan_reads_corpus_frontmatter() {
     .unwrap();
 
     let transport = Transport::Fs(FsWriter::new(PathBuf::from(dir.path())));
-    let corpus = fetch_corpus(&transport, "Coffee").await;
+    let corpus = fetch_corpus(&transport, "Coffee", None).await;
 
     assert_eq!(corpus.len(), 2);
     // Frontmatter parsed into the shared Capture shape.
@@ -189,7 +189,7 @@ async fn fs_scan_feeds_resolver_end_to_end() {
     .unwrap();
 
     let transport = Transport::Fs(FsWriter::new(PathBuf::from(dir.path())));
-    let corpus = fetch_corpus(&transport, "Coffee").await;
+    let corpus = fetch_corpus(&transport, "Coffee", None).await;
 
     let module = coffee_module();
     let plan = PriorsPlan::build(&module);
@@ -274,7 +274,7 @@ prompt = "Bean"
     form.insert("brew_method".to_string(), "Espresso".to_string());
     form.insert("brewer".to_string(), "V60".to_string());
 
-    let panel = resolve_panel(&transport, &module, &form)
+    let panel = resolve_panel(&transport, &module, &form, None)
         .await
         .expect("a [priors] block turns the panel on");
     assert_eq!(panel.columns.len(), 2);
@@ -523,7 +523,7 @@ fn fs_over(vault: &std::path::Path) -> Transport {
 /// The corpus for a module `path`, as vault-relative note paths in scan order.
 async fn corpus_paths(vault: &std::path::Path, module_path: &str) -> Vec<String> {
     let folder = pour::priors::module_directory(module_path);
-    fetch_corpus(&fs_over(vault), &folder)
+    fetch_corpus(&fs_over(vault), &folder, None)
         .await
         .into_iter()
         .map(|c| c.path)
@@ -594,7 +594,7 @@ prompt = "Name"
     for category in ["", "grinder"] {
         let mut form = HashMap::new();
         form.insert("category".to_string(), category.to_string());
-        let panel = pour::priors::resolve_panel(&transport, &module, &form)
+        let panel = pour::priors::resolve_panel(&transport, &module, &form, None)
             .await
             .expect("create module with frontmatter fields");
         let mut paths: Vec<&str> = panel.columns.iter().map(|c| c.path.as_str()).collect();
@@ -631,6 +631,41 @@ async fn folders_a_token_cannot_produce_stay_out_of_the_corpus() {
 
     let paths = corpus_paths(vault.path(), "Coffee/%Y/%Y-%m-%d-{{bean}}.md").await;
     assert_eq!(paths, vec!["Coffee/2026/2026-12-01-Onyx.md"]);
+}
+
+/// The walk never takes a dot-named folder or note, even where the folder's
+/// token would match the name. The filesystem listing already drops dot
+/// names, so this drives `pick_entries` with the listing the API returns,
+/// which keeps them for autocreate's existing-note check (#57).
+#[test]
+fn the_walk_skips_dot_named_folders_and_notes() {
+    use pour::priors::folder::FolderTemplate;
+    use pour::priors::search::pick_entries;
+    use pour::transport::VaultEntry;
+
+    let entry = |name: &str, is_dir: bool| VaultEntry {
+        name: name.to_string(),
+        is_dir,
+    };
+    let listing = vec![
+        entry(".obsidian", true),
+        entry(".trash", true),
+        entry("grinder", true),
+        entry("kettle", true),
+        entry(".draft", false),
+        entry("Comandante", false),
+        entry("Fellow", false),
+    ];
+
+    // `{{category}}` matches any name, `.trash` included, so only the dot
+    // skip keeps the hidden folders out.
+    let template = FolderTemplate::parse("Brewers/{{category}}", None);
+    let category = template.segments.last();
+    assert!(category.is_some_and(|s| s.matches(".trash")));
+    assert_eq!(pick_entries(&listing, category), vec!["kettle", "grinder"]);
+
+    // At full depth the walk reads notes, and `.draft` stays out.
+    assert_eq!(pick_entries(&listing, None), vec!["Fellow", "Comandante"]);
 }
 
 /// The 500-note cap counts across every matched folder, not per folder.
@@ -710,7 +745,7 @@ prompt = "Title"
 "#;
     let module = Config::from_toml(toml).unwrap().modules["note"].clone();
 
-    let panel = pour::priors::resolve_panel(&fs_over(vault.path()), &module, &HashMap::new())
+    let panel = pour::priors::resolve_panel(&fs_over(vault.path()), &module, &HashMap::new(), None)
         .await
         .unwrap();
     let paths: Vec<&str> = panel.columns.iter().map(|c| c.path.as_str()).collect();

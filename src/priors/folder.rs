@@ -13,12 +13,29 @@
 //! - A name specifier (`%b`, `%A`, `%p`, ...) accepts one or more letters.
 //! - A composite specifier (`%F`, `%D`, `%T`, ...) is read as the specifiers
 //!   it stands for, so `%D` (`%m/%d/%y`) spans three folder levels.
-//! - Any other specifier (`%Z`, `%s`, `%f`, ...) and every `{{...}}` token
-//!   accepts any text. A `{{field}}` matches every value the field could
-//!   hold, whatever the form currently holds.
+//! - `{{date}}` is read as `[vault].date_format` (default `%Y%m%d`), so
+//!   `Journal/{{date}}` accepts `20261209` but not `archive`, and a `/` in
+//!   the format spans folder levels as it does at write time. `{{time}}` is
+//!   read as `%H:%M`.
+//! - Any other specifier (`%Z`, `%s`, `%f`, `%:z`, ...) and every other
+//!   `{{...}}` token accepts any text. A `{{field}}` matches every value the
+//!   field could hold, whatever the form currently holds.
 //!
-//! `%` follows the write-time rule in `output::template`: a `%` that does not
-//! start a specifier chrono knows stays a literal `%`, and `%%` is one `%`.
+//! `%` follows the write-time rule in `output::template`, through the same
+//! table ([`specifier_len`]): a `%` that does not start a specifier in it
+//! stays a literal `%`, and `%%` is one `%`. The date format is the one
+//! exception. The writer hands it to chrono without the escape pass, so
+//! inside `{{date}}` the chrono specifiers outside the table (`%j`, `%q`,
+//! `%-d`, `%_d`, `%0d`) expand too.
+
+use crate::output::template::specifier_len;
+
+/// `{{date}}`'s format when `[vault].date_format` is unset. Matches the
+/// writer's default in `output::template::render_path`.
+const DEFAULT_DATE_FORMAT: &str = "%Y%m%d";
+
+/// What `{{time}}` renders to at write time.
+const TIME_FORMAT: &str = "%H:%M";
 
 /// One matching unit of a folder segment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +46,8 @@ enum Piece {
     Digit,
     /// One ASCII digit or a space (chrono's space padding).
     PadDigit,
+    /// One ASCII digit or nothing (chrono's `%-d`, which drops the padding).
+    OptDigit,
     /// One or more ASCII letters.
     Letters,
     /// Any run of characters, empty included.
@@ -72,9 +91,12 @@ pub struct FolderTemplate {
 impl FolderTemplate {
     /// Parse the folder part of a module `path` (no filename). Empty segments
     /// (`a//b`, a leading `/`) are dropped, as a path join would drop them.
-    pub fn parse(folder: &str) -> FolderTemplate {
+    ///
+    /// `date_format` is `[vault].date_format`, which shapes `{{date}}`.
+    pub fn parse(folder: &str, date_format: Option<&str>) -> FolderTemplate {
         let mut pieces = Vec::new();
-        tokenize(folder, &mut pieces);
+        let date_format = date_format.unwrap_or(DEFAULT_DATE_FORMAT);
+        tokenize(folder, date_format, Dialect::Path, &mut pieces);
 
         let segments = pieces
             .split(|p| *p == Piece::Sep)
@@ -112,9 +134,9 @@ enum Spec {
     Any,
 }
 
-/// The specifiers `output::template::escape_nonspecifier_percent` lets
-/// through to chrono, mapped to what they render. `None` means the `%` is a
-/// literal at write time. `%%` is handled by the caller.
+/// What a single-character specifier renders to. [`specifier_len`] decides
+/// whether `%c` is a specifier at all; this only gives its shape. `%%` is
+/// handled by the caller.
 fn spec(c: char) -> Option<Spec> {
     Some(match c {
         'Y' | 'G' => Spec::Digits(4),
@@ -134,8 +156,55 @@ fn spec(c: char) -> Option<Spec> {
     })
 }
 
+/// Which rule decides what a `%` starts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dialect {
+    /// A module `path`: only [`specifier_len`]'s table, as the escape pass
+    /// reads it at write time.
+    Path,
+    /// `[vault].date_format`, which the writer gives chrono unescaped, so
+    /// every specifier chrono formats counts.
+    Chrono,
+}
+
+/// The single-character specifiers chrono formats that the escape pass
+/// leaves literal. Only [`Dialect::Chrono`] reads them.
+fn chrono_only_spec(c: char) -> Option<Spec> {
+    match c {
+        'j' => Some(Spec::Digits(3)),
+        'q' => Some(Spec::Digits(1)),
+        _ => None,
+    }
+}
+
+/// Push the pieces `spec` renders to, with chrono's padding modifier `pad`
+/// (`-` none, `_` spaces, `0` zeros) applied to a numeric spec.
+fn push_spec(
+    spec: Spec,
+    pad: Option<char>,
+    date_format: &str,
+    dialect: Dialect,
+    out: &mut Vec<Piece>,
+) {
+    match (spec, pad) {
+        (Spec::Digits(k) | Spec::Padded(k), Some('-')) => {
+            out.push(Piece::Digit);
+            out.extend(std::iter::repeat_n(Piece::OptDigit, k - 1));
+        }
+        (Spec::Digits(k) | Spec::Padded(k), Some('_')) | (Spec::Padded(k), None) => {
+            out.extend(std::iter::repeat_n(Piece::PadDigit, k));
+        }
+        (Spec::Digits(k) | Spec::Padded(k), _) => {
+            out.extend(std::iter::repeat_n(Piece::Digit, k));
+        }
+        (Spec::Letters, _) => out.push(Piece::Letters),
+        (Spec::Composite(seq), _) => tokenize(seq, date_format, dialect, out),
+        (Spec::Any, _) => out.push(Piece::Any),
+    }
+}
+
 /// Turn a folder template into pieces, `/` included as [`Piece::Sep`].
-fn tokenize(template: &str, out: &mut Vec<Piece>) {
+fn tokenize(template: &str, date_format: &str, dialect: Dialect, out: &mut Vec<Piece>) {
     let chars: Vec<char> = template.chars().collect();
     let mut i = 0;
     while i < chars.len() {
@@ -150,7 +219,18 @@ fn tokenize(template: &str, out: &mut Vec<Piece>) {
         if c == '{' && chars.get(i + 1) == Some(&'{') {
             let rest: String = chars[i + 2..].iter().collect();
             if let Some(end) = rest.find("}}") {
-                out.push(Piece::Any);
+                // Inside the date format, a `{{...}}` is whatever the later
+                // substitution passes make of it, so it matches anything.
+                // That also keeps `{{date}}` from expanding into itself.
+                match (dialect, &rest[..end]) {
+                    (Dialect::Path, "date") => {
+                        tokenize(date_format, date_format, Dialect::Chrono, out)
+                    }
+                    (Dialect::Path, "time") => {
+                        tokenize(TIME_FORMAT, date_format, Dialect::Chrono, out)
+                    }
+                    _ => out.push(Piece::Any),
+                }
                 i += 2 + rest[..end].chars().count() + 2;
                 continue;
             }
@@ -162,49 +242,48 @@ fn tokenize(template: &str, out: &mut Vec<Piece>) {
             continue;
         }
 
-        match chars.get(i + 1).copied() {
-            Some('%') => {
+        let rest: String = chars[i..].iter().collect();
+        let next = chars.get(i + 1).copied();
+        match (specifier_len(&rest), next) {
+            (Some(2), Some('%')) => {
                 out.push(Piece::Lit('%'));
                 i += 2;
             }
-            // `%:z`, `%#z`, `%.3f`, `%3f`: a modifier run ending at the
-            // specifier letter. Only the time-zone and fraction specifiers
-            // take one, so the whole run matches anything.
-            Some(':' | '#' | '.' | '3' | '6' | '9') => {
-                out.push(Piece::Any);
+            (Some(2), Some(n)) => {
+                // A specifier added to the table before `spec` learns its
+                // shape matches anything, never a literal `%`.
+                push_spec(
+                    spec(n).unwrap_or(Spec::Any),
+                    None,
+                    date_format,
+                    dialect,
+                    out,
+                );
                 i += 2;
-                while i < chars.len() && !chars[i].is_ascii_alphabetic() {
-                    i += 1;
-                }
-                i += 1;
             }
-            Some(n) => match spec(n) {
-                Some(Spec::Digits(k)) => {
-                    out.extend(std::iter::repeat_n(Piece::Digit, k));
-                    i += 2;
+            // `%:z`, `%.3f`, `%3f`: the time-zone and fraction specifiers,
+            // which match anything.
+            (Some(len), _) => {
+                out.push(Piece::Any);
+                i += len;
+            }
+            (None, _) if dialect == Dialect::Chrono => {
+                let (pad, letter, len) = match (next, chars.get(i + 2).copied()) {
+                    (Some(p @ ('-' | '_' | '0')), Some(l)) => (Some(p), Some(l), 3),
+                    (l, _) => (None, l, 2),
+                };
+                match letter.and_then(|l| spec(l).or_else(|| chrono_only_spec(l))) {
+                    Some(shape) => {
+                        push_spec(shape, pad, date_format, dialect, out);
+                        i += len;
+                    }
+                    None => {
+                        out.push(Piece::Lit('%'));
+                        i += 1;
+                    }
                 }
-                Some(Spec::Padded(k)) => {
-                    out.extend(std::iter::repeat_n(Piece::PadDigit, k));
-                    i += 2;
-                }
-                Some(Spec::Letters) => {
-                    out.push(Piece::Letters);
-                    i += 2;
-                }
-                Some(Spec::Composite(seq)) => {
-                    tokenize(seq, out);
-                    i += 2;
-                }
-                Some(Spec::Any) => {
-                    out.push(Piece::Any);
-                    i += 2;
-                }
-                None => {
-                    out.push(Piece::Lit('%'));
-                    i += 1;
-                }
-            },
-            None => {
+            }
+            (None, _) => {
                 out.push(Piece::Lit('%'));
                 i += 1;
             }
@@ -224,6 +303,7 @@ fn match_pieces(pieces: &[Piece], s: &[char]) -> bool {
         Piece::Lit(lit) => s.first() == Some(lit) && match_pieces(rest, &s[1..]),
         Piece::Digit => one(|c| c.is_ascii_digit()),
         Piece::PadDigit => one(|c| c.is_ascii_digit() || c == ' '),
+        Piece::OptDigit => one(|c| c.is_ascii_digit()) || match_pieces(rest, s),
         Piece::Letters => {
             let run = s.iter().take_while(|c| c.is_ascii_alphabetic()).count();
             (1..=run).any(|k| match_pieces(rest, &s[k..]))
