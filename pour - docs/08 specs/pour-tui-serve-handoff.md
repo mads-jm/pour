@@ -52,7 +52,7 @@ print_banner(...)          ← QR + URL + token, shared with `pour serve`
 bind probe (port-in-use?)  ← fail fast with clear msg if conflict
 run_with_shutdown(ctrl_c)  ← graceful axum shutdown on SIGINT
   ↓ user hits Ctrl+C
-graceful drain (5s budget) ← bounded; force-exit task on timeout
+graceful drain (5s budget) ← bounded; open connections aborted on timeout (#55)
 *terminal = ratatui::init()
 terminal.clear()
   ↓
@@ -121,6 +121,8 @@ match tokio::time::timeout(Duration::from_secs(5), server_fut).await {
 The TUI handoff applies this wrapping; the `pour serve` CLI path keeps blocking indefinitely on Ctrl+C (current behavior).
 
 *[Deviation (bug, fixed in v1.2.0): this wrapping bounds the whole server run, not only the drain. `tokio::time::timeout` starts its 5 s clock when it is called, and through v1.1.0 the `Action::Serve` arm in `src/tui/loop_.rs` called it on the full `run_with_shutdown` future before the server had served anything. So the handoff server stopped about 5 s after it started, with no Ctrl+C, and the dashboard showed "server did not drain within 5s; forced exit." Reproduced 2026-10-02 by driving the TUI in a pty: port 8421 was listening at 4 s and closed at 5 s (#33). The snippet above has the same shape. Since v1.2.0 the arm calls `server::run_until_signal`, which starts the 5 s clock (`HANDOFF_DRAIN_LIMIT`) when the shutdown signal fires. The server runs until Ctrl+C, and the limit bounds only the drain.]*
+
+*[Deviation (bug, fixed in v1.2.0, #55): on a timeout the server future was dropped, and nothing else happened. axum runs each connection in a task it spawned itself, and dropping its serve future doesn't cancel those tasks. So a request still open at the limit kept running inside the TUI process and could write a note after the dashboard said "forced exit". The phone saw the request fail and resent it to the next server, which had never seen its idempotency key, and the vault got a second note. Since v1.2.0 the server runs its own accept loop (`src/server/connections.rs`) and keeps the connection tasks in a `JoinSet`. At the limit, `run_until_signal` aborts them and waits until each has stopped before it returns, so no handler from that server runs after the warning. An aborted task stops only when it next yields to the runtime, so a handler that is in the middle of a synchronous filesystem write finishes it first. The warning now reads "serve: a request was still open after the 5s drain limit, so it was stopped. A capture sent just before that may already be saved." The second sentence covers a write that finished before the cut: its 201 never reached the phone, and the phone resends it (#60).]*
 
 ### Banner Extraction
 
@@ -211,7 +213,7 @@ The existing panic hook (`main.rs:251–255`) calls `ratatui::restore()`, which 
 
 | Risk | Mitigation |
 |---|---|
-| Server task hangs in graceful shutdown | 5s timeout, then drop the future. Connection drop is acceptable for transient mode. |
+| Server task hangs in graceful shutdown | 5s timeout, then drop the future. Connection drop is acceptable for transient mode. *[v1.2.0, #55: dropping the future left the connection tasks running. They are now aborted at the limit, and the handoff waits for them to stop. A capture whose write finished just before the cut may already be saved; the warning says so.]* |
 | Port-in-use TOCTOU between probe and bind | Pass the probed listener directly into the server (eliminates the race). |
 | Terminal left in raw mode on panic during serve | Existing panic hook calls `ratatui::restore()`; serve runs in cooked mode so no extra hook needed. |
 | Ctrl+C in serve mode also kills the TUI process | Use `with_graceful_shutdown` instead of letting the default tokio signal handler propagate. The shutdown future awaits `ctrl_c()` and resolves; signal does not exit the process. |
