@@ -212,8 +212,10 @@ pub async fn run_loop(
                 //   5. `server::run_until_signal` with the oneshot receiver — the server
                 //      runs until Ctrl+C fires the signal task, which sends on the channel.
                 //   6. Bounded drain: the 5s `HANDOFF_DRAIN_LIMIT` starts when the signal
-                //      fires and covers only the drain; on timeout the server future is
-                //      dropped so we always return to the dashboard.
+                //      fires and covers only the drain. On timeout the open connections
+                //      are aborted, and `run_until_signal` waits until their handlers
+                //      have stopped, so nothing from this server writes after we return
+                //      to the dashboard (#55).
                 //   7. `ratatui::init()` + `terminal.clear()` — re-enter alt-screen.
                 //   8. Any problem (port conflict, bind error, server error, drain
                 //      timeout, Ctrl+C handler failure) is pushed to

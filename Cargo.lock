@@ -1509,6 +1509,7 @@ dependencies = [
  "cpal",
  "crossterm",
  "dirs",
+ "hyper-util",
  "local-ip-address",
  "open",
  "percent-encoding",
