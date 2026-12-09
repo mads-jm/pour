@@ -1,3 +1,4 @@
+mod connections; // accept loop with connection tasks the handoff can abort (#55)
 pub(crate) mod dto; // request/response types — not part of external Rust API
 pub mod handlers;
 pub mod idempotency;
@@ -23,6 +24,7 @@ use axum::middleware::Next;
 use axum::response::Response;
 use subtle::ConstantTimeEq;
 use tokio::sync::Mutex;
+use tokio::task::JoinSet;
 
 use crate::config::Config;
 use crate::data::presets::Presets;
@@ -226,12 +228,10 @@ pub fn init_logging() {
 
 /// Build and run the axum server, shutting down when `shutdown` resolves.
 ///
-/// The TUI handoff reaches this through [`run_until_signal`], whose shutdown
-/// future resolves when a oneshot fed by a spawned `ctrl_c()` task fires (or
-/// its sender is dropped), so Ctrl+C stops the server without exiting the
-/// process and the TUI can resume. The CLI `run` passes
-/// `std::future::pending()`, which never resolves: `pour serve` has no
-/// graceful shutdown, and SIGINT ends the process.
+/// The CLI `run` passes `std::future::pending()`, which never resolves:
+/// `pour serve` has no graceful shutdown, and SIGINT ends the process. The
+/// dashboard handoff uses [`run_until_signal`], which runs the same server
+/// but keeps hold of its connections so it can cut them off at a drain limit.
 pub async fn run_with_shutdown<F>(
     config: Config,
     transport: Transport,
@@ -242,6 +242,35 @@ pub async fn run_with_shutdown<F>(
 ) -> Result<()>
 where
     F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let mut connections = JoinSet::new();
+    serve_app(
+        config,
+        transport,
+        port,
+        token,
+        listener,
+        shutdown,
+        &mut connections,
+    )
+    .await
+}
+
+/// The body of [`run_with_shutdown`], with each connection's task spawned
+/// into `connections`. When `shutdown` resolves, the server stops accepting,
+/// waits for every connection to finish, and returns. If this future is
+/// dropped first, the connection tasks are left in `connections`.
+async fn serve_app<F>(
+    config: Config,
+    transport: Transport,
+    port: u16,
+    token: String,
+    listener: tokio::net::TcpListener,
+    shutdown: F,
+    connections: &mut JoinSet<()>,
+) -> Result<()>
+where
+    F: std::future::Future<Output = ()>,
 {
     init_logging();
 
@@ -276,9 +305,7 @@ where
     };
 
     let app = build_app(state);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await?;
+    connections::serve(listener, app, shutdown, connections).await;
     Ok(())
 }
 
@@ -305,7 +332,8 @@ pub async fn run(config: Config, transport: Transport, port: u16, token: String)
 }
 
 /// How long the dashboard handoff waits for open connections to drain after
-/// the shutdown signal fires, before it gives up and returns to the dashboard.
+/// the shutdown signal fires, before it stops them and returns to the
+/// dashboard.
 pub const HANDOFF_DRAIN_LIMIT: Duration = Duration::from_secs(5);
 
 /// What ended the server in [`run_until_signal`].
@@ -327,8 +355,9 @@ pub enum ServeEnd {
     Clean,
     /// The server returned an error.
     Error(anyhow::Error),
-    /// Connections were still open this long after the signal; the server
-    /// future was dropped.
+    /// Connections were still open this long after the signal, so they were
+    /// aborted. Every one of them had stopped before `run_until_signal`
+    /// returned; a write it had finished before the abort stays written.
     DrainTimedOut(Duration),
 }
 
@@ -353,9 +382,13 @@ impl HandoffOutcome {
             ServeEnd::Clean => {}
             ServeEnd::Error(e) => out.push(format!("serve: server error: {e}")),
             // `Duration`'s Debug form prints 5s as "5s", which keeps the
-            // production wording "within 5s".
+            // production wording "the 5s drain limit". The second sentence is
+            // there because a request whose write finished just before the
+            // abort never got its 201 to the phone, and the phone resends it
+            // (#60).
             ServeEnd::DrainTimedOut(limit) => out.push(format!(
-                "serve: server did not drain within {limit:?}; forced exit."
+                "serve: a request was still open after the {limit:?} drain limit, so it was \
+                 stopped. A capture sent just before that may already be saved."
             )),
         }
         out
@@ -369,10 +402,14 @@ impl HandoffOutcome {
 /// so the server runs for as long as the user leaves it (#33). `signal`
 /// resolves either when its sender sends (Ctrl+C) or when the sender is
 /// dropped; both start a graceful shutdown, and the outcome says which one it
-/// was. If connections are still open `drain_limit` after the signal, the
-/// server future is dropped and the outcome reports `DrainTimedOut`. The
-/// listener is already closed by then; axum runs each connection in its own
-/// spawned task, and those tasks are not cancelled by the drop.
+/// was. If connections are still open `drain_limit` after the signal, their
+/// tasks are aborted and the outcome reports `DrainTimedOut` (#55).
+///
+/// An aborted task stops only when it next yields to the runtime, so a handler
+/// in the middle of a synchronous filesystem write finishes that write first,
+/// along with any other synchronous work up to its next yield. This waits
+/// for every task to stop before it returns, so no handler from this server
+/// runs after it, and the return can come a little after `drain_limit`.
 pub async fn run_until_signal(
     config: Config,
     transport: Transport,
@@ -393,33 +430,56 @@ pub async fn run_until_signal(
         };
         let _ = fired_tx.send(trigger);
     };
-    let serve = run_with_shutdown(config, transport, port, token, listener, shutdown);
-    tokio::pin!(serve);
+    let mut connections = JoinSet::new();
 
     let end_of = |result: Result<()>| match result {
         Ok(()) => ServeEnd::Clean,
         Err(e) => ServeEnd::Error(e),
     };
 
-    tokio::select! {
-        result = &mut serve => {
-            // Either the server failed before any signal, or the signal fired
-            // and the drain finished before this select saw `fired_rx`. In the
-            // second case the trigger was sent before shutdown began, so it is
-            // already waiting in the channel.
-            let trigger = fired_rx.try_recv().unwrap_or(ShutdownTrigger::NotFired);
-            HandoffOutcome { trigger, end: end_of(result) }
+    // The block ends the server future's borrow of `connections`, so the
+    // tasks it leaves behind on a timeout can be aborted below.
+    let outcome = {
+        let serve = serve_app(
+            config,
+            transport,
+            port,
+            token,
+            listener,
+            shutdown,
+            &mut connections,
+        );
+        tokio::pin!(serve);
+
+        tokio::select! {
+            result = &mut serve => {
+                // Either the server failed before any signal, or the signal
+                // fired and the drain finished before this select saw
+                // `fired_rx`. In the second case the trigger was sent before
+                // shutdown began, so it is already waiting in the channel.
+                let trigger = fired_rx.try_recv().unwrap_or(ShutdownTrigger::NotFired);
+                HandoffOutcome { trigger, end: end_of(result) }
+            }
+            fired = &mut fired_rx => {
+                // A recv error means the shutdown future was dropped unsent.
+                // The server future owns it and is still alive here, so this
+                // should not happen; if it does, the wait below is bounded.
+                let trigger = fired.unwrap_or(ShutdownTrigger::NotFired);
+                let end = match tokio::time::timeout(drain_limit, &mut serve).await {
+                    Ok(result) => end_of(result),
+                    Err(_) => ServeEnd::DrainTimedOut(drain_limit),
+                };
+                HandoffOutcome { trigger, end }
+            }
         }
-        fired = &mut fired_rx => {
-            // A recv error means the shutdown future was dropped unsent. axum
-            // holds it in a spawned task it never aborts, so this should not
-            // happen; if it does, the wait below is still bounded.
-            let trigger = fired.unwrap_or(ShutdownTrigger::NotFired);
-            let end = match tokio::time::timeout(drain_limit, &mut serve).await {
-                Ok(result) => end_of(result),
-                Err(_) => ServeEnd::DrainTimedOut(drain_limit),
-            };
-            HandoffOutcome { trigger, end }
-        }
-    }
+    };
+
+    // After a clean drain the set is already empty. After a timeout it holds
+    // the connections still open. `join_next` resolves for an aborted task
+    // only once its future has been dropped, which on a multi-threaded
+    // runtime can be after `abort_all` returns, while another worker finishes
+    // a synchronous write.
+    connections.abort_all();
+    while connections.join_next().await.is_some() {}
+    outcome
 }
