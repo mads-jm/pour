@@ -421,7 +421,7 @@ async fn submit_create_mode_returns_201_with_expected_shape() {
 }
 
 #[tokio::test]
-async fn submit_create_mode_location_header_points_to_history() {
+async fn submit_create_mode_location_header_points_to_captures() {
     let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
@@ -442,9 +442,54 @@ async fn submit_create_mode_location_header_points_to_history() {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     assert!(
-        location.starts_with("/api/v1/history/"),
-        "Location header must start with /api/v1/history/: {location:?}"
+        location.starts_with("/api/v1/captures/"),
+        "Location header must start with /api/v1/captures/: {location:?}"
     );
+}
+
+/// The 201's `Location` must be a path the server actually serves (#38).
+/// Uses the production router (`build_app`), so the submit route and the
+/// captures route are wired exactly as `pour serve` wires them.
+#[tokio::test]
+async fn submit_location_header_resolves_to_the_capture() {
+    let _home = StateHome::new().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let base = fwd(tmp.path());
+    let state = make_state(create_config(&base), tmp.path());
+    let router = pour::server::build_app(state);
+
+    let req = json_request(
+        "coffee",
+        Some("test-token"),
+        json!({ "field_values": { "bean": "Kenya" } }),
+    );
+    let resp = router.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let location = resp
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .expect("201 must carry a Location header")
+        .to_string();
+    let history_id = body_json(resp.into_body()).await["history_id"]
+        .as_str()
+        .expect("history_id must be a string")
+        .to_string();
+
+    let get = Request::builder()
+        .method("GET")
+        .uri(&location)
+        .header("Authorization", "Bearer test-token")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let resp = router.oneshot(get).await.unwrap();
+    assert_eq!(
+        resp.status(),
+        StatusCode::OK,
+        "GET {location} must serve the capture"
+    );
+    let json = body_json(resp.into_body()).await;
+    assert_eq!(json["id"], history_id.as_str(), "capture body: {json}");
 }
 
 #[tokio::test]

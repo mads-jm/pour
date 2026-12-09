@@ -261,7 +261,7 @@ async fn submit_inner(
         warnings: ctx.warnings,
     };
 
-    let location = format!("/api/v1/history/{}", ctx.history_id);
+    let location = format!("/api/v1/captures/{}", ctx.history_id);
     let mut resp = (StatusCode::CREATED, Json(body)).into_response();
     if let Ok(loc) = HeaderValue::from_str(&location) {
         resp.headers_mut().insert(header::LOCATION, loc);

@@ -14,6 +14,7 @@ pub use static_assets::{
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use axum::extract::{Request, State};
@@ -225,10 +226,12 @@ pub fn init_logging() {
 
 /// Build and run the axum server, shutting down when `shutdown` resolves.
 ///
-/// The TUI handoff calls this with a `tokio::signal::ctrl_c()` future so that
-/// Ctrl+C stops the server but does not exit the process — allowing the TUI to
-/// resume. The CLI `run` delegates here with the same signal, but lets the
-/// process exit naturally after `run` returns.
+/// The TUI handoff reaches this through [`run_until_signal`], whose shutdown
+/// future resolves when a oneshot fed by a spawned `ctrl_c()` task fires (or
+/// its sender is dropped), so Ctrl+C stops the server without exiting the
+/// process and the TUI can resume. The CLI `run` passes
+/// `std::future::pending()`, which never resolves: `pour serve` has no
+/// graceful shutdown, and SIGINT ends the process.
 pub async fn run_with_shutdown<F>(
     config: Config,
     transport: Transport,
@@ -299,4 +302,124 @@ pub async fn run(config: Config, transport: Transport, port: u16, token: String)
         std::future::pending(),
     )
     .await
+}
+
+/// How long the dashboard handoff waits for open connections to drain after
+/// the shutdown signal fires, before it gives up and returns to the dashboard.
+pub const HANDOFF_DRAIN_LIMIT: Duration = Duration::from_secs(5);
+
+/// What ended the server in [`run_until_signal`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShutdownTrigger {
+    /// The signal sender sent: the user pressed Ctrl+C.
+    Signal,
+    /// The signal sender was dropped without sending. The TUI's signal task
+    /// does this when the Ctrl+C handler fails to install.
+    SenderDropped,
+    /// The server ended before any signal, which only happens on a server error.
+    NotFired,
+}
+
+/// How the server future finished in [`run_until_signal`].
+#[derive(Debug)]
+pub enum ServeEnd {
+    /// The server stopped and every open connection drained.
+    Clean,
+    /// The server returned an error.
+    Error(anyhow::Error),
+    /// Connections were still open this long after the signal; the server
+    /// future was dropped.
+    DrainTimedOut(Duration),
+}
+
+/// Result of one dashboard handoff run.
+#[derive(Debug)]
+pub struct HandoffOutcome {
+    pub trigger: ShutdownTrigger,
+    pub end: ServeEnd,
+}
+
+impl HandoffOutcome {
+    /// Lines for `app.startup_warnings`. Empty for a clean Ctrl+C stop.
+    pub fn warnings(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.trigger == ShutdownTrigger::SenderDropped {
+            out.push(
+                "serve: the Ctrl+C handler could not be installed, so the server stopped."
+                    .to_string(),
+            );
+        }
+        match &self.end {
+            ServeEnd::Clean => {}
+            ServeEnd::Error(e) => out.push(format!("serve: server error: {e}")),
+            // `Duration`'s Debug form prints 5s as "5s", which keeps the
+            // production wording "within 5s".
+            ServeEnd::DrainTimedOut(limit) => out.push(format!(
+                "serve: server did not drain within {limit:?}; forced exit."
+            )),
+        }
+        out
+    }
+}
+
+/// Run the server for the dashboard `s` handoff until `signal` fires, then
+/// give open connections `drain_limit` to finish.
+///
+/// The drain clock starts when `signal` resolves, not when the server starts,
+/// so the server runs for as long as the user leaves it (#33). `signal`
+/// resolves either when its sender sends (Ctrl+C) or when the sender is
+/// dropped; both start a graceful shutdown, and the outcome says which one it
+/// was. If connections are still open `drain_limit` after the signal, the
+/// server future is dropped and the outcome reports `DrainTimedOut`. The
+/// listener is already closed by then; axum runs each connection in its own
+/// spawned task, and those tasks are not cancelled by the drop.
+pub async fn run_until_signal(
+    config: Config,
+    transport: Transport,
+    port: u16,
+    token: String,
+    listener: tokio::net::TcpListener,
+    signal: tokio::sync::oneshot::Receiver<()>,
+    drain_limit: Duration,
+) -> HandoffOutcome {
+    // The shutdown future reports which way `signal` resolved on `fired_tx`
+    // before it returns, so axum only begins its graceful shutdown after the
+    // report is sent.
+    let (fired_tx, mut fired_rx) = tokio::sync::oneshot::channel::<ShutdownTrigger>();
+    let shutdown = async move {
+        let trigger = match signal.await {
+            Ok(()) => ShutdownTrigger::Signal,
+            Err(_) => ShutdownTrigger::SenderDropped,
+        };
+        let _ = fired_tx.send(trigger);
+    };
+    let serve = run_with_shutdown(config, transport, port, token, listener, shutdown);
+    tokio::pin!(serve);
+
+    let end_of = |result: Result<()>| match result {
+        Ok(()) => ServeEnd::Clean,
+        Err(e) => ServeEnd::Error(e),
+    };
+
+    tokio::select! {
+        result = &mut serve => {
+            // Either the server failed before any signal, or the signal fired
+            // and the drain finished before this select saw `fired_rx`. In the
+            // second case the trigger was sent before shutdown began, so it is
+            // already waiting in the channel.
+            let trigger = fired_rx.try_recv().unwrap_or(ShutdownTrigger::NotFired);
+            HandoffOutcome { trigger, end: end_of(result) }
+        }
+        fired = &mut fired_rx => {
+            // A recv error means the shutdown future was dropped unsent. axum
+            // holds it in a spawned task it never aborts, so this should not
+            // happen; if it does, the wait below is still bounded.
+            let trigger = fired.unwrap_or(ShutdownTrigger::NotFired);
+            let end = match tokio::time::timeout(drain_limit, &mut serve).await {
+                Ok(result) => end_of(result),
+                Err(_) => ServeEnd::DrainTimedOut(drain_limit),
+            };
+            HandoffOutcome { trigger, end }
+        }
+    }
 }
