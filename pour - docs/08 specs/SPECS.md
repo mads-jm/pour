@@ -22,6 +22,7 @@ Feature and component specifications.
 - [[pour-pwa-roadmap]] — PWA companion roadmap and phase plan. Phases 1, 1.5 and 2 shipped in v0.3.0; Phase 3 and the utoipa migration not started.
 - [[pour-phase2-task-backlog]] — Task cards for PWA Phase 2 (offline queue, service worker, sub-form, preset mutation, history heatmap). Complete, shipped in v0.3.0. Six acceptance criteria deviate, annotated inline.
 - [[pour-tui-serve-handoff]] — Press `s` on the dashboard to run `pour serve` inline. Shipped in v0.3.0 with deviations, including a known bug: the 5 s drain timeout stops the server 5 s after it starts.
+- [[pour-v1.2.0-plan]] — Path to v1.2.0: the eight milestone bugs grouped into cycles on `1-2-staging`, one PR to `main`, and the release steps. Active.
 - [[pour-v1-decomposition]] — v0.3 → v1.0 god-module decomposition, dedup and hardening plan. Complete, shipped in v1.0.0.
 - [[pour-fit-module-brief]] — Design brief for a `pour fit` workout module. Draft, not started.
 - [[pour-project-standards]] — Project standards: error discipline, pub visibility, file-size budget, write paths, test conventions, workflow, release strategy. Active.
