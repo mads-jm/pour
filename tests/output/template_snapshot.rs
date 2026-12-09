@@ -10,8 +10,41 @@
 use chrono::{Local, TimeZone};
 use pour::config::Config;
 use pour::output::CompositeData;
-use pour::output::template::{render_append_template, render_path};
+use pour::output::template;
 use std::collections::HashMap;
+
+// `render_path` and `render_append_template` return a `Result` since #54.
+// No template in these pins fails to format, so the wrappers unwrap and the
+// expected values below stay as they were.
+fn render_path(
+    template: &str,
+    field_values: &HashMap<String, String>,
+    date_format: Option<&str>,
+    now: chrono::DateTime<Local>,
+) -> String {
+    template::render_path(template, field_values, date_format, now).unwrap()
+}
+
+fn render_append_template(
+    template: &str,
+    fields: &HashMap<String, String>,
+    module: &pour::config::ModuleConfig,
+    composite_data: &CompositeData,
+    callout_overrides: &HashMap<String, String>,
+    callout_titles: &HashMap<String, String>,
+    now: chrono::DateTime<Local>,
+) -> String {
+    template::render_append_template(
+        template,
+        fields,
+        module,
+        composite_data,
+        callout_overrides,
+        callout_titles,
+        now,
+    )
+    .unwrap()
+}
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 

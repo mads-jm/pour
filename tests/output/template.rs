@@ -1,8 +1,41 @@
 use chrono::Local;
 use pour::config::Config;
 use pour::output::CompositeData;
-use pour::output::template::{render_append_template, render_path, slug_from_title, slug_tokens};
+use pour::output::template::{self, slug_from_title, slug_tokens};
 use std::collections::HashMap;
+
+// `render_path` and `render_append_template` return a `Result` since #54.
+// No template in these pins fails to format, so the wrappers unwrap and the
+// expected values below stay as they were.
+fn render_path(
+    template: &str,
+    field_values: &HashMap<String, String>,
+    date_format: Option<&str>,
+    now: chrono::DateTime<Local>,
+) -> String {
+    template::render_path(template, field_values, date_format, now).unwrap()
+}
+
+fn render_append_template(
+    template: &str,
+    fields: &HashMap<String, String>,
+    module: &pour::config::ModuleConfig,
+    composite_data: &CompositeData,
+    callout_overrides: &HashMap<String, String>,
+    callout_titles: &HashMap<String, String>,
+    now: chrono::DateTime<Local>,
+) -> String {
+    template::render_append_template(
+        template,
+        fields,
+        module,
+        composite_data,
+        callout_overrides,
+        callout_titles,
+        now,
+    )
+    .unwrap()
+}
 
 /// Minimal module config for template tests that don't use composite fields.
 fn dummy_module() -> pour::config::ModuleConfig {
@@ -972,4 +1005,145 @@ fn slug_tokens_are_disjoint_in_a_template() {
     let result = render_path("{{slug_or_time}}{{slug}}.md", &fields, None, slug_now());
 
     assert_eq!(result, "two-tokens-two-tokens.md");
+}
+
+// ── Whole-specifier escaping (#54) ───────────────────────────────────────────
+
+fn specifier_now() -> chrono::DateTime<Local> {
+    use chrono::TimeZone;
+    Local.with_ymd_and_hms(2026, 12, 9, 14, 30, 5).unwrap()
+}
+
+/// The multi-character specifiers chrono formats, which the escaper keeps.
+const MULTI_CHAR_SPECIFIERS: &[&str] = &[
+    "%:z", "%::z", "%:::z", "%.f", "%.3f", "%.6f", "%.9f", "%3f", "%6f", "%9f",
+];
+
+/// Each multi-character form with a last letter chrono doesn't accept there.
+const WRONG_LETTER_FORMS: &[&str] = &["%:q", "%::q", "%:::q", "%.q", "%.3q", "%3q", "%#q", "%#z"];
+
+/// `%` followed by every printable ASCII character, then the forms above.
+fn percent_probes() -> Vec<String> {
+    (0x20u8..0x7f)
+        .map(|b| format!("%{}", b as char))
+        .chain(MULTI_CHAR_SPECIFIERS.iter().map(|s| s.to_string()))
+        .chain(WRONG_LETTER_FORMS.iter().map(|s| s.to_string()))
+        .collect()
+}
+
+#[test]
+fn a_doubled_percent_before_a_non_specifier_is_one_literal_percent() {
+    let now = specifier_now();
+    assert_eq!(
+        render_path("Log/100%%/n.md", &no_fields_map(), None, now),
+        "Log/100%/n.md"
+    );
+}
+
+#[test]
+fn a_modifier_before_the_wrong_letter_stays_literal() {
+    let now = specifier_now();
+    assert_eq!(
+        render_path("Log/%:q/n.md", &no_fields_map(), None, now),
+        "Log/%:q/n.md"
+    );
+    assert_eq!(
+        render_path("Log/%.q/n.md", &no_fields_map(), None, now),
+        "Log/%.q/n.md"
+    );
+    for form in WRONG_LETTER_FORMS {
+        assert_eq!(
+            render_path(&format!("Log/{form}/n.md"), &no_fields_map(), None, now),
+            format!("Log/{form}/n.md"),
+        );
+    }
+}
+
+#[test]
+fn an_append_template_reads_percent_the_same_way() {
+    let module = dummy_module();
+    let render = |t: &str| {
+        render_append_template(
+            t,
+            &no_fields_map(),
+            &module,
+            &no_composites(),
+            &no_overrides(),
+            &no_overrides(),
+            specifier_now(),
+        )
+    };
+    assert_eq!(render("- 100%% done"), "- 100% done");
+    assert_eq!(render("- %:q and %.q"), "- %:q and %.q");
+    assert_eq!(render("- %%Y at %H:%M"), "- %Y at 14:30");
+}
+
+#[test]
+fn multi_character_specifiers_still_expand() {
+    let now = specifier_now();
+    for spec in MULTI_CHAR_SPECIFIERS {
+        // In a folder, so the filename pass doesn't turn `:` into `-`.
+        let expected = format!("Log/{}/n.md", now.format(spec));
+        assert_eq!(
+            render_path(&format!("Log/{spec}/n.md"), &no_fields_map(), None, now),
+            expected,
+            "{spec} should expand",
+        );
+    }
+}
+
+#[test]
+fn every_percent_form_renders_without_panicking() {
+    let module = dummy_module();
+    let now = specifier_now();
+    for probe in percent_probes() {
+        let path = template::render_path(&format!("Log/{probe}/n.md"), &no_fields_map(), None, now);
+        assert!(path.is_ok(), "render_path on {probe:?} gave {path:?}");
+        let appended = template::render_append_template(
+            &format!("- {probe} -"),
+            &no_fields_map(),
+            &module,
+            &no_composites(),
+            &no_overrides(),
+            &no_overrides(),
+            now,
+        );
+        assert!(
+            appended.is_ok(),
+            "render_append_template on {probe:?} gave {appended:?}"
+        );
+    }
+}
+
+#[test]
+fn every_escaped_template_formats() {
+    // The escaper's promise, which is what keeps the render functions' error
+    // branch unreachable.
+    let now = specifier_now();
+    for probe in percent_probes() {
+        for template in [probe.clone(), format!("a{probe}b"), format!("{probe}%")] {
+            let escaped = template::escape_nonspecifier_percent(&template);
+            assert!(
+                template::try_format(&now, &escaped).is_ok(),
+                "{template:?} escaped to {escaped:?}, which chrono can't format"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_format_chrono_cannot_render_is_an_error_not_a_panic() {
+    // The step both render functions format through. Unescaped, these strings
+    // panic in `now.format(..).to_string()`.
+    let now = specifier_now();
+    for bad in ["%:q", "%.q", "100%%%/", "trailing %", "%#z"] {
+        assert!(
+            template::try_format(&now, bad).is_err(),
+            "{bad:?} should fail to format"
+        );
+    }
+    assert_eq!(
+        template::try_format(&now, "%Y-%m-%d").unwrap(),
+        "2026-12-09"
+    );
 }

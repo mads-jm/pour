@@ -60,3 +60,28 @@ async fn patch_frontmatter_refuses_a_key_that_could_inject_a_header() {
         );
     }
 }
+
+#[test]
+fn the_listing_skips_dot_names_as_the_filesystem_does() {
+    use pour::transport::VaultEntry;
+    use pour::transport::api::entries_from_listing;
+
+    // A `GET /vault/{dir}/` listing with hidden folders and a hidden note.
+    let raw = [
+        ".obsidian/",
+        ".trash/",
+        "Journal/",
+        "Journal/.trash/",
+        ".draft.md",
+        "Journal/.draft.md",
+        "note.md",
+        "image.png",
+    ];
+    let entries = entries_from_listing(raw.iter().map(|s| s.to_string()));
+
+    let names: Vec<(&str, bool)> = entries
+        .iter()
+        .map(|VaultEntry { name, is_dir }| (name.as_str(), *is_dir))
+        .collect();
+    assert_eq!(names, vec![("Journal", true), ("note", false)]);
+}

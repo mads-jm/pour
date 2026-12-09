@@ -1,16 +1,18 @@
 //! Folder-template matching (`src/priors/folder.rs`): which vault folder
 //! names a token in a module's folder could have produced (#35).
 
+use pour::output::template::{escape_nonspecifier_percent, render_path};
 use pour::priors::folder::{FolderTemplate, Segment};
+use std::collections::HashMap;
 
 /// Parse `folder` and test `name` against its segment at `depth`.
 fn matches(folder: &str, depth: usize, name: &str) -> bool {
-    FolderTemplate::parse(folder).segments[depth].matches(name)
+    FolderTemplate::parse(folder, None).segments[depth].matches(name)
 }
 
 #[test]
 fn literal_segments_are_used_as_written() {
-    let t = FolderTemplate::parse("Coffee/Brews");
+    let t = FolderTemplate::parse("Coffee/Brews", None);
     assert_eq!(
         t.segments,
         vec![
@@ -18,8 +20,8 @@ fn literal_segments_are_used_as_written() {
             Segment::Literal("Brews".to_string())
         ]
     );
-    assert!(FolderTemplate::parse("").segments.is_empty());
-    assert_eq!(FolderTemplate::parse("/a//b/").segments.len(), 2);
+    assert!(FolderTemplate::parse("", None).segments.is_empty());
+    assert_eq!(FolderTemplate::parse("/a//b/", None).segments.len(), 2);
 }
 
 #[test]
@@ -63,7 +65,7 @@ fn composite_specifiers_read_as_what_they_stand_for() {
     assert!(matches("Daily/%F", 1, "2026-12-09"));
     assert!(!matches("Daily/%F", 1, "Beans"));
     // `%D` is `%m/%d/%y`: three folder levels.
-    let t = FolderTemplate::parse("Log/%D");
+    let t = FolderTemplate::parse("Log/%D", None);
     assert_eq!(t.segments.len(), 4);
     assert!(t.segments[1].matches("12"));
     assert!(t.segments[3].matches("26"));
@@ -73,7 +75,7 @@ fn composite_specifiers_read_as_what_they_stand_for() {
 fn a_percent_that_starts_no_specifier_is_literal() {
     // Same rule as `escape_nonspecifier_percent` at write time.
     assert_eq!(
-        FolderTemplate::parse("100% Coffee/%%Y/%j").segments,
+        FolderTemplate::parse("100% Coffee/%%Y/%j", None).segments,
         vec![
             Segment::Literal("100% Coffee".to_string()),
             Segment::Literal("%Y".to_string()),
@@ -86,4 +88,188 @@ fn a_percent_that_starts_no_specifier_is_literal() {
 fn modifier_specifiers_match_anything() {
     assert!(matches("tz/%:z", 1, "+09:00"));
     assert!(matches("t/%S%.3f", 1, "07.123"));
+}
+
+// ── `{{date}}` and `{{time}}` match their own shapes (#57) ───────────────────
+
+/// Parse `folder` with `date_format` and test `name` at `depth`.
+fn matches_with(folder: &str, date_format: &str, depth: usize, name: &str) -> bool {
+    FolderTemplate::parse(folder, Some(date_format)).segments[depth].matches(name)
+}
+
+#[test]
+fn a_date_folder_takes_the_default_date_shape() {
+    assert!(matches("Journal/{{date}}", 1, "20261209"));
+    assert!(!matches("Journal/{{date}}", 1, "archive"));
+    assert!(!matches("Journal/{{date}}", 1, "2026-12-09"));
+}
+
+#[test]
+fn a_date_folder_takes_the_vault_date_format() {
+    assert!(matches_with(
+        "Journal/{{date}}",
+        "%Y-%m-%d",
+        1,
+        "2026-12-09"
+    ));
+    assert!(!matches_with("Journal/{{date}}", "%Y-%m-%d", 1, "20261209"));
+    assert!(!matches_with("Journal/{{date}}", "%Y-%m-%d", 1, "archive"));
+}
+
+#[test]
+fn a_date_format_with_slashes_spans_folder_levels() {
+    let t = FolderTemplate::parse("Journal/{{date}}", Some("%Y/%m/%d"));
+    assert_eq!(t.segments.len(), 4);
+    assert!(t.segments[1].matches("2026"));
+    assert!(t.segments[2].matches("12"));
+    assert!(t.segments[3].matches("09"));
+    assert!(!t.segments[2].matches("archive"));
+}
+
+#[test]
+fn a_date_format_expands_the_chrono_specifiers_the_escaper_leaves_literal() {
+    // `date_format` reaches chrono unescaped, so `%-d` and `%j` expand there.
+    let t = FolderTemplate::parse("J/{{date}}", Some("%Y/%-m/%-d"));
+    assert!(t.segments[2].matches("1") && t.segments[2].matches("12"));
+    assert!(t.segments[3].matches("9") && !t.segments[3].matches("009"));
+    assert!(matches_with("J/{{date}}", "%Y-%j", 1, "2026-343"));
+    assert!(!matches_with("J/{{date}}", "%Y-%j", 1, "2026-34"));
+}
+
+#[test]
+fn a_time_folder_takes_hours_and_minutes() {
+    assert!(matches("Log/{{time}}", 1, "14:30"));
+    assert!(!matches("Log/{{time}}", 1, "notes"));
+    assert!(!matches("Log/{{time}}", 1, "1430"));
+}
+
+#[test]
+fn a_modifier_before_the_wrong_letter_is_literal() {
+    // Same as the writer since #54: `%:q` is not a specifier.
+    assert_eq!(
+        FolderTemplate::parse("Log/%:q/%.3q/%#z", None).segments,
+        vec![
+            Segment::Literal("Log".to_string()),
+            Segment::Literal("%:q".to_string()),
+            Segment::Literal("%.3q".to_string()),
+            Segment::Literal("%#z".to_string()),
+        ]
+    );
+}
+
+// ── The writer and the matcher read `%` the same way (#57) ───────────────────
+
+/// `%` plus every printable ASCII character but `\` (the writer turns it
+/// into `/`, which the matcher doesn't model), then the multi-character forms
+/// from #54, valid and with a wrong last letter.
+fn percent_probes() -> Vec<String> {
+    let multi = [
+        "%:z", "%::z", "%:::z", "%.f", "%.3f", "%.6f", "%.9f", "%3f", "%6f", "%9f", "%:q", "%::q",
+        "%:::q", "%.q", "%.3q", "%3q", "%#q", "%#z", "%%%", "100%%",
+    ];
+    (0x20u8..0x7f)
+        .filter(|&b| b != b'\\')
+        .map(|b| format!("%{}", b as char))
+        .chain(multi.iter().map(|s| s.to_string()))
+        .collect()
+}
+
+/// A few timestamps with one- and two-digit fields, morning and evening. The
+/// nanoseconds are non-zero because `%.f` renders nothing at zero, and an
+/// empty folder level drops out of the path.
+fn instants() -> Vec<chrono::DateTime<chrono::Local>> {
+    use chrono::{Local, TimeZone, Timelike};
+    [
+        (2026, 1, 5, 3, 4, 5),
+        (2026, 12, 9, 14, 30, 0),
+        (1999, 10, 31, 23, 59, 59),
+    ]
+    .into_iter()
+    .map(|(y, mo, d, h, mi, s)| {
+        let t = Local.with_ymd_and_hms(y, mo, d, h, mi, s).unwrap();
+        t.with_nanosecond(123_456_789).unwrap()
+    })
+    .collect()
+}
+
+/// Whether the folder template accepts the folder `rendered`, level by level.
+fn accepts(template: &FolderTemplate, rendered: &str) -> bool {
+    let levels: Vec<&str> = rendered.split('/').filter(|l| !l.is_empty()).collect();
+    levels.len() == template.segments.len()
+        && template
+            .segments
+            .iter()
+            .zip(&levels)
+            .all(|(seg, level)| seg.matches(level))
+}
+
+/// The folder part of what the writer files `folder/n.md` under.
+fn written_folder(
+    folder: &str,
+    date_format: Option<&str>,
+    now: chrono::DateTime<chrono::Local>,
+) -> String {
+    let path = render_path(&format!("{folder}/n.md"), &HashMap::new(), date_format, now)
+        .unwrap_or_else(|e| panic!("{folder:?} failed to render: {e}"));
+    path.strip_suffix("/n.md").unwrap().to_string()
+}
+
+#[test]
+fn the_matcher_accepts_every_folder_the_writer_files_under() {
+    for probe in percent_probes() {
+        let folder = format!("Log/{probe}");
+        let template = FolderTemplate::parse(&folder, None);
+        for now in instants() {
+            let written = written_folder(&folder, None, now);
+            assert!(
+                accepts(&template, &written),
+                "{folder:?} wrote {written:?}, which the matcher rejects"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_matcher_reads_a_percent_as_literal_exactly_when_the_writer_does() {
+    for probe in percent_probes() {
+        // The writer's output is fixed text when every `%` the escaper hands
+        // chrono is half of a `%%`, the literal-percent specifier.
+        let escaped = escape_nonspecifier_percent(&probe);
+        let writer_fixed = !escaped.replace("%%", "").contains('%');
+        let matcher_fixed = FolderTemplate::parse(&probe, None)
+            .segments
+            .iter()
+            .all(|s| matches!(s, Segment::Literal(_)));
+        assert_eq!(
+            matcher_fixed, writer_fixed,
+            "{probe:?}: escaper gave {escaped:?}, matcher literal = {matcher_fixed}"
+        );
+    }
+}
+
+#[test]
+fn date_and_time_folders_accept_what_the_writer_files_under() {
+    let date_formats = [
+        None,
+        Some("%Y-%m-%d"),
+        Some("%Y/%m/%d"),
+        Some("%Y/%-m/%-d"),
+        Some("%d.%m.%Y"),
+        Some("%Y-%j"),
+        Some("%G-W%V"),
+        Some("%_d %b"),
+        Some("%%Y%m"),
+    ];
+    for date_format in date_formats {
+        for folder in ["Journal/{{date}}", "Log/{{date}}/{{time}}", "x/{{date}}-%H"] {
+            let template = FolderTemplate::parse(folder, date_format);
+            for now in instants() {
+                let written = written_folder(folder, date_format, now);
+                assert!(
+                    accepts(&template, &written),
+                    "{folder:?} with {date_format:?} wrote {written:?}, which the matcher rejects"
+                );
+            }
+        }
+    }
 }

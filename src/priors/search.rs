@@ -68,12 +68,17 @@ const MAX_CORPUS: usize = 500;
 /// Fetch the module's prior captures from every vault folder the folder
 /// template `module_dir` (the folder part of the module's `path`, tokens and
 /// all) could have produced. See the module docs for the walk and its order.
+/// `date_format` is `[vault].date_format`, which shapes a `{{date}}` folder.
 ///
 /// Returns an empty vec (never an error) when no folder exists or the
 /// transport is unavailable — the panel then shows its empty state rather than
 /// surfacing an error mid-capture. A folder that fails to list is skipped.
-pub async fn fetch_corpus(transport: &Transport, module_dir: &str) -> Vec<Capture> {
-    let segments = FolderTemplate::parse(module_dir).segments;
+pub async fn fetch_corpus(
+    transport: &Transport,
+    module_dir: &str,
+    date_format: Option<&str>,
+) -> Vec<Capture> {
+    let segments = FolderTemplate::parse(module_dir, date_format).segments;
     let mut captures = Vec::new();
 
     // Depth-first: (folder, index of the next segment). Children are pushed
