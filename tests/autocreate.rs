@@ -2,11 +2,11 @@ use std::collections::HashMap;
 
 use pour::autocreate::{
     build_note_content, build_templated_note_content, create_new_note, format_accepts,
-    invalid_path_fields, invalid_template_fields, is_existing_option, is_iso_date, note_vault_path,
-    resolve_template_path, sanitize_filename,
+    invalid_path_fields, invalid_template_fields, is_existing_option, is_iso_date,
+    new_note_content, note_vault_path, resolve_template_path, sanitize_filename,
 };
 use pour::config::{
-    FieldConfig, FieldFormat, FieldType, ModuleConfig, TemplateConfig, TemplateFieldConfig,
+    Config, FieldConfig, FieldFormat, FieldType, ModuleConfig, TemplateConfig, TemplateFieldConfig,
     TemplateFieldType, WriteMode,
 };
 use pour::data::cache::Cache;
@@ -96,6 +96,15 @@ fn note_vault_path_strips_trailing_slash() {
 
 // ── Integration tests for `run()` ────────────────────────────────────────────
 
+/// A config with no templates. `run` reads templates only to find a field's
+/// archive table, and these fields have no `create_template`.
+fn no_templates() -> Config {
+    Config::from_toml(
+        "[vault]\nbase_path = \"/tmp/vault\"\n\n[modules.m]\nmode = \"create\"\npath = \"m.md\"\n\n[[modules.m.fields]]\nname = \"t\"\nfield_type = \"text\"\nprompt = \"T\"\n",
+    )
+    .unwrap()
+}
+
 fn make_transport(base: &std::path::Path) -> Transport {
     Transport::Fs(FsWriter::new(base.to_path_buf()))
 }
@@ -165,12 +174,14 @@ async fn novel_value_creates_note() {
     let field_options: HashMap<String, Vec<String>> = HashMap::new();
 
     let created = pour::autocreate::run(
+        &no_templates(),
         &module,
         &field_values,
         &field_options,
         &transport,
         &mut cache,
         "2026-04-02",
+        &mut Vec::new(),
         &mut Vec::new(),
     )
     .await;
@@ -204,12 +215,14 @@ async fn existing_value_does_not_create_note() {
     );
 
     let created = pour::autocreate::run(
+        &no_templates(),
         &module,
         &field_values,
         &field_options,
         &transport,
         &mut cache,
         "2026-04-02",
+        &mut Vec::new(),
         &mut Vec::new(),
     )
     .await;
@@ -238,12 +251,14 @@ async fn case_insensitive_duplicate_not_created() {
     field_options.insert("bean".to_string(), vec!["Ethiopia Guji".to_string()]);
 
     let created = pour::autocreate::run(
+        &no_templates(),
         &module,
         &field_values,
         &field_options,
         &transport,
         &mut cache,
         "2026-04-02",
+        &mut Vec::new(),
         &mut Vec::new(),
     )
     .await;
@@ -268,12 +283,14 @@ async fn allow_create_false_does_not_create() {
     let field_options: HashMap<String, Vec<String>> = HashMap::new();
 
     let created = pour::autocreate::run(
+        &no_templates(),
         &module,
         &field_values,
         &field_options,
         &transport,
         &mut cache,
         "2026-04-02",
+        &mut Vec::new(),
         &mut Vec::new(),
     )
     .await;
@@ -300,12 +317,14 @@ async fn cache_updated_after_creation() {
     let field_options: HashMap<String, Vec<String>> = HashMap::new();
 
     let created = pour::autocreate::run(
+        &no_templates(),
         &module,
         &field_values,
         &field_options,
         &transport,
         &mut cache,
         "2026-04-02",
+        &mut Vec::new(),
         &mut Vec::new(),
     )
     .await;
@@ -363,12 +382,14 @@ async fn transport_error_does_not_block_and_returns_empty() {
     let field_options: HashMap<String, Vec<String>> = HashMap::new();
 
     let created = pour::autocreate::run(
+        &no_templates(),
         &module,
         &field_values,
         &field_options,
         &transport,
         &mut cache,
         "2026-04-02",
+        &mut Vec::new(),
         &mut Vec::new(),
     )
     .await;
@@ -391,12 +412,14 @@ async fn empty_value_not_created() {
     let field_options: HashMap<String, Vec<String>> = HashMap::new();
 
     let created = pour::autocreate::run(
+        &no_templates(),
         &module,
         &field_values,
         &field_options,
         &transport,
         &mut cache,
         "2026-04-02",
+        &mut Vec::new(),
         &mut Vec::new(),
     )
     .await;
@@ -424,12 +447,14 @@ async fn sanitized_form_matches_existing_option() {
     field_options.insert("bean".to_string(), vec!["foo-bar".to_string()]);
 
     let created = pour::autocreate::run(
+        &no_templates(),
         &module,
         &field_values,
         &field_options,
         &transport,
         &mut cache,
         "2026-04-02",
+        &mut Vec::new(),
         &mut Vec::new(),
     )
     .await;
@@ -456,12 +481,14 @@ async fn windows_reserved_name_not_created() {
     let field_options: HashMap<String, Vec<String>> = HashMap::new();
 
     let created = pour::autocreate::run(
+        &no_templates(),
         &module,
         &field_values,
         &field_options,
         &transport,
         &mut cache,
         "2026-04-02",
+        &mut Vec::new(),
         &mut Vec::new(),
     )
     .await;
@@ -527,6 +554,20 @@ fn templated_content_all_fields_present() {
     assert_eq!(
         content,
         "---\ndate: 2026-04-02\nname: Ethiopia Guji\norigin: Guji Zone\nroast: Light\nrating: \"9\"\n---\n"
+    );
+}
+
+#[test]
+fn a_template_without_an_archive_table_writes_the_note_it_always_wrote() {
+    let template = make_template();
+    let mut values = HashMap::new();
+    values.insert("origin".to_string(), "Guji Zone".to_string());
+    values.insert("rating".to_string(), "9".to_string());
+
+    let content = new_note_content(&template, "Ethiopia Guji", &values, "2026-04-02").unwrap();
+    assert_eq!(
+        content,
+        "---\ndate: 2026-04-02\nname: Ethiopia Guji\norigin: Guji Zone\nroast: Medium\nrating: \"9\"\n---\n"
     );
 }
 

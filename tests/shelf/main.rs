@@ -8,6 +8,7 @@ mod log;
 #[path = "../support/obsidian.rs"]
 mod obsidian;
 mod restock;
+mod seed;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Debug;

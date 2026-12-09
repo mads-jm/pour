@@ -280,8 +280,22 @@ impl FsWriter {
 
         let full_path = self.resolve_path(relative_dir_path);
 
-        if !full_path.is_dir() {
-            anyhow::bail!("FS: directory not found: {}", full_path.display());
+        // A folder that isn't there carries `NotFound` underneath, for
+        // `Transport::list_directory_entries_if_present`. Any other failure to
+        // stat it is an error of its own.
+        match std::fs::metadata(&full_path) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(anyhow::Error::new(TransportReadError::NotFound)
+                    .context(format!("FS: directory not found: {}", full_path.display())));
+            }
+            Ok(_) => anyhow::bail!("FS: not a directory: {}", full_path.display()),
+            Err(e) => {
+                return Err(anyhow::Error::new(e).context(format!(
+                    "FS: failed to read directory {}",
+                    full_path.display()
+                )));
+            }
         }
 
         let mut entries: Vec<VaultEntry> = Vec::new();

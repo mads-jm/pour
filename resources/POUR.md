@@ -31,7 +31,7 @@ API-key precedence: `POUR_API_KEY` env var > `secrets.toml` > `config.toml [vaul
 ## Top-level config structure
 
 ```toml
-config_version = "0.4.0"                           # schema version
+config_version = "0.5.0"                           # schema version
 module_order = ["me", "note", "coffee"]             # dashboard display order
 
 [vault]
@@ -245,7 +245,7 @@ Behavior:
 - **`post_write_shell` is arbitrary command execution from config.** Do not add one on a user's behalf without asking. A hook that auto-commits and pushes turns a bad capture into public history.
 - **TOML ordering around `[modules.<n>.frontmatter]` / `[modules.<n>.platform]`** — every plain module key must come **before** these sub-table headers. A `post_write_shell` written after `[modules.<n>.frontmatter]` silently becomes a frontmatter entry instead of a hook, with no error.
 - **`{{slug}}` needs a `title` field, and `%S` in the path.** It is derived from the module's `title` field, is dash-prefixed (`-my-title`), and is empty when untitled — so two untitled captures in the same minute collide on `%Y%m%d-%H%M`. A filesystem collision is a hard error that discards the entry just typed. Use `%Y%m%d-%H%M%S{{slug}}.md`.
-- **`config_version` is checked against the build.** The current schema is `"0.4.0"`; absent means `"0.1.0"`. While the major is 0, a higher *minor* than the build's is rejected at load (a `0.5.0` config fails on a `0.4.0` build); from 1.0 on, only a higher major is. Older versions always load. Set it truthfully: an older binary silently ignores keys it does not know (there is no `deny_unknown_fields`), so the version check is the only thing that stops a config using `post_write_shell` from loading on a build that never runs it.
+- **`config_version` is checked against the build.** The current schema is `"0.5.0"`; absent means `"0.1.0"`. While the major is 0, a higher *minor* than the build's is rejected at load (a `0.6.0` config fails on a `0.5.0` build); from 1.0 on, only a higher major is. Older versions always load. Set it truthfully: an older binary silently ignores keys it does not know (there is no `deny_unknown_fields`), so the version check is the only thing that stops a config using `post_write_shell`, or a `[templates.<name>.archive]` table, from loading on a build that never acts on it.
 - **Number fields are quoted in create-mode frontmatter.** `dose_g: "15"`, not `dose_g: 15`. A YAML parser, Dataview included, reads that as the string `"15"`. Only `update` modules, composite number cells, and static `[modules.<n>.frontmatter]` numbers are written bare.
 
 ## Validating a config

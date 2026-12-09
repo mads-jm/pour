@@ -5,7 +5,7 @@
 /// creates a minimal note at `{source}/{sanitized_value}.md` before writing
 /// the main module output.
 use crate::config::{
-    FieldConfig, FieldFormat, FieldType, ModuleConfig, TemplateConfig, TemplateFieldConfig,
+    Config, FieldConfig, FieldFormat, FieldType, ModuleConfig, TemplateConfig, TemplateFieldConfig,
 };
 use crate::data::cache::Cache;
 use crate::output::frontmatter::format_value;
@@ -106,22 +106,41 @@ pub fn note_vault_path(source: &str, filename_stem: &str) -> String {
     format!("{source}/{filename_stem}.md")
 }
 
+/// What the TUI says when a typed value turns out to name an archived option
+/// and is linked as a use once (option-archive spec §6.3): no note was
+/// created, and no bag was added.
+pub fn use_once_message(name: &str) -> String {
+    format!("'{name}' is archived; linked without restocking")
+}
+
+/// What the TUI says when the archive folder couldn't be read for `value`, so
+/// Pour created nothing rather than risk a second note by that name.
+pub fn archive_check_failed_message(value: &str, error: &anyhow::Error) -> String {
+    format!("couldn't check whether '{value}' is archived, so no note was created: {error:#}")
+}
+
 /// Run auto-creation for all eligible fields in the module.
 ///
 /// For each `dynamic_select` field with `allow_create = true`:
 /// 1. Retrieve the submitted value and the existing options.
 /// 2. Skip if the value is empty or already exists (case-insensitive).
 /// 3. Sanitize the value into a safe filename.
-/// 4. Create the note via the transport layer (best-effort: log and continue on failure).
-/// 5. Append the new value to the cache for the field's source.
+/// 4. Skip if the value names an archived note ([`crate::data::find_archived`]),
+///    or if the archive folder couldn't be read. Either way a line goes on
+///    `notices`.
+/// 5. Create the note via the transport layer (best-effort: log and continue on failure).
+/// 6. Append the new value to the cache for the field's source.
 ///
 /// Diagnostic messages (skips, failures) are appended to `deferred_stderr` rather
 /// than printed directly, because this function runs while the TUI raw mode is active.
 /// The caller is responsible for draining and printing those messages after restoring
-/// the terminal.
+/// the terminal. `notices` collects what the user should see on the summary
+/// screen.
 ///
 /// Returns a list of notes that were successfully created.
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
+    config: &Config,
     module: &ModuleConfig,
     field_values: &HashMap<String, String>,
     field_options: &HashMap<String, Vec<String>>,
@@ -129,6 +148,7 @@ pub async fn run(
     cache: &mut Cache,
     today: &str,
     deferred_stderr: &mut Vec<String>,
+    notices: &mut Vec<String>,
 ) -> Vec<AutoCreatedNote> {
     let mut created = Vec::new();
 
@@ -168,6 +188,20 @@ pub async fn run(
 
         if is_existing_option(value, existing) || is_existing_option(&stem, existing) {
             continue;
+        }
+
+        // A use once: the capture links the archived note, and nothing is
+        // created. A failed read creates nothing too.
+        match crate::data::find_archived(transport, config, field, value).await {
+            Ok(None) => {}
+            Ok(Some(name)) => {
+                notices.push(use_once_message(&name));
+                continue;
+            }
+            Err(e) => {
+                notices.push(archive_check_failed_message(value, &e));
+                continue;
+            }
         }
 
         let vault_path = note_vault_path(source, &stem);
@@ -215,18 +249,7 @@ pub fn build_templated_note_content(
     lines.push(format!("name: {}", format_value(name)));
 
     for field in &template.fields {
-        // A formatted value is written trimmed, so a `format = "date"` field
-        // lands as exactly the ten-character date `format_accepts` checked.
-        let value = field_values
-            .get(&field.name)
-            .map(|v| match field.format {
-                Some(_) => v.trim(),
-                None => v.as_str(),
-            })
-            .filter(|v| !v.is_empty())
-            .or(field.default.as_deref());
-
-        if let Some(val) = value {
+        if let Some(val) = template_value(field, field_values) {
             lines.push(format!("{}: {}", field.name, format_value(val)));
         }
     }
@@ -235,6 +258,60 @@ pub fn build_templated_note_content(
     let mut result = lines.join("\n");
     result.push('\n');
     result
+}
+
+/// The value a templated note's frontmatter gets for `field`: the submitted
+/// value, or its `default` when that's empty. `None` when neither has one,
+/// and the key is left out.
+///
+/// A formatted value is written trimmed, so a `format = "date"` field lands as
+/// exactly the ten-character date `format_accepts` checked.
+fn template_value<'a>(
+    field: &'a TemplateFieldConfig,
+    field_values: &'a HashMap<String, String>,
+) -> Option<&'a str> {
+    field_values
+        .get(&field.name)
+        .map(|v| match field.format {
+            Some(_) => v.trim(),
+            None => v.as_str(),
+        })
+        .filter(|v| !v.is_empty())
+        .or(field.default.as_deref())
+}
+
+/// The whole of a note created through `template`, as the TUI sub-form and
+/// server autocreate both write it.
+///
+/// Without an archive table, that's [`build_templated_note_content`]. With
+/// one, the note also gets its log from the start (option-archive spec §6.4):
+/// see [`crate::shelf::seed_new_note`]. Row 1's `added` is `today`, the date
+/// the `date` key gets, and each restock cell holds the value the frontmatter
+/// got for that field, or is blank.
+pub fn new_note_content(
+    template: &TemplateConfig,
+    name: &str,
+    field_values: &HashMap<String, String>,
+    today: &str,
+) -> anyhow::Result<String> {
+    let content = build_templated_note_content(template, name, field_values, today);
+    let Some(archive) = template.archive.as_ref() else {
+        return Ok(content);
+    };
+    let cells = archive
+        .restock()
+        .iter()
+        .map(|name| {
+            template
+                .fields
+                .iter()
+                .find(|f| &f.name == name)
+                .and_then(|f| template_value(f, field_values))
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect();
+    crate::shelf::seed_new_note(&content, archive, today, cells)
 }
 
 /// Whether `value` is a real calendar date written exactly `YYYY-MM-DD`.

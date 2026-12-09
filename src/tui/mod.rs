@@ -6,11 +6,13 @@ pub mod summary;
 
 // Binary entry points from loop_ — exposed so main.rs can call them without
 // importing the whole loop_ module into the public API. `handle_submit` is
-// exposed for tests/tui_submit.rs, and `handle_save` for
-// tests/tui_vault_settings.rs.
+// exposed for tests/tui_submit.rs, `handle_save` for
+// tests/tui_vault_settings.rs, `handle_check_archived` for
+// tests/tui_archived.rs, and `handle_create_from_template` for
+// tests/server_archived.rs.
 pub use loop_::{
-    fetch_current_values, fetch_dynamic_options, handle_save, handle_submit, resolve_priors,
-    run_loop,
+    fetch_current_values, fetch_dynamic_options, handle_check_archived,
+    handle_create_from_template, handle_save, handle_submit, resolve_priors, run_loop,
 };
 
 use crate::app::{App, Screen};
@@ -105,6 +107,13 @@ pub enum Action {
     ReorderSubFields(usize, usize, usize),
     /// Open in Obsidian. Carries optional vault-relative file path.
     OpenInObsidian(Option<String>),
+    /// Check the archive folder for a value typed into a select. See
+    /// [`form::FormAction::CheckArchived`].
+    CheckArchived {
+        field_name: String,
+        value: String,
+        sub_form: bool,
+    },
     /// Create a note from the sub-form template overlay.
     CreateFromTemplate {
         field_name: String,
@@ -249,6 +258,15 @@ pub fn handle_event(app: &mut App, key: crossterm::event::KeyEvent) -> Action {
                 Action::Navigate(Screen::Dashboard)
             }
             form::FormAction::Submit => Action::Submit,
+            form::FormAction::CheckArchived {
+                field_name,
+                value,
+                sub_form,
+            } => Action::CheckArchived {
+                field_name,
+                value,
+                sub_form,
+            },
             form::FormAction::CreateFromTemplate {
                 field_name,
                 template_name,

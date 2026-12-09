@@ -334,6 +334,14 @@ pub async fn run_loop(
                     break;
                 }
 
+                tui::Action::CheckArchived {
+                    field_name,
+                    value,
+                    sub_form,
+                } => {
+                    handle_check_archived(app, &field_name, &value, sub_form).await;
+                }
+
                 tui::Action::CreateFromTemplate {
                     field_name,
                     template_name,
@@ -610,7 +618,11 @@ pub async fn handle_submit(app: &mut App, cache: &mut Cache) {
     // to the overridden root — its dynamic_select sources still resolve against
     // the vault.
     let today = now_local.format("%Y-%m-%d").to_string();
+    // An archived value linked as a use once, or a failed archive read, each
+    // leave a line here for the summary.
+    let mut autocreate_notices = Vec::new();
     let auto_created = crate::autocreate::run(
+        &app.config,
         module,
         &field_values,
         &field_options,
@@ -618,8 +630,13 @@ pub async fn handle_submit(app: &mut App, cache: &mut Cache) {
         cache,
         &today,
         &mut app.deferred_stderr,
+        &mut autocreate_notices,
     )
     .await;
+    let notices: String = autocreate_notices
+        .iter()
+        .map(|n| format!(" ({n})"))
+        .collect();
 
     // Execute write based on module mode.
     //
@@ -696,6 +713,7 @@ pub async fn handle_submit(app: &mut App, cache: &mut Cache) {
             if let Some(w) = history_warning {
                 summary_message.push_str(&w);
             }
+            summary_message.push_str(&notices);
 
             // post_write_shell — best-effort, and only ever additive to the
             // message: the note is on disk by this point, so a failing hook is
@@ -731,7 +749,7 @@ pub async fn handle_submit(app: &mut App, cache: &mut Cache) {
         }
         Err(e) => {
             app.summary_state = Some(SummaryState {
-                message: format!("Write failed: {e}"),
+                message: format!("Write failed: {e}{notices}"),
                 file_path: None,
                 transport_mode,
                 auto_created_notes: auto_created,
@@ -748,9 +766,61 @@ pub async fn handle_submit(app: &mut App, cache: &mut Cache) {
     }
 }
 
+/// Handle a CheckArchived action: read the archive folder for a value typed
+/// into an archive-enabled select, which the dropdown would otherwise treat as
+/// novel.
+///
+/// - A match is a use once (option-archive spec §6.3): the field takes the
+///   archived note's name as the folder lists it, nothing is created, and a
+///   status message says it was linked without restocking.
+/// - No match carries on as before: the sub-form opens when `sub_form` is set,
+///   or else the typed text is taken.
+/// - A failed read opens nothing and leaves the field and the typed text as
+///   they were, so the user can try again, with the error as a status message.
+pub async fn handle_check_archived(app: &mut App, field_name: &str, value: &str, sub_form: bool) {
+    let Some(module_key) = app.module_keys.get(app.selected_module).cloned() else {
+        return;
+    };
+    let Some(field) = app
+        .config
+        .modules
+        .get(&module_key)
+        .and_then(|m| m.fields.iter().find(|f| f.name == field_name))
+    else {
+        return;
+    };
+
+    match crate::data::find_archived(&app.transport, &app.config, field, value).await {
+        Ok(Some(name)) => {
+            if let Some(ref mut fs) = app.form_state {
+                fs.field_values.insert(field_name.to_string(), name.clone());
+                fs.search_buffers.remove(field_name);
+                fs.dropdown_open = false;
+            }
+            app.set_status_warning(crate::autocreate::use_once_message(&name));
+        }
+        Ok(None) => {
+            if app.form_state.is_some() {
+                tui::form::take_novel_value(
+                    app,
+                    &module_key,
+                    field_name,
+                    value,
+                    sub_form,
+                    false,
+                    None,
+                );
+            }
+        }
+        Err(e) => {
+            app.set_status_warning(crate::autocreate::archive_check_failed_message(value, &e));
+        }
+    }
+}
+
 /// Handle a CreateFromTemplate action: create a templated note from the sub-form,
 /// then close the sub-form and set the parent field value on success.
-async fn handle_create_from_template(
+pub async fn handle_create_from_template(
     app: &mut App,
     cache: &mut Cache,
     field_name: &str,
@@ -796,13 +866,20 @@ async fn handle_create_from_template(
         }
     };
 
-    // Build note content from template + sub-form values
-    let content = crate::autocreate::build_templated_note_content(
-        template,
-        note_name,
-        sub_form_values,
-        &today,
-    );
+    // Build note content from template + sub-form values, with its log when
+    // the template has an archive table.
+    let content =
+        match crate::autocreate::new_note_content(template, note_name, sub_form_values, &today) {
+            Ok(content) => content,
+            Err(e) => {
+                if let Some(ref mut fs) = app.form_state
+                    && let Some(ref mut sf) = fs.sub_form
+                {
+                    sf.error_message = Some(format!("couldn't build the note: {e}"));
+                }
+                return;
+            }
+        };
 
     // Look up post_create_command before the mutable borrow dance
     let post_command = {

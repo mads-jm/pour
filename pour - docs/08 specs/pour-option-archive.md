@@ -6,7 +6,7 @@ aliases:
   - shelf
   - bag log
 date created: Tuesday, November 10th 2026, 4:29:24 pm
-status: draft — in progress (§12 steps 1 to 4 and 5a done)
+status: draft — in progress (§12 steps 1 to 5 done)
 date modified: Tuesday, November 10th 2026, 6:39:52 pm
 ---
 
@@ -149,6 +149,8 @@ prompt = "Bought from"
 
 A `dynamic_select` gets archive behavior when its `create_template` names a template that has an `archive` table. No key goes on the field. Every field that shares the template agrees.
 
+*[As built: step 5b, where the table first changes what Pour writes, moved the schema to `config_version` `0.5.0` (`Config::CURRENT_CONFIG_VERSION`), and both shipped configs declare it. The guard only protects a config that declares `0.5.0`. An older Pour reading a config that still says `0.4.0` ignores the archive table without a word.]*
+
 `archive.order` is the shelf order. It lists frontmatter date keys, and an option sorts by the first one that holds a parseable `YYYY-MM-DD` date, oldest first. Options with none of them go last, in listing order. Absent, it defaults to `[<last_added key>, "date"]`, which is FIFO by when the option went on the shelf. For beans, `roast_date` first means the bag with the most days off roast sits at the top.
 
 The only field-level addition is an override (D12):
@@ -229,13 +231,25 @@ Restocking an option that's already on the shelf is allowed from the shelf scree
 
 Pick an archived option for this capture only. Nothing in the vault changes. The capture writes `[[<name>]]` as usual, and it resolves because the name is unique (§4.1). This covers backfilling a brew from a finished bag.
 
+*[As built: until step 6 there is no way to pick an archived option from the dropdown. A typed name that matches one is the only way in, and it is a use once (§6.4).]*
+
 ### 6.4 Create (bag 1)
 
 When autocreate runs through an archive-enabled template, it builds the note as today, then adds `status = shelf`, `count = 1`, `last_added = <today>`, and a `## Bags` section with row 1 from the values it just collected. The restock fields are template fields, so autocreate already asks for them. Nothing new is prompted.
 
+*[As built: `autocreate::new_note_content`, which the TUI sub-form and server autocreate both call, so the two write the same bytes. The keys and the table go through `shelf::seed_new_note` and the same `apply_edits` that `rewrite_note` uses, so the log is the table a `Seed` edit writes for that row. The keys go after the template fields, in the order status, count, `last_added`. Row 1's `added` is the date the `date` key gets, and `removed` is blank. A restock field whose submitted value is empty takes its `default` in its cell, as its frontmatter key does. With neither, the cell is blank and the key is left out, as create already leaves it out. The bare-stub path (no `create_template`, or the small-terminal fallback) still writes a stub with no log, and the lazy seed (D6) gives that note one on its first archive or restock.]*
+
 Before autocreate decides a value is novel, it also checks the archive folder. A match there isn't novel. In the TUI that triggers the D7 prompt. On the server it links the existing note (§9).
 
+*[Deviation: until step 6 builds the D7 prompt, the TUI treats an archived match as a use once (§6.3). The field takes the archived note's name as the folder lists it, nothing is created, and the status line reads `'<name>' is archived; linked without restocking`. That holds on the sub-form path, in a terminal too small for the sub-form, and at submit for a value that never went through the dropdown, where the summary says it. A name the dropdown already linked is checked again at submit, so the summary repeats the message.]*
+
+*[Deviation: the check reads `<source>/<archive.folder>/` only, the folder `shelf::find` reads when given the listing folder. The TUI decides novelty before the sub-form collects the path's values, so the folder the template's `path` would resolve to isn't known yet, and the server follows the same rule so the two agree. A template that routes into subfolders keeps one archive per subfolder (§4.1), such as `Brewers/Pour Over/archive/`, and the check doesn't see those. Retyping a name archived there still creates a new note.]*
+
+*[Deviation: a missing archive folder, or a 404 over the API, means nothing is archived. The Local REST API also answers 404 for a folder with no files under it. Any other failure to read the folder means Pour can't rule out a duplicate, so it creates nothing. The server saves the capture with an `autocreate_failed` warning. The TUI shows the error and opens nothing, or at submit saves the capture and puts the error in the summary. The folder is read only when a value would otherwise be novel, never at form open, and a field without an archive table sends no extra request.]*
+
 Ordering with `post_create_command = "templater:run"` matters. Pour writes the `## Bags` section into the initial file content, so Templater runs on a note that already has it. The bean Templater template must not emit its own `## Bags` heading. The existing `## Brew Log` table is unrelated and stays.
+
+*[As built: the first PUT carries the log, and the command is sent after it. `tests/server_archived.rs` checks the order over the stand-in.]*
 
 ## 7. Transport additions
 
@@ -278,6 +292,8 @@ On any `dynamic_select` backed by an archive-enabled template. The keys below ar
 | `Enter` on an archived option | The D7 prompt: `[r] restock  [o] use once  [esc] cancel`. `r` runs the restock form (§6.2) as an overlay, then returns to the capture with the option selected. |
 
 Typing an exact archived name into an `allow_create` select and confirming opens the same prompt instead of the inline create flow.
+
+*[Deviation: until step 6, confirming a typed archived name links it as a use once and says so on the status line, instead of opening the prompt. See §6.4. The match ignores case and surrounding spaces, and also matches on the sanitized filename, as the on-shelf check does.]*
 
 ### 8.2 Ordering
 
@@ -341,6 +357,10 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 - Submit autocreate checks the archive folder before treating a value as novel. An archived match links `[[<name>]]` and creates nothing. It's recorded as a use once and reported in the response's warnings (`code: "option_archived"`) so the PWA can say so later.
 - The listing and the archived-match check live in one helper, which the TUI, the options handler and the autocreate step all call. The #40 fix goes in the same place.
 
+*[As built: the check is `data::find_archived`, next to `fetch_options_with_tier` in `src/data/mod.rs`. §6.4's notes cover the folder it reads, its subfolder limit, and what happens when the archive folder can't be read. It is a separate function, since the options handler lists on-shelf names only and never reads the archive folder. The TUI dropdown, `autocreate::run` and the server's autocreate step call it. It never reads or writes the `state.json` cache.]*
+
+*[Deviation: the server decides an archived match before it requires `auto_create_inputs`, so a submit naming an archived option links it with or without them. Inputs that are sent are still validated. "Recorded as a use once" means the response warning and nothing stored: no history entry, cache entry or file. The capture writes the value as submitted, as it does for an on-shelf match, and `auto_created` gets no entry for the field. The warning's message holds no typed value and no path. The PWA shows nothing for `option_archived` yet, and still opens its create overlay for an archived name.]*
+
 **v2 sketch, not part of this spec's scope:** `GET /api/v1/options/:module/:field?archived=true`, plus `POST .../archive` and `POST .../restock` wrapping §6.1 and §6.2, and PWA long-press on an option. Keep the §6 functions transport-agnostic and free of TUI types so these are thin.
 
 ## 10. Edge cases
@@ -354,6 +374,7 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 - **Restock fields missing at top level** (old notes). The seed row leaves those cells blank, and restock defaults are empty.
 - **Removal before added.** Rejected at the date prompt.
 - **Template without `archive`.** Dropdown behavior is unchanged, and the archive keys do nothing (hidden from the help line).
+- **Comments on rewritten keys.** Archive and restock drop a trailing YAML comment from every frontmatter key they rewrite: the status key, the count key, the date key each operation sets, and every restock field. Comments on other lines survive. Update mode has always done the same, since the patcher writes the whole `key: value` line. The comments in §4.2's example on `status`, `roast_date`, `bag_weight_g`, `price`, `source` and `bags` won't survive the first archive or restock.
 - **Priors and lookups.** Unaffected. Priors match on capture frontmatter, not on the option's folder. Lookups (not built) must resolve `[[name]]` across a source and its archive, which [[pour-lookup-fields]] should note.
 - **Multiple machines.** Archive state lives in the vault, so it syncs with the vault. Recent order is per machine by design. Shelf order comes from the vault, so it matches everywhere.
 
@@ -374,7 +395,7 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 4. ~~Config schema for `[templates.<n>.archive]` and validation.~~ Done, with the deviations noted in §5. Nothing acts on the table yet.
 5. Split in two:
    - 5a. ~~§6 operations, including the lazy seed.~~ Done in `src/shelf/`, with the changes noted in §6, and a config rule that the archive key names and `restock` fields are keys Pour can write and find again (§5). Nothing calls them yet.
-   - 5b. §6.4's bag-1 seed in autocreate (TUI and server), the archived-match check sharing one helper with the listing (§9), the server's `option_archived` warning, and the `config_version` question. The CHANGELOG entry for the archive table goes here, where the table first changes what Pour writes.
+   - 5b. ~~§6.4's bag-1 seed in autocreate (TUI and server), the archived-match check sharing one helper with the listing (§9), the server's `option_archived` warning, and the `config_version` question. The CHANGELOG entry for the archive table goes here, where the table first changes what Pour writes.~~ Done, with the changes noted in §5, §6.4, §8.1 and §9. The TUI's use once stands in for the D7 prompt until step 6, and the schema is at `config_version` `0.5.0`.
 6. Dropdown keys, the D7 prompt and the restock overlay.
 7. Shelf order (`archive.order`, the age hint, the `order` key), then `order = "recent"` and `recent_options.json`.
 8. Shelf screen.

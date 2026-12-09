@@ -307,6 +307,15 @@ The filename is sanitized: characters invalid on any platform (`:`  `?`  `*`  `<
 
 The new entry is appended to the in-memory cache so the next dropdown opens with the value available immediately. Creation is best-effort — a transport failure is logged to stderr but does not block form submission.
 
+__Archived names.__ When the field's `create_template` has an [[#Archive Table|archive table]], a value missing from the listing is checked against the archive folder before Pour creates anything. The folder is `{source}/{archive.folder}/`, read through the active transport, and the match follows the same rule as the listing: case and surrounding spaces don't count, and the sanitized filename counts too. A match is linked as a use once. Nothing is created, nothing in the vault changes, and no bag is added:
+
+- In the TUI, pressing `Enter` on the typed value fills the field with the archived note's name as the folder lists it, and the status line reads `'<name>' is archived; linked without restocking`. No sub-form opens. The same holds in a terminal too small for the sub-form. A value that reaches submit without the dropdown, from a preset for instance, is checked there, and the summary says the same thing.
+- On `pour serve`, the capture saves with the value as submitted, `auto_created` has no entry for the field, and the 201 carries a warning with code `option_archived` and the field's name. This is decided before `auto_create_inputs` are required, so a submit without them still links. Inputs that are sent are still validated.
+
+A missing archive folder, or a 404 over the API, means nothing is archived. Any other failure to read it, such as a network error, a 5xx or a permission error, means Pour can't rule out a duplicate, so it creates nothing. In the TUI the error shows on the status line and the typed text stays in the field's search, or at submit the summary shows it and the capture still saves. On `pour serve` the capture saves with an `autocreate_failed` warning. The archive folder is never read when a form opens, only when a value would otherwise be novel, and a field without an archive table sends no extra request.
+
+Known limit: a template whose `path` routes notes into subfolders (`Brewers/{{category}}/{{name}}.md`) keeps one archive folder per subfolder, such as `Brewers/Pour Over/archive/`. The check reads only `{source}/{archive.folder}/`, so a name archived in a subfolder's archive still counts as novel and gets a new note.
+
 ### Combined Example (Bare Stub)
 
 ```toml
@@ -401,6 +410,8 @@ bag_weight_g: "250"
 ```
 
 The `number` value comes out quoted, as it does for create-mode `number` fields (see [[#`number`]]).
+
+If the template has an [[#Archive Table|archive table]], the note also starts with its log. The status key holds the `shelf` value, the count key holds `1`, and `last_added` holds the same date as `date`. Below the frontmatter come the log heading, the header row and one open row: `added` is that date, each restock column holds the value the frontmatter got for that field, which is the typed value or else the field's `default`, and `removed` is blank. A restock field with neither gets a blank cell and no key. The TUI and `pour serve` write the same bytes.
 
 Then `post_create_command` fires `templater:run`, which can add body content (brew log table, tasting notes section, metadata) via an Obsidian Templater template.
 
@@ -711,7 +722,7 @@ title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `config_version` | string | Optional semver string declaring the config schema version. Defaults to `"0.1.0"` when absent. Current version: `"0.4.0"`. It must be `major.minor.patch` with numeric segments and no leading zeros. A config newer than the build is rejected at load with an "update Pour" message. While the major is `0`, the minor decides that, so a `0.5.0` config fails on a `0.4.0` build. Older versions always load. The schema version is separate from the app version in `Cargo.toml`. |
+| `config_version` | string | Optional semver string declaring the config schema version. Defaults to `"0.1.0"` when absent. Current version: `"0.5.0"`. It must be `major.minor.patch` with numeric segments and no leading zeros. A config newer than the build is rejected at load with an "update Pour" message. While the major is `0`, the minor decides that, so a `0.6.0` config fails on a `0.5.0` build. Older versions always load. The schema version is separate from the app version in `Cargo.toml`. |
 | `[vault].base_path` | string | Absolute path to the Obsidian vault root |
 | `[vault.platform]` | table | Per-OS overrides for `base_path`, keyed by `std::env::consts::OS` (`linux`, `macos`, `windows`). A key matching the running OS wins; otherwise `base_path` is used. |
 | `[vault].api_port` | integer | REST API port (default: `27124`) |
@@ -782,7 +793,7 @@ Templates define the note structure created when a `dynamic_select` field with `
 
 `[templates.<name>.archive]` sets up option archiving for every `dynamic_select` whose `create_template` names this template. Nothing goes on the field itself. See [[pour-option-archive]].
 
-**The table does nothing yet.** Config load reads it and checks it. The archive and restock operations that act on it exist (`src/shelf/`), but nothing you can run calls them until the dropdown keys land.
+What the table changes today is autocreate. A note created through the template starts with its log and summary keys (see [[#Template-Driven Creation]]), and a typed value that names a note in the archive folder is linked instead of created (see [[#Auto-create Behavior]]). The archive and restock operations exist (`src/shelf/`), but nothing you can run calls them until the dropdown keys land. A config that uses the table should declare `config_version = "0.5.0"`, so an older Pour refuses it instead of ignoring the table.
 
 Archive and restock write the frontmatter keys below and each `restock` field as a top-level key, so all of those names have to be keys Pour can write and then find again. See the `archive.keys` and `archive.restock` rules under Validation Rules.
 

@@ -171,7 +171,7 @@ paths:
                 vault:
                   date_format: "%Y%m%d"
                   transport_mode: API
-                config_version: "0.4.0"
+                config_version: "0.5.0"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -1091,11 +1091,11 @@ components:
         config_version:
           type: string
           description: >
-            Version of the pour config schema (e.g. `"0.4.0"`). The PWA may
+            Version of the pour config schema (e.g. `"0.5.0"`). The PWA may
             use this to detect incompatible config shapes across updates.
             Falls back to `"0.1.0"` when the config file has no
             `config_version` key.
-          example: "0.4.0"
+          example: "0.5.0"
 
     Module:
       type: object
@@ -1690,7 +1690,9 @@ components:
             Machine-readable warning slug: `"autocreate_failed"`,
             `"history_record_failed"`, `"frontmatter_update_notice"` (an
             `update` write inserted a key the note lacked, or fell back from
-            the API to the filesystem), or `"post_write_shell_failed"`.
+            the API to the filesystem), `"post_write_shell_failed"`, or
+            `"option_archived"` (a `dynamic_select` value named a note in its
+            archive folder; the capture links it and no note was created).
           example: autocreate_failed
         field:
           type: ["string", "null"]

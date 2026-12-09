@@ -694,14 +694,21 @@ impl Config {
     /// alongside the crate version, which conflated the two. No config has ever
     /// declared 1.0.0; `resources/config_archive/` records the real line —
     /// `mads_config_v2.toml` is 0.2.0, `v3` is 0.3.0, and the shipped configs
-    /// are now 0.4.0.
+    /// declared 0.4.0 until they moved to 0.5.0 with this constant.
+    ///
+    /// `0.5.0` is the first version in which `[templates.<name>.archive]`
+    /// changes what Pour writes: autocreate through an archive-enabled template
+    /// seeds the note's log, and a typed value naming an archived note is
+    /// linked instead of created. An older binary ignores the table without a
+    /// word, so a config that relies on it declares `0.5.0` and older builds
+    /// refuse it.
     ///
     /// The schema stays on 0.x deliberately. Under semver, 0.x makes minor the
     /// breaking axis, and that matches reality here: a new `WriteMode` or
     /// `FieldType` variant is a hard parse error on any older binary, so almost
     /// every schema addition breaks old readers. A 1.x track would promise
     /// minor-level backward compatibility the schema cannot keep.
-    pub const CURRENT_CONFIG_VERSION: &'static str = "0.4.0";
+    pub const CURRENT_CONFIG_VERSION: &'static str = "0.5.0";
 
     /// Atomically write `content` to `path`.
     ///
