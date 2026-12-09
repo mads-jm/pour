@@ -461,6 +461,7 @@ fn add_field_with_show_when_persisted() {
         list: false,
         unit: None,
         goal: None,
+        format: None,
     };
 
     Config::add_field_on_disk("coffee", &new_field).expect("add_field should succeed");
@@ -696,6 +697,7 @@ fn add_field_appends_to_module() {
         list: false,
         unit: None,
         goal: None,
+        format: None,
     };
 
     Config::add_field_on_disk("coffee", &new_field).expect("add_field should succeed");
@@ -742,6 +744,7 @@ fn add_field_to_nonexistent_module_errors() {
         list: false,
         unit: None,
         goal: None,
+        format: None,
     };
 
     let result = Config::add_field_on_disk("nonexistent", &new_field);
@@ -826,6 +829,7 @@ fn add_field_preserves_comments() {
         list: false,
         unit: None,
         goal: None,
+        format: None,
     };
 
     Config::add_field_on_disk("coffee", &new_field).expect("add_field should succeed");
@@ -883,6 +887,7 @@ fn make_simple_module(mode: WriteMode, path: &str) -> ModuleConfig {
             list: false,
             unit: None,
             goal: None,
+            format: None,
         }],
     }
 }

@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use crate::config::{
-    Config, FieldConfig, FieldTarget, FieldType, ModuleConfig, ShowWhen, SubFieldConfig,
-    SubFieldType, TemplateConfig, TemplateFieldConfig, TemplateFieldType,
+    Config, FieldConfig, FieldFormat, FieldTarget, FieldType, ModuleConfig, ShowWhen,
+    SubFieldConfig, SubFieldType, TemplateConfig, TemplateFieldConfig, TemplateFieldType,
 };
 
 use super::response::{
@@ -44,6 +44,12 @@ pub fn template_field_type_wire(ft: &TemplateFieldType) -> &'static str {
         TemplateFieldType::Text => "text",
         TemplateFieldType::Number => "number",
         TemplateFieldType::StaticSelect => "static_select",
+    }
+}
+
+pub fn field_format_wire(f: FieldFormat) -> &'static str {
+    match f {
+        FieldFormat::Date => "date",
     }
 }
 
@@ -142,6 +148,8 @@ impl From<&TemplateFieldConfig> for TemplateFieldDto {
             options: tf.options.clone(),
             default: tf.default.clone(),
             allow_create: tf.allow_create.unwrap_or(false),
+            format: tf.format.map(field_format_wire),
+            format_hint: tf.format.map(crate::autocreate::format_hint),
         }
     }
 }

@@ -1065,6 +1065,187 @@ async fn submit_auto_create_templated_note_has_full_frontmatter() {
     );
 }
 
+/// #40: a value that exists only in a stale cache entry, while the source
+/// folder lists empty, is novel. The empty listing wins and the note is made.
+#[tokio::test]
+async fn submit_auto_create_ignores_stale_cache_when_source_folder_is_empty() {
+    let _lock = ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let base = fwd(tmp.path());
+    let _env = EnvGuard::set("POUR_HOME", tmp.path().join("home").to_str().unwrap());
+
+    let mut cache = pour::data::cache::Cache::load();
+    cache.set("Brew/Beans", vec!["Archived Bean".into()]);
+    cache.save().unwrap();
+
+    std::fs::create_dir_all(tmp.path().join("Brew").join("Beans")).unwrap();
+
+    let state = make_state(autocreate_config(&base), tmp.path());
+    let router = make_router(state);
+
+    let req = json_request(
+        "brew",
+        Some("test-token"),
+        json!({ "field_values": { "bean": "Archived Bean" } }),
+    );
+    let resp = router.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+
+    let json = body_json(resp.into_body()).await;
+    let auto_created = json["auto_created"].as_array().unwrap();
+    assert_eq!(auto_created.len(), 1, "expected one auto-create: {json}");
+    assert!(
+        tmp.path().join("Brew/Beans/Archived Bean.md").exists(),
+        "option note must be created"
+    );
+}
+
+/// Config with a templated dynamic_select whose template has a
+/// `format = "date"` field.
+fn autocreate_dated_config(base_path: &str) -> pour::config::Config {
+    let toml = format!(
+        r#"
+config_version = "0.4.0"
+[vault]
+base_path = "{base_path}"
+
+[templates.bean_template]
+path = "Brew/Beans/{{{{name}}}}.md"
+
+[[templates.bean_template.fields]]
+name = "roast_date"
+field_type = "text"
+prompt = "Roast date"
+format = "date"
+
+[modules.brew]
+mode = "create"
+path = "Brew/note.md"
+
+[[modules.brew.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+source = "Brew/Beans"
+allow_create = true
+create_template = "bean_template"
+required = true
+"#
+    );
+    pour::config::Config::from_toml(&toml).expect("autocreate dated config")
+}
+
+async fn submit_dated(
+    tmp: &tempfile::TempDir,
+    bean: &str,
+    roast_date: &str,
+) -> (StatusCode, serde_json::Value) {
+    let state = make_state(autocreate_dated_config(&fwd(tmp.path())), tmp.path());
+    let router = make_router(state);
+    let req = json_request(
+        "brew",
+        Some("test-token"),
+        json!({
+            "field_values": { "bean": bean },
+            "auto_create_inputs": { "bean": { "roast_date": roast_date } }
+        }),
+    );
+    let resp = router.oneshot(req).await.unwrap();
+    let status = resp.status();
+    (status, body_json(resp.into_body()).await)
+}
+
+#[tokio::test]
+async fn submit_invalid_template_date_returns_400_and_writes_nothing() {
+    let _lock = ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let _env = EnvGuard::set("POUR_HOME", tmp.path().join("home").to_str().unwrap());
+    std::fs::create_dir_all(tmp.path().join("Brew").join("Beans")).unwrap();
+
+    for bad in ["09/11/2026", "2026-02-30", "2026-9-11", "07.15.2026"] {
+        let (status, json) = submit_dated(&tmp, "Kenya", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {json}");
+        assert_eq!(json["error"]["code"], "validation_failed", "{bad}: {json}");
+        let fields = json["error"]["details"]["fields"].as_array().unwrap();
+        assert_eq!(fields.len(), 1, "{bad}: {json}");
+        // Names the parent field so the PWA's `err-<field>` slot shows it.
+        assert_eq!(fields[0]["field"], "bean");
+        assert_eq!(fields[0]["code"], "invalid_date");
+        assert_eq!(fields[0]["template_field"], "roast_date");
+        assert_eq!(fields[0]["value"], bad);
+        // The PWA prints `message`, so it carries the TUI's wording, built
+        // from the template field's prompt.
+        assert_eq!(
+            fields[0]["message"],
+            "Roast date: enter a date as YYYY-MM-DD, e.g. 2026-09-11"
+        );
+    }
+
+    assert!(
+        !tmp.path().join("Brew/Beans/Kenya.md").exists(),
+        "option note must not be written"
+    );
+    assert!(
+        !tmp.path().join("Brew/note.md").exists(),
+        "capture must not be written"
+    );
+}
+
+#[tokio::test]
+async fn submit_valid_template_date_lands_as_the_bare_date() {
+    let _lock = ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let _env = EnvGuard::set("POUR_HOME", tmp.path().join("home").to_str().unwrap());
+    std::fs::create_dir_all(tmp.path().join("Brew").join("Beans")).unwrap();
+
+    // Surrounding whitespace is trimmed, not rejected.
+    let (status, json) = submit_dated(&tmp, "Kenya", " 2026-09-11 ").await;
+    assert_eq!(status, StatusCode::CREATED, "{json}");
+
+    let note = std::fs::read_to_string(tmp.path().join("Brew/Beans/Kenya.md")).unwrap();
+    let line = note
+        .lines()
+        .find(|l| l.starts_with("roast_date:"))
+        .unwrap_or_else(|| panic!("no roast_date line in:\n{note}"));
+    assert_eq!(line, "roast_date: 2026-09-11");
+}
+
+#[tokio::test]
+async fn submit_empty_template_date_is_accepted() {
+    let _lock = ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let _env = EnvGuard::set("POUR_HOME", tmp.path().join("home").to_str().unwrap());
+    std::fs::create_dir_all(tmp.path().join("Brew").join("Beans")).unwrap();
+
+    let (status, json) = submit_dated(&tmp, "Kenya", "").await;
+    assert_eq!(status, StatusCode::CREATED, "{json}");
+    let note = std::fs::read_to_string(tmp.path().join("Brew/Beans/Kenya.md")).unwrap();
+    assert!(
+        !note.contains("roast_date"),
+        "empty value is omitted:\n{note}"
+    );
+}
+
+/// Inputs are checked whenever they are sent, even when the value already
+/// exists and autocreate would never use them.
+#[tokio::test]
+async fn submit_invalid_template_date_rejects_even_for_an_existing_value() {
+    let _lock = ENV_LOCK.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let _env = EnvGuard::set("POUR_HOME", tmp.path().join("home").to_str().unwrap());
+    let beans = tmp.path().join("Brew").join("Beans");
+    std::fs::create_dir_all(&beans).unwrap();
+    std::fs::write(beans.join("Kenya.md"), "---\n---\n").unwrap();
+
+    let (status, json) = submit_dated(&tmp, "Kenya", "09/11/2026").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
+    assert_eq!(
+        json["error"]["details"]["fields"][0]["code"],
+        "invalid_date"
+    );
+    assert!(!tmp.path().join("Brew/note.md").exists());
+}
+
 /// Auto-create failure: transport write fails → still returns 201 with warning.
 #[tokio::test]
 async fn submit_auto_create_failure_populates_warnings_and_still_returns_201() {

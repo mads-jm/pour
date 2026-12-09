@@ -1,8 +1,9 @@
 /// Handler for `GET /api/v1/options/{module}/{field}` (§6.3).
 ///
 /// Resolves options for a `dynamic_select` field using a 3-tier fallback:
-/// transport → cache → empty. Exposes the tier that served the result so
-/// the PWA can show "live" vs "cached" badges.
+/// transport → cache → empty (`data::fetch_options_with_tier`). Exposes the
+/// tier that served the result so the PWA can show "live" vs "cached" badges.
+/// An empty source folder is a `transport` answer with no options.
 ///
 /// Cache strategy: per-request load+save rather than a global Mutex. This
 /// works correctly for low-traffic LAN use but races on concurrent requests
@@ -21,8 +22,8 @@ use super::super::{
     dto::{error_codes, error_response},
 };
 use crate::config::FieldType;
+use crate::data::OptionsTier;
 use crate::data::cache::Cache;
-use crate::transport::Transport;
 
 #[derive(Serialize)]
 pub struct OptionsResponse {
@@ -81,59 +82,19 @@ pub async fn handler(
         }
     };
 
-    // 3-tier fetch with tier tracking.
-    let (options, tier) = fetch_with_tier(&state.transport, source_path).await;
+    // 3-tier fetch with tier tracking. Per-request load+save (see the TODO
+    // above); the cache is only written when the listing answered.
+    let mut cache = Cache::load();
+    let (options, tier) =
+        crate::data::fetch_options_with_tier(&state.transport, source_path, &mut cache).await;
+    if tier == OptionsTier::Transport {
+        let _ = cache.save();
+    }
 
     Json(OptionsResponse {
         options,
         source_path: source_path.to_string(),
-        tier,
+        tier: tier.as_str(),
     })
     .into_response()
-}
-
-/// Fetch options and report which tier served them.
-///
-/// Per-request load+save strategy: avoids a global Mutex while still updating
-/// the on-disk cache on successful transport fetches.
-async fn fetch_with_tier(transport: &Transport, source_path: &str) -> (Vec<String>, &'static str) {
-    // Tier 1: transport.
-    if let Ok(items) = transport.list_directory(source_path).await
-        && !items.is_empty()
-    {
-        let normalized = normalize(items);
-        // Best-effort cache update.
-        let mut cache = Cache::load();
-        cache.set(source_path, normalized.clone());
-        let _ = cache.save();
-        return (normalized, "transport");
-    }
-
-    // Tier 2: cache.
-    let cache = Cache::load();
-    if let Some(items) = cache.get(source_path)
-        && !items.is_empty()
-    {
-        return (items, "cache");
-    }
-
-    // Tier 3: empty.
-    (vec![], "empty")
-}
-
-/// Normalize raw directory entries to file stems (strip `.md`, exclude dirs).
-fn normalize(items: Vec<String>) -> Vec<String> {
-    use std::path::Path;
-    items
-        .into_iter()
-        .filter(|s| !s.ends_with('/'))
-        .map(|s| {
-            Path::new(&s)
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or(&s)
-                .to_string()
-        })
-        .filter(|s| !s.is_empty())
-        .collect()
 }

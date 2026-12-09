@@ -6,7 +6,7 @@ aliases:
   - shelf
   - bag log
 date created: Tuesday, November 10th 2026, 4:29:24 pm
-status: draft — scoped, not started
+status: draft — in progress (§12 steps 1 and 2 done)
 date modified: Tuesday, November 10th 2026, 6:39:52 pm
 ---
 
@@ -168,7 +168,7 @@ Absent, `order` is `"shelf"` on an archive-enabled field and `"listing"` everywh
 - `heading` starts with `#`.
 - `labels` keys must be `restock` names, `added` or `removed`. Rendered headers must be unique.
 - `keys` values must be unique and must not collide with a template field name or with `date`/`name`.
-- `format = "date"` is valid only on `text` fields.
+- `format = "date"` is valid only on `text` fields. *[As built: template `text` fields only. A module field with `format` fails to load as template-only, because D11 applies the rule at create and restock, both template contexts. A `default` on the field must itself be a valid date, with no surrounding spaces.]*
 - `archive.order` is non-empty if present, with unique entries. Entries should be `format = "date"` fields, `date`, or the `last_added`/`last_removed` keys. Any other key warns, since Pour can only sort on values that parse as dates.
 - `order` is valid only on `static_select` and `dynamic_select`. `"recent"` works on both. `"shelf"` requires an archive-enabled `create_template`.
 - A field with a `create_template` that has `archive` must also have a `source`. Its source should be the template's folder (a mismatch warns but doesn't fail, since a templated path can route elsewhere).
@@ -341,8 +341,8 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 
 ## 12. Build order
 
-1. #40: an empty listing is a valid answer. A shared options helper used by all three callers.
-2. `format = "date"` on `text` fields (TUI and server validation, `invalid_date` error code).
+1. ~~#40: an empty listing is a valid answer. A shared options helper used by all three callers.~~ Done: `data::fetch_options_with_tier`.
+2. ~~`format = "date"` on `text` fields (TUI and server validation, `invalid_date` error code).~~ Done, on template `text` fields only (see §5).
 3. `move_note` and `rewrite_note` on both transports, with tests for the mtime guard, the API copy-verify-delete, and table edits on fixtures taken from real bean notes.
 4. Config schema for `[templates.<n>.archive]` and validation.
 5. §6 operations, including the lazy seed. The archived-match check in autocreate (TUI and server).

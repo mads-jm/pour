@@ -281,7 +281,7 @@ prompt = "Bean"
 source = "Coffee/Beans"
 ```
 
-__TUI__: Same dropdown interaction as `static_select`. Options are populated via the 3-tier fallback: API directory listing, filesystem scan, JSON cache (`~/.pour/cache/state.json`), then freetext input if all fail.
+__TUI__: Same dropdown interaction as `static_select`. Options are populated via the 3-tier fallback: a directory listing over the active transport (API or filesystem scan), then the JSON cache (`~/.pour/cache/state.json`), then freetext input. Options are the stems of the folder's `.md` notes; subfolders and other files are skipped. A listing that succeeds with no notes is an empty dropdown, not a cue to read the cache; the cache answers only when the listing errors (missing folder, unreachable API).
 
 When `allow_create = true`, the user can type characters directly into the field to filter the dropdown options (case-insensitive substring match). If typing produces no matching options, `Enter` accepts the typed text as a novel value. `Backspace` trims the typed text. `Esc` clears the search buffer before closing the dropdown. Navigating away (Tab/Shift-Tab) discards any unsaved search text.
 
@@ -775,6 +775,7 @@ Templates define the note structure created when a `dynamic_select` field with `
 | `options` | string[] | conditional | Required for `static_select` |
 | `default` | string | no | Pre-filled value. If the user leaves a field empty and no default exists, the key is omitted from frontmatter. |
 | `allow_create` | bool | no | Only valid on `static_select` template fields. Accepts a typed value outside `options` and appends it to the field's `options` in `config.toml` after the note is written. See [[#Template Fields and `allow_create`]]. |
+| `format` | string | no | Only valid on `text` template fields, and only value is `"date"`. The field then takes a real calendar date written `YYYY-MM-DD` (`2026-09-11`). Empty still passes and the key is omitted. Surrounding whitespace is trimmed before the value is written. A bad value blocks the note: the TUI sub-form shows an error naming the field's prompt and keeps what you typed; `pour serve` returns 400 `validation_failed` with per-field code `invalid_date`. The PWA refuses it when you tap Confirm in the create overlay, with the message under the field, and reopens the overlay if a bad date reaches the server anyway. Not valid on module fields. |
 
 ### How Pour Templates Relate to Obsidian Templater
 
@@ -804,6 +805,10 @@ This means Pour handles *data capture* and Templater handles *presentation* — 
 - `create_template` is only valid on `dynamic_select` fields with `allow_create = true`
 - `post_create_command` requires `create_template` to be set on the same field
 - Referenced template names must exist in `[templates]`
+- `format` is only valid on `text` template fields; `number` and `static_select` template fields reject it
+- `format` accepts only `"date"`; any other value is a parse error
+- A `default` on a `format = "date"` field must itself be a valid `YYYY-MM-DD` date, with no surrounding whitespace and not empty. The note writes a default as configured, so ` 2026-09-11 ` or `""` would otherwise reach frontmatter. Leave `default` out to mean unknown
+- `format` on a module field (`[[modules.<name>.fields]]`) is rejected as template-only
 
 ### Module Validation Rules (Root, Frontmatter, Hooks)
 

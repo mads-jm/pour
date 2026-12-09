@@ -71,7 +71,7 @@ __API Authentication:__ The REST API plugin requires a Bearer token. Pour resolv
 
 ### __3.2 Dynamic Data Fetching & Caching__
 
-3-tier fallback with async background refresh. *[Deviation: there is no background refresh. The form waits for `fetch_options`, which tries the transport first and reads the cache only when that fails or returns nothing. See ADR-003.]* The three data source tiers are: (1) transport layer (API or FS scan), (2) JSON cache (`~/.pour/cache/state.json`), (3) empty vector — which causes the field to accept freetext. Freetext is a UI mode, not a data source, which is why the count is three rather than four. See also [[The-3-Tier-Data-Fallback]].
+3-tier fallback with async background refresh. *[Deviation: there is no background refresh. The form waits for `fetch_options`, which tries the transport first and reads the cache only when the listing errors; an empty listing is an answer (#40). See ADR-003.]* The three data source tiers are: (1) transport layer (API or FS scan), (2) JSON cache (`~/.pour/cache/state.json`), (3) empty vector — which causes the field to accept freetext. Freetext is a UI mode, not a data source, which is why the count is three rather than four. See also [[The-3-Tier-Data-Fallback]].
 
 #### Inline Creation (`allow_create`)
 

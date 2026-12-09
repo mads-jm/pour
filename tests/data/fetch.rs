@@ -1,6 +1,7 @@
 use pour::data::cache::Cache;
-use pour::data::fetch_options;
+use pour::data::{OptionsTier, fetch_options, fetch_options_with_tier};
 use pour::transport::Transport;
+use pour::transport::api::ApiClient;
 use pour::transport::fs::FsWriter;
 use tempfile::tempdir;
 
@@ -87,8 +88,10 @@ async fn returns_empty_when_transport_and_cache_both_miss() {
     assert!(items.is_empty());
 }
 
+/// #40: an empty folder is an answer, not a failure. Inverted from
+/// `transport_empty_dir_falls_back_to_cache`, which asserted the bug.
 #[tokio::test]
-async fn transport_empty_dir_falls_back_to_cache() {
+async fn transport_empty_dir_returns_no_options_and_empties_cache() {
     let dir = tempdir().unwrap();
     // Create the directory but leave it empty (no .md files).
     let empty_dir = dir.path().join("Empty");
@@ -100,7 +103,105 @@ async fn transport_empty_dir_falls_back_to_cache() {
     let mut cache = Cache::load_from(cache_path);
     cache.set("Empty", vec!["Stale Item".into()]);
 
-    let items = fetch_options(&transport, "Empty", &mut cache).await;
+    let (items, tier) = fetch_options_with_tier(&transport, "Empty", &mut cache).await;
 
-    assert_eq!(items, vec!["Stale Item"]);
+    assert!(items.is_empty(), "stale cache must not answer: {items:?}");
+    assert_eq!(tier, OptionsTier::Transport);
+    assert_eq!(
+        cache.get("Empty"),
+        Some(Vec::<String>::new()),
+        "the cache entry becomes an empty list"
+    );
+}
+
+/// The archive layout: every note moved into `<source>/archive/`. A subfolder
+/// is not an option, so the listing is empty and the stale cache stays out.
+#[tokio::test]
+async fn folder_holding_only_a_subfolder_returns_no_options() {
+    let dir = tempdir().unwrap();
+    let archive = dir.path().join("Beans").join("archive");
+    std::fs::create_dir_all(&archive).unwrap();
+    std::fs::write(archive.join("Kenya.md"), "").unwrap();
+
+    let transport = fs_transport(dir.path());
+    let mut cache = Cache::load_from(dir.path().join("cache.json"));
+    cache.set("Beans", vec!["Kenya".into()]);
+
+    let (items, tier) = fetch_options_with_tier(&transport, "Beans", &mut cache).await;
+
+    assert!(items.is_empty(), "got {items:?}");
+    assert_eq!(tier, OptionsTier::Transport);
+}
+
+/// A missing folder is a listing error, so the cache still answers.
+#[tokio::test]
+async fn missing_folder_falls_back_to_cache_with_cache_tier() {
+    let dir = tempdir().unwrap();
+    let transport = fs_transport(dir.path());
+    let mut cache = Cache::load_from(dir.path().join("cache.json"));
+    cache.set("Coffee/Beans", vec!["Cached Bean".into()]);
+
+    let (items, tier) = fetch_options_with_tier(&transport, "Coffee/Beans", &mut cache).await;
+
+    assert_eq!(items, vec!["Cached Bean"]);
+    assert_eq!(tier, OptionsTier::Cache);
+    assert_eq!(
+        cache.get("Coffee/Beans"),
+        Some(vec!["Cached Bean".to_string()]),
+        "a failed listing leaves the cache entry alone"
+    );
+}
+
+/// An unreachable API is a listing error, so the cache still answers.
+#[tokio::test]
+async fn unreachable_api_falls_back_to_cache() {
+    let dir = tempdir().unwrap();
+    // Ask the OS for a free port, then release it, so nothing listens there.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let client = ApiClient::new(port, "fake-key".to_string()).unwrap();
+    let transport = Transport::Api(client);
+    let mut cache = Cache::load_from(dir.path().join("cache.json"));
+    cache.set("Coffee/Beans", vec!["Cached Bean".into()]);
+
+    let (items, tier) = fetch_options_with_tier(&transport, "Coffee/Beans", &mut cache).await;
+
+    assert_eq!(items, vec!["Cached Bean"]);
+    assert_eq!(tier, OptionsTier::Cache);
+}
+
+/// A failed listing with an empty cache entry is the empty tier, not cache.
+#[tokio::test]
+async fn failed_listing_with_empty_cache_entry_is_empty_tier() {
+    let dir = tempdir().unwrap();
+    let transport = fs_transport(dir.path());
+    let mut cache = Cache::load_from(dir.path().join("cache.json"));
+    cache.set("Gone", Vec::new());
+
+    let (items, tier) = fetch_options_with_tier(&transport, "Gone", &mut cache).await;
+
+    assert!(items.is_empty());
+    assert_eq!(tier, OptionsTier::Empty);
+}
+
+/// Option names keep every dot. The old listing ran a second `file_stem` over
+/// names the filesystem backend had already stemmed, so `Kenya v1.5` came back
+/// as `Kenya v1`.
+#[tokio::test]
+async fn dotted_note_names_survive_listing() {
+    let dir = tempdir().unwrap();
+    let beans = dir.path().join("Beans");
+    std::fs::create_dir_all(&beans).unwrap();
+    std::fs::write(beans.join("Kenya v1.5.md"), "").unwrap();
+    std::fs::write(beans.join("cover.jpg"), "").unwrap();
+
+    let transport = fs_transport(dir.path());
+    let mut cache = Cache::load_from(dir.path().join("cache.json"));
+
+    let items = fetch_options(&transport, "Beans", &mut cache).await;
+
+    assert_eq!(items, vec!["Kenya v1.5"]);
 }

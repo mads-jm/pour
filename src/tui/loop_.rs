@@ -1089,6 +1089,7 @@ fn handle_add_field(app: &mut App) {
         list: false,
         unit: None,
         goal: None,
+        format: None,
     };
 
     match Config::add_field_on_disk(&module_key, &new_field) {
@@ -1408,6 +1409,7 @@ fn handle_save_new_module(app: &mut App) {
             list: false,
             unit: None,
             goal: None,
+            format: None,
         }],
     };
 

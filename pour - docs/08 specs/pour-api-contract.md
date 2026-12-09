@@ -128,6 +128,15 @@ __Validation errors__ include a `details.fields` array describing each rejected 
 
 Per-field `code` values in use: `required`, `invalid_number`, `invalid_toggle` (a `toggle` value that is not a boolean word), `invalid_counter` (a `counter` token that is neither `N` nor `=N`). A malformed value token is always a `400 validation_failed`, never a `500 write_error`.
 
+`invalid_date` covers a value in `auto_create_inputs` that breaks a template field's `format = "date"` rule (not a real `YYYY-MM-DD` date; empty passes). Its entry names the __parent__ `dynamic_select` field in `field`, not the template field, and adds `template_field` and a human-readable `message` built from the template field's `prompt`:
+
+```json
+{ "field": "bean", "code": "invalid_date", "template_field": "roast_date", "value": "09/11/2026",
+  "message": "Roast date: enter a date as YYYY-MM-DD, e.g. 2026-09-11" }
+```
+
+`field` is the parent because the PWA renders every `details.fields[]` entry into `err-<field>` on the parent form, and the sub-form overlay has already closed by the time the submit returns, so an entry naming `roast_date` would render nothing. The `message` wording is the same line the TUI sub-form shows. `message` is optional on per-field entries: only `invalid_date` sends it today, and the PWA prints `message` when present and the bare `code` otherwise. When an entry carries `template_field`, the PWA also reopens the create overlay for `field` with the inputs the user typed, prints `message` under the `template_field` input, and drops those inputs from its pending `auto_create_inputs`, so nothing resends the rejected value until the user confirms the overlay again. If the user has left that form before the response arrives, the PWA opens nothing and shows a toast instead. The PWA checks dates on Confirm (§7.4), so it sends a bad one only when its config is stale or the capture was queued offline. The check runs before autocreate or the main write, so a rejected submit writes neither the option note nor the capture. It runs whenever an entry for the field is present in `auto_create_inputs`, even if autocreate would find the value already exists and not use it.
+
 ## 6. Endpoint Reference
 
 ### 6.1 `GET /api/v1/health` — LOCKED
@@ -238,7 +247,7 @@ __Response 200:__
 }
 ```
 
-- `tier` — which of the 3 tiers served the result: `"transport"`, `"cache"`, or `"empty"`. Lets the PWA show "live" vs "cached" badge if desired.
+- `tier` — which of the 3 tiers served the result: `"transport"`, `"cache"`, or `"empty"`. Lets the PWA show "live" vs "cached" badge if desired. `"transport"` means the source folder listed successfully, and its `options` may be `[]` when the folder holds no notes (subfolders such as `archive/` and non-`.md` files are not options); that empty listing also replaces the source's cache entry. `"cache"` and `"empty"` only happen when the listing errors (missing folder, unreachable API): `"cache"` when a non-empty cache entry exists, `"empty"` otherwise. Caveat for the API transport: the Obsidian Local REST API answers 404 for a non-root folder with no files under it at any depth, the same as for a missing folder, so over the API a truly empty source folder still gets `"cache"` (or `"empty"`). A folder holding only `archive/` with notes in it lists normally and gets `"transport"` with `[]`. A 404 is not mapped to an empty listing, because a mistyped `source` would then serve `[]` as a live answer. *[Deviation: until #40 an empty listing fell through to the cache and could return stale options with `tier: "cache"`.]*
 - `source_path` — echoed back so the PWA can label "Beans / Coffee" in the dropdown header.
 
 __404__ if the module or field does not exist. __400__ with `code: validation_failed` if the field is not a `dynamic_select`.
@@ -576,11 +585,16 @@ Client-side evaluation (see §8). Server still validates `show_when` rules at co
   "prompt": "Roaster",
   "options": null,
   "default": null,
-  "allow_create": false
+  "allow_create": false,
+  "format": null,
+  "format_hint": null
 }
 ```
 
 `field_type` restricted to `text | number | static_select`.
+
+- `format`: `"date"` on a `text` field whose config sets `format = "date"`, otherwise `null`. `"date"` means the value, trimmed, is empty or a real calendar date written `YYYY-MM-DD`. A client can check this before it submits, and the bundled PWA does so when the user taps Confirm in the create overlay. The server checks every submit either way (`invalid_date`, §5).
+- `format_hint`: what to type instead, for a client to show after the field's `prompt` and a colon when a value breaks `format`, such as `"enter a date as YYYY-MM-DD, e.g. 2026-09-11"`. Joined that way it equals the `message` on an `invalid_date` entry. `null` when `format` is `null`.
 
 ## 8. `show_when` Evaluation — LOCKED (Per Plan)
 
@@ -710,3 +724,4 @@ All future deviations require an amendment to this contract committed before the
 - __2026-04-27__ — synthetic-202 clarification (round 6). §6.4: added a note that `202 Accepted` is a PWA service-worker–only construct emitted to the page when a submit is queued offline. The server __never__ returns 202 from `/api/v1/submit/*`. Clients bypassing the service worker (future MCP companion, direct `curl`) see 201 on success or 4xx/5xx on failure only. No server-side change; documentation only.
 - __2026-04-27__ — reserved name "order" (round 8). §6.8: the name `"order"` (case-insensitive) is reserved and must not be used as a preset name. The `/presets/{module}/order` fixed segment (§6.10) is registered before `/{name}` in the router, making a preset literally named "order" permanently unreachable via single-preset endpoints. Server rejects the name in `put_handler` with `400 validation_failed { code: "reserved_name" }` as a belt-and-suspenders guard. Clients must also reject "order" (case-insensitive) in name-input validation before sending any request. Three regression tests added to `tests/server_presets.rs`.
 - __2026-10-02__ — docs sync, no amendment. Deviations from the shipped server are annotated inline in §6.1, §6.2, §6.4 and §7.1. Most come from v1.1.0 (`update` mode, `toggle`/`counter`, `post_write_shell`, root overrides), which changed the server without a round entry here. The per-field codes in §5.2 were already updated at that time.
+- __2026-12-08__ — template field format amendment (round 9). §7.4: template field objects gain `format` and `format_hint`, both `null` unless the field sets `format = "date"`, so a client can refuse a bad date before it submits. §5: per-field code `invalid_date`, with `template_field` and `message`. Both are additive.

@@ -105,6 +105,10 @@ pub struct TemplateFieldDto {
     pub options: Option<Vec<String>>,
     pub default: Option<String>,
     pub allow_create: bool,
+    /// `"date"`, or null when the field takes any text.
+    pub format: Option<&'static str>,
+    /// What to type instead when a value breaks `format`. Null with `format`.
+    pub format_hint: Option<&'static str>,
 }
 
 // ---------------------------------------------------------------------------

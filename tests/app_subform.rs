@@ -12,6 +12,7 @@ fn make_template() -> TemplateConfig {
                 options: None,
                 default: Some("Unknown".to_string()),
                 allow_create: None,
+                format: None,
             },
             TemplateFieldConfig {
                 name: "roast".to_string(),
@@ -24,6 +25,7 @@ fn make_template() -> TemplateConfig {
                 ]),
                 default: None,
                 allow_create: None,
+                format: None,
             },
             TemplateFieldConfig {
                 name: "rating".to_string(),
@@ -32,6 +34,7 @@ fn make_template() -> TemplateConfig {
                 options: None,
                 default: None,
                 allow_create: None,
+                format: None,
             },
         ],
     }
