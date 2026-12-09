@@ -1,4 +1,5 @@
-//! `handle_submit` and the completion sound.
+//! `handle_submit`: the completion sound, and what a submit does when a note
+//! is already where it would write.
 //!
 //! Drives a real submit over the filesystem transport into a temp vault, with
 //! the app's `Chime` swapped for a fake `Player`, so the tests can see whether
@@ -60,6 +61,26 @@ path = "hooked/%Y%m%d-%H%M%S.md"
 post_write_shell = "exit 3"
 
 [[modules.hooked.fields]]
+name = "title"
+field_type = "text"
+prompt = "Title"
+
+[modules.brew]
+mode = "create"
+path = "brews/%Y%m%d-%H%M%S.md"
+
+[[modules.brew.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+source = "beans"
+allow_create = true
+
+[modules.fixed]
+mode = "create"
+path = "fixed/note.md"
+
+[[modules.fixed.fields]]
 name = "title"
 field_type = "text"
 prompt = "Title"
@@ -367,4 +388,73 @@ async fn sound_failure_toasts_once_per_session() {
         "a later failure raised a toast: {:?}",
         f.app.status_message
     );
+}
+
+// ── A note already at the path (#65, #66) ───────────────────────────────────
+
+/// The form's option list for `bean` is empty, as a list captured before
+/// `beans/Kenya.md` appeared would be. The stub is not written over the note,
+/// the capture still saves, and the failure names the vault path.
+#[tokio::test]
+async fn a_bare_stub_never_replaces_a_note_the_option_list_missed() {
+    let mut f = fixture("", Arc::new(CountingPlayer::default()));
+    let existing = f.dir.path().join("beans/Kenya.md");
+    std::fs::create_dir_all(existing.parent().unwrap()).unwrap();
+    std::fs::write(&existing, "mine").unwrap();
+
+    submit(&mut f, "brew", &[("bean", "Kenya")]).await;
+
+    assert!(saved(&f.app), "the capture itself must save");
+    let summary = f.app.summary_state.as_ref().unwrap();
+    assert_eq!(summary.message, "Entry saved successfully.");
+    assert!(summary.auto_created_notes.is_empty());
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "mine");
+    assert_eq!(
+        f.app.deferred_stderr,
+        ["pour: auto-create failed for 'beans/Kenya.md': a note already exists at beans/Kenya.md"]
+    );
+}
+
+#[tokio::test]
+async fn a_novel_bean_still_gets_its_stub() {
+    let mut f = fixture("", Arc::new(CountingPlayer::default()));
+
+    submit(&mut f, "brew", &[("bean", "Kenya")]).await;
+
+    assert!(saved(&f.app));
+    let summary = f.app.summary_state.as_ref().unwrap();
+    let created: Vec<&str> = summary
+        .auto_created_notes
+        .iter()
+        .map(|n| n.vault_path.as_str())
+        .collect();
+    assert_eq!(created, ["beans/Kenya.md"]);
+    assert!(f.dir.path().join("beans/Kenya.md").exists());
+    assert_eq!(f.cache.get("beans"), Some(vec!["Kenya".to_string()]));
+    assert!(
+        f.app.deferred_stderr.is_empty(),
+        "{:?}",
+        f.app.deferred_stderr
+    );
+}
+
+/// A `create` module whose path renders to a note an earlier capture wrote
+/// fails the write and leaves the note alone, over either transport.
+#[tokio::test]
+async fn a_create_capture_never_replaces_the_note_at_its_path() {
+    let mut f = fixture("", Arc::new(CountingPlayer::default()));
+    let existing = f.dir.path().join("fixed/note.md");
+    std::fs::create_dir_all(existing.parent().unwrap()).unwrap();
+    std::fs::write(&existing, "mine").unwrap();
+
+    submit(&mut f, "fixed", &[("title", "second")]).await;
+
+    let summary = f.app.summary_state.as_ref().expect("summary shown");
+    assert!(summary.file_path.is_none(), "write should have failed");
+    assert_eq!(
+        summary.message,
+        "Write failed: a note already exists at fixed/note.md"
+    );
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "mine");
+    assert!(f.app.history.entries().is_empty(), "no history entry");
 }

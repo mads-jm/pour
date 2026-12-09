@@ -23,7 +23,8 @@ const DEFAULT_FRONTMATTER_DATE_FORMAT: &str = "%Y-%m-%d";
 /// Execute a **create** write: generate a new Markdown file with YAML
 /// frontmatter and an optional body, then write it via the transport.
 ///
-/// Returns the resolved vault-relative path of the created file.
+/// Returns the resolved vault-relative path of the created file. Fails, and
+/// writes nothing, when a note already exists at that path.
 ///
 /// `now` is passed explicitly so that `captured_at`-derived timestamps from
 /// the server are threaded through correctly, while the TUI passes `Local::now()`.
@@ -115,7 +116,9 @@ pub async fn write_create(
         );
     }
 
-    transport.create_file(&vault_path, &content).await?;
+    // Never replace a note already at the path: over the API `create_file`
+    // is a plain PUT (#66).
+    crate::autocreate::create_new_note(transport, &vault_path, &content).await?;
 
     Ok(vault_path)
 }
