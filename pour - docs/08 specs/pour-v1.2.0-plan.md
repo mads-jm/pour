@@ -10,7 +10,7 @@ status: active
 
 # V1.2.0 Release Plan
 
-v1.2.0 ships what is already on `main` (the priors panel, the completion sound, and the fixes since v1.1.0) plus the open bugs on the milestone: the eight it started with, and five more (#53 to #57) that the cycle reviews turned up on 2026-12-09. They get fixed before the release too. No new features go in. The [v1.2.0 milestone](https://github.com/mads-jm/pour/milestone/1) lists the bugs, and this doc groups them into cycles.
+v1.2.0 ships what is already on `main` (the priors panel, the completion sound, and the fixes since v1.1.0) plus the open bugs on the milestone: the eight it started with, and six more (#53 to #58) that the cycle reviews and scoping turned up on 2026-12-09. They get fixed before the release too. No new features go in. The [v1.2.0 milestone](https://github.com/mads-jm/pour/milestone/1) lists the bugs, and this doc groups them into cycles.
 
 ## How the Work Lands
 
@@ -39,9 +39,10 @@ __Merge it with a merge commit, not a squash.__ Recent PRs were squashed, but sq
 | 5 | Path specifiers | #54, #57 | `src/output/template.rs`, `src/priors/folder.rs`, `src/transport/api.rs` | small |
 | 6 | Dropdown scroll and preset marker | #53, #56 | `src/tui/form/` | small |
 | 7 | Serve drain | #55 | `src/server/` | small |
-| 8 | Release | none | docs, `Cargo.toml` | small |
+| 8 | Format-string panics | #58 | `src/config/`, `src/tui/configure/`, `src/autocreate.rs` | small |
+| 9 | Release | none | docs, `Cargo.toml` | small |
 
-This keeps the milestone's order except that #38 moves up to sit with #33. Cycles 1 to 4 touch different code, so they can run in parallel, and so can 5 to 7. Cycle 1 goes first because it is the only one where Pour loses something the user typed.
+This keeps the milestone's order except that #38 moves up to sit with #33. Cycles 1 to 4 touch different code, so they can run in parallel, and so can 5 to 8. Cycle 1 goes first because it is the only one where Pour loses something the user typed.
 
 ### 1. Queued-capture Edits (#47, #48)
 
@@ -111,9 +112,18 @@ Keep #53 to rendering. Step 6 of [[pour-option-archive]] changes the dropdown's 
 
 - [ ] #55: nothing writes to the vault after the "forced exit" warning, or the warning says a request may still finish
 
-### 8. Release
+### 8. Format-string Panics (#58)
 
-Docs and version bump, on `1-2-staging`, after cycles 1 to 7.
+- [ ] #58: a bad `[vault].date_format` or `frontmatter_date_format` stops the config from loading, and the error names where it is
+- [ ] #58: configure refuses to save a bad date format, and writes neither `config.toml` nor `secrets.toml`
+- [ ] #58: the configure path preview doesn't panic
+- [ ] #58: an autocreate template `path` with a stray `%` fails with an error and creates no note
+
+Making template paths escape `%` the way module paths do is #61, after cycle 5 lands.
+
+### 9. Release
+
+Docs and version bump, on `1-2-staging`, after cycles 1 to 8.
 
 - [ ] `CHANGELOG.md`: `[Unreleased]` becomes `[1.2.0]` with a date and title
 - [ ] `Cargo.toml` and `Cargo.lock`: `1.1.0` to `1.2.0`
@@ -143,7 +153,7 @@ The publish job signs in with the `RELEASE` secret, set on 2026-04-22. If that t
 | Where | Issues |
 |---|---|
 | v1.3.0: Option archive | #39 |
-| No milestone | #51 (an edit saved while its original is in flight) |
+| No milestone | #51 (an edit saved while its original is in flight), #59 (filesystem create isn't atomic), #60 (idempotency keys don't survive a restart), #61 (template-path `%` escaping) |
 | Text entry | #24, #23, #25, #21 |
 | Priors on the phone | #13, #15, #12, #29 |
 | Someday | #8, #9, #10, #14, #16, #26, #31 |
