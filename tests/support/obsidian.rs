@@ -1,0 +1,180 @@
+//! A stand-in for Obsidian's Local REST API: HTTPS on 127.0.0.1, at a port the
+//! OS picks. `ApiClient` only speaks to `https://127.0.0.1:<port>` and accepts
+//! any certificate, so the code under test runs unchanged.
+//!
+//! The private key beside this file is public on purpose and protects nothing.
+//! See README.md here.
+
+// Each test binary that includes this file uses a different part of it.
+#![allow(dead_code)]
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use pour::transport::Transport;
+use pour::transport::api::ApiClient;
+use pour::transport::fs::FsWriter;
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
+
+/// Where the user's real Obsidian listens. Nothing here may go near it.
+const REAL_OBSIDIAN_PORT: u16 = 27124;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub method: String,
+    /// As sent, percent-encoding and all.
+    pub path: String,
+    pub body: Vec<u8>,
+}
+
+/// What the stand-in does with a request it has read in full.
+pub enum Reply {
+    /// 200 with this body.
+    Ok(Vec<u8>),
+    /// This status, no body.
+    Status(u16),
+    /// 200 with this body, having stopped listening first.
+    OkThenGone(Vec<u8>),
+    /// Close the connection without answering.
+    Drop,
+    /// Keep the connection open without answering.
+    Hang,
+}
+
+pub struct Obsidian {
+    pub port: u16,
+    requests: Arc<Mutex<Vec<Request>>>,
+}
+
+impl Obsidian {
+    /// Answer every request with `reply`, except the `GET /` that
+    /// `Transport::connect` probes with, which is always OK and not recorded.
+    pub fn start(reply: impl Fn(&Request) -> Reply + Send + 'static) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert_ne!(port, REAL_OBSIDIAN_PORT);
+
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let log = requests.clone();
+        std::thread::spawn(move || serve(listener, reply, log));
+        Self { port, requests }
+    }
+
+    /// A vault whose every note is `note`, and which accepts every write.
+    pub fn serving(note: impl Into<Vec<u8>>) -> Self {
+        let note = note.into();
+        Self::start(move |request| match request.method.as_str() {
+            "GET" => Reply::Ok(note.clone()),
+            _ => Reply::Status(204),
+        })
+    }
+
+    pub fn requests(&self) -> Vec<Request> {
+        self.requests.lock().unwrap().clone()
+    }
+
+    /// The methods of the requests so far, in order.
+    pub fn methods(&self) -> Vec<String> {
+        self.requests().into_iter().map(|r| r.method).collect()
+    }
+
+    pub fn transport(&self, vault: &Path) -> Transport {
+        transport_on(self.port, vault)
+    }
+}
+
+pub fn transport_on(port: u16, vault: &Path) -> Transport {
+    assert_ne!(port, REAL_OBSIDIAN_PORT);
+    Transport::Api(
+        ApiClient::new(port, "test-key".to_string()).unwrap(),
+        FsWriter::new(vault.to_path_buf()),
+    )
+}
+
+/// A port with nothing listening on it. Fixed, because one the OS has just
+/// released could go to another test's stand-in.
+pub const CLOSED_PORT: u16 = 1;
+
+type Stream = StreamOwned<ServerConnection, TcpStream>;
+
+fn serve(listener: TcpListener, reply: impl Fn(&Request) -> Reply, log: Arc<Mutex<Vec<Request>>>) {
+    // Not a secret: test-only, see README.md.
+    let cert = CertificateDer::from(include_bytes!("test-only-not-secret.cert.der").to_vec());
+    let key = PrivatePkcs8KeyDer::from(include_bytes!("test-only-not-secret.key.der").to_vec());
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key.into())
+        .unwrap();
+    let config = Arc::new(config);
+
+    let mut listener = Some(listener);
+    let mut hung = Vec::new();
+    while let Some(Ok((tcp, _))) = listener.as_ref().map(TcpListener::accept) {
+        let tls = ServerConnection::new(config.clone()).unwrap();
+        let mut stream = BufReader::new(StreamOwned::new(tls, tcp));
+        let Some(request) = read_request(&mut stream) else {
+            continue;
+        };
+        let mut stream = stream.into_inner();
+        if request.path == "/" {
+            respond(&mut stream, 200, b"");
+            continue;
+        }
+
+        let answer = reply(&request);
+        log.lock().unwrap().push(request);
+        match answer {
+            Reply::Ok(body) => respond(&mut stream, 200, &body),
+            Reply::Status(status) => respond(&mut stream, status, b""),
+            Reply::OkThenGone(body) => {
+                listener = None;
+                respond(&mut stream, 200, &body);
+            }
+            Reply::Drop => {}
+            Reply::Hang => hung.push(stream),
+        }
+    }
+}
+
+fn read_request(stream: &mut BufReader<Stream>) -> Option<Request> {
+    let mut line = String::new();
+    stream.read_line(&mut line).ok()?;
+    let mut words = line.split_whitespace();
+    let (method, path) = (words.next()?.to_string(), words.next()?.to_string());
+
+    let mut length = 0;
+    loop {
+        let mut header = String::new();
+        stream.read_line(&mut header).ok()?;
+        if header.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().ok()?;
+        }
+    }
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body).ok()?;
+    Some(Request { method, path, body })
+}
+
+fn respond(stream: &mut Stream, status: u16, body: &[u8]) {
+    // One connection per request, so the client never reuses one.
+    let length = match status {
+        204 => String::new(),
+        _ => format!("Content-Length: {}\r\n", body.len()),
+    };
+    let head = format!("HTTP/1.1 {status} X\r\n{length}Connection: close\r\n\r\n");
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+    stream.conn.send_close_notify();
+    let _ = stream.flush();
+}

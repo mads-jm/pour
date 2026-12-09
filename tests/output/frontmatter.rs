@@ -827,6 +827,69 @@ fn patch_refuses_a_multiline_value_rather_than_orphan_its_lines() {
 }
 
 #[test]
+fn patch_refuses_a_value_carried_on_by_the_next_line() {
+    for value in [
+        // Plain, wrapped.
+        "first\n  second",
+        "first\n\tsecond",
+        "first\n\n  second after a blank line",
+        // Sequences the `key:` line doesn't look empty for.
+        "# a comment\n- a",
+        "\n# a comment\n\n- a",
+        "&anchor\n- a",
+        // Brackets left open, however the rest is laid out.
+        "[a,\n  b]",
+        "[a,\nb: c]",
+        "[a, # ]\nb: c]",
+        "[a, ']',\nb: c]",
+        "[\na\n]",
+        "{a: 1,\nb: 2}",
+        // Quotes left open.
+        "\"first\n  second\"",
+        "\"a \\\" b\nc: d\"",
+        "'it''s\nc: d'",
+    ] {
+        let note = format!("---\nnote: {value}\nother: x\n---\n");
+        assert_eq!(
+            patch_frontmatter_line(&note, "note", "x"),
+            Err(PatchLineError::MultilineValue("note".to_string())),
+            "{note}"
+        );
+    }
+}
+
+#[test]
+fn patch_accepts_a_value_that_only_looks_unfinished() {
+    for value in [
+        "[[A Note]]",
+        "\"[[A Note]]\"",
+        "[a, [b, c], {d: e}]",
+        "[it's, 'it''s', \"]\"]",
+        "'it''s'",
+        "\"a \\\" b\"",
+        "\"\"",
+        "''",
+        "\"closed\" # isn't [open",
+        "isn't [open",
+        "plain\n\n# a comment",
+        "plain\n  # an indented comment",
+    ] {
+        let note = format!("---\nnote: {value}\nother: x\n---\n\n  - body\n");
+        let (first_line, rest) = value.split_once('\n').unwrap_or((value, ""));
+        let (patched, _) =
+            patch_frontmatter_line(&note, "note", "x").unwrap_or_else(|e| panic!("{e}:\n{note}"));
+        assert_eq!(
+            patched,
+            note.replacen(&format!("note: {first_line}\n"), "note: x\n", 1),
+            "with {rest:?} after it"
+        );
+    }
+    // As the block's last key, where there is no next line.
+    let (patched, _) = patch_frontmatter_line("---\nk: [a]\n---\nx\n", "k", "b").unwrap();
+    assert_eq!(patched, "---\nk: b\n---\nx\n");
+}
+
+#[test]
 fn patch_errors_when_there_is_no_frontmatter_block() {
     assert_eq!(
         patch_frontmatter_line("# Just a note\n", "water", "16"),

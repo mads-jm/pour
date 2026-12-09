@@ -416,7 +416,10 @@ async fn an_api_that_cannot_serve_the_patch_degrades_to_the_filesystem() {
     // Port 19877 is closed: every request fails to connect, which is how an
     // API that has gone away — or a plugin that cannot serve the operation —
     // reaches `write_update`. Either way the capture must land on disk.
-    let transport = Transport::Api(ApiClient::new(19877, "unused".to_string()).unwrap());
+    let transport = Transport::Api(
+        ApiClient::new(19877, "unused".to_string()).unwrap(),
+        FsWriter::new(dir.path().to_path_buf()),
+    );
 
     let outcome = capture(&dir, &config, &transport, &[("water", "16")])
         .await

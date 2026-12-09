@@ -82,7 +82,7 @@ pub async fn fetch_corpus(transport: &Transport, module_dir: &str) -> Vec<Captur
 /// via Pour's reader.
 async fn fetch_one(transport: &Transport, vault_path: &str) -> Option<Capture> {
     match transport {
-        Transport::Api(client) => {
+        Transport::Api(client, _) => {
             let note = client.read_note_json(vault_path).await.ok()?;
             Some(Capture {
                 frontmatter: frontmatter_from_json(&note.frontmatter),

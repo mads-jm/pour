@@ -1517,6 +1517,7 @@ dependencies = [
  "ratatui",
  "reqwest",
  "rust-embed",
+ "rustls",
  "serde",
  "serde_json",
  "subtle",

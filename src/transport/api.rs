@@ -373,6 +373,51 @@ impl ApiClient {
             .map_err(|e| TransportReadError::Other(e.to_string()))
     }
 
+    /// An authenticated request for the note at `vault_path`, not yet sent.
+    pub(super) fn vault_request(
+        &self,
+        method: reqwest::Method,
+        vault_path: &str,
+    ) -> reqwest::RequestBuilder {
+        let url = format!("{}/vault/{}", self.base_url, encode_vault_path(vault_path));
+        self.client.request(method, url).bearer_auth(&self.api_key)
+    }
+
+    /// Read a note's bytes exactly as Obsidian sends them.
+    ///
+    /// [`read_file`](Self::read_file) decodes the body and silently replaces
+    /// bytes that aren't UTF-8, so it can't be used to compare a note or to
+    /// write one back.
+    pub(super) async fn read_bytes(
+        &self,
+        vault_path: &str,
+    ) -> std::result::Result<Vec<u8>, TransportReadError> {
+        let failed = |e: reqwest::Error| {
+            if e.is_connect() || e.is_timeout() {
+                TransportReadError::Unreachable(e.to_string())
+            } else {
+                TransportReadError::Other(e.to_string())
+            }
+        };
+        let resp = self
+            .vault_request(reqwest::Method::GET, vault_path)
+            .send()
+            .await
+            .map_err(failed)?;
+
+        let status = resp.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(TransportReadError::NotFound);
+        }
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(TransportReadError::Other(format!(
+                "API read failed ({status}): {body}"
+            )));
+        }
+        Ok(resp.bytes().await.map_err(failed)?.to_vec())
+    }
+
     /// Replace (or insert) a single frontmatter key via the Local REST API.
     ///
     /// This is pour's **first** PATCH request — every other API write is a

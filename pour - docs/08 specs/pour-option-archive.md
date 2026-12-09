@@ -6,7 +6,7 @@ aliases:
   - shelf
   - bag log
 date created: Tuesday, November 10th 2026, 4:29:24 pm
-status: draft — in progress (§12 steps 1 and 2 done)
+status: draft — in progress (§12 steps 1 to 3 done)
 date modified: Tuesday, November 10th 2026, 6:39:52 pm
 ---
 
@@ -217,18 +217,19 @@ Ordering with `post_create_command = "templater:run"` matters. Pour writes the `
 
 New `Transport::move_note(from, to)`:
 
-- **Filesystem.** Fail if `to` exists. Create the archive folder if it's missing. Then `std::fs::rename`, which is atomic on the same volume.
-- **API.** The Local REST API has no move or rename endpoint. Implement it as GET `from`, check that `to` 404s, PUT `to`, re-GET `to` and compare bytes, then DELETE `from`. This isn't atomic. A crash between PUT and DELETE leaves both copies, and the shelf screen reports that as a duplicate (§10). Whether DELETE sends the file to Obsidian's trash depends on the user's Obsidian settings.
+- **Filesystem.** Fail if `to` exists, or if `from` is missing or isn't a regular file. Create the archive folder if it's missing. Then `std::fs::rename`, which is atomic on the same volume. Across volumes it fails, and Pour doesn't copy instead.
+- **API.** The same rename, under `VaultConfig::effective_base_path()`. The Local REST API has no move endpoint, and Pour sends no write for a move. *[Changed 2026-12-08: this was GET, PUT, compare and DELETE, which could leave two copies.]*
+- **Same-vault check.** In API mode, `base_path` might not be the vault Obsidian has open. So the move first GETs `from` and refuses unless the bytes match the file under `base_path`. It also refuses if Obsidian has closed since Pour started. `Transport::check_same_vault` runs the check alone. Archive should call it before its rewrite, or a wrong `base_path` would mark the note archived on every attempt and never move it. A wrong `base_path` usually gives `SourceMissing`, not `SameVaultCheckFailed`, because the check looks on disk before it asks Obsidian. Either one should stop the archive.
 - **Module `base_path` roots.** These already write over the filesystem (`Transport::for_module`). No change.
 
 Wikilinks resolve by name, so moving doesn't break links and Pour doesn't rewrite any.
 
 ### 7.2 Note rewrite
 
-New `Transport::rewrite_note(path, edits)`, which applies several frontmatter key sets and one table edit as a single write:
+New `Transport::rewrite_note(path, edits)`, which applies several frontmatter key sets and an ordered list of edits to one table as a single write. *[Changed 2026-12-08: this was one table edit, but restocking an on-shelf option (§6.2) closes one row and appends another.]*
 
 - **Filesystem.** Same discipline as `patch_frontmatter`: stat, read, line-level frontmatter edits (never re-emit YAML), splice the table, re-stat, atomic replace. A changed mtime aborts with `Conflict`.
-- **API.** GET, splice, PUT, the same path append mode takes. No conditional write is available, so the race window is the GET→PUT gap. That matches append mode today.
+- **API.** GET, splice, PUT, the same path append mode takes. No conditional write is available, so the race window is the GET→PUT gap. That matches append mode today. If Obsidian doesn't confirm the PUT, the error is `RewriteError::MaybeWritten`. Every other error means nothing was written.
 
 Table edits:
 
@@ -236,7 +237,7 @@ Table edits:
 - `set_cell(row = last, column, value)`
 - `seed(header, rows)`: insert the heading and table at the end of the body, or after the last frontmatter line if the body is empty.
 
-A table Pour can't parse fails the operation with a message naming the note. Examples: a header that doesn't match the configured columns, or rows with the wrong cell count. Pour never "repairs" a table it doesn't understand.
+A table Pour can't parse fails the operation with a message naming the note. Examples: a header that doesn't match the configured columns, rows with the wrong cell count, or an indented table, which may belong to a list. The same goes for a log heading that's there twice. Pour never "repairs" a table it doesn't understand.
 
 ## 8. TUI
 
@@ -319,7 +320,7 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 ## 10. Edge cases
 
 - **Hand moves in Obsidian.** Moving a note into or out of `archive/` by hand works. Pour trusts the folder, and the shelf screen flags the stale `status` and the missing log entry.
-- **Same name in both folders.** From a hand copy or an interrupted API move. The dropdown shows the on-shelf copy. Archive and restock refuse to act on that name and point at the shelf screen.
+- **Same name in both folders.** From a hand copy or a sync conflict. The dropdown shows the on-shelf copy. Archive and restock refuse to act on that name and point at the shelf screen.
 - **Empty shelf.** Archiving the last on-shelf option leaves an empty list. That is a valid answer, not a cue to serve the cache. Depends on #40.
 - **Offline / cache tier.** The cache stores the on-shelf listing only. Archive and restock need a live transport. With none, the keys show "vault unavailable".
 - **No `date` key.** Lazy seed leaves `added` blank.
@@ -343,7 +344,7 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 
 1. ~~#40: an empty listing is a valid answer. A shared options helper used by all three callers.~~ Done: `data::fetch_options_with_tier`.
 2. ~~`format = "date"` on `text` fields (TUI and server validation, `invalid_date` error code).~~ Done, on template `text` fields only (see §5).
-3. `move_note` and `rewrite_note` on both transports, with tests for the mtime guard, the API copy-verify-delete, and table edits on fixtures taken from real bean notes.
+3. ~~`move_note` and `rewrite_note` on both transports, with tests for the mtime guard, the API move, and table edits on fixtures shaped like real bean notes.~~ Done, with the changes noted in §7. Nothing calls them yet.
 4. Config schema for `[templates.<n>.archive]` and validation.
 5. §6 operations, including the lazy seed. The archived-match check in autocreate (TUI and server).
 6. Dropdown keys, the D7 prompt and the restock overlay.
