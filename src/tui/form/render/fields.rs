@@ -347,6 +347,9 @@ pub(super) fn render_fields(
             } else {
                 spans.push(Span::styled(value_display, value_style));
             }
+            if is_active && field.field_type == FieldType::CompositeArray {
+                spans.extend(super::composite::row_note(field, form_state));
+            }
             ListItem::new(Line::from(spans))
         }
     }));
@@ -423,7 +426,8 @@ pub(super) fn render_fields(
         } else {
             String::new()
         };
-        render_select_options(frame, area, field, form_state, &search);
+        let rows = active_top..active_bottom;
+        render_select_options(frame, area, rows, field, form_state, &search);
     }
 
     // If active field is a textarea AND the editor is open, render the text editor overlay
@@ -439,12 +443,14 @@ pub(super) fn render_fields(
         && let Some(field) = active_config_field
         && field.field_type == FieldType::CompositeArray
     {
-        super::composite::render_composite_editor(frame, area, field, form_state);
+        let rows = active_top..active_bottom;
+        super::composite::render_composite_editor(frame, area, rows, field, form_state);
+    }
 
-        // Render the per-field preset picker on top of the composite editor.
-        if let Some(picker) = &form_state.field_preset_picker {
-            super::composite::render_field_preset_picker(frame, area, picker);
-        }
+    // The per-field preset picker, on top of the table editor or opened from
+    // the table's row with the editor closed.
+    if let Some(picker) = &form_state.field_preset_picker {
+        super::composite::render_field_preset_picker(frame, area, picker);
     }
 
     item_heights
@@ -499,12 +505,15 @@ fn is_single_line_input(field_type: &FieldType) -> bool {
 
 /// Render a scrollable options list for select fields.
 ///
-/// `search` is the current search buffer text. When non-empty, only options
-/// matching the search (case-insensitive substring) are shown. An empty
-/// `search` means show all options (the standard closed-list behaviour).
+/// `field_rows` are the select's rows, counted from the top of `area`; the
+/// list opens under them, or above them near the bottom of the form.
+/// `search` is the current search buffer text. When non-empty, only
+/// options matching the search (case-insensitive substring) are shown. An
+/// empty `search` means show all options (the standard closed-list behaviour).
 fn render_select_options(
     frame: &mut Frame,
     area: Rect,
+    field_rows: std::ops::Range<usize>,
     field: &FieldConfig,
     form_state: &FormState,
     search: &str,
@@ -533,18 +542,18 @@ fn render_select_options(
         .map(|s| s.as_str())
         .unwrap_or("");
 
-    // Position the options list below the active field row.
-    let y_offset = (form_state.active_field as u16).min(area.height.saturating_sub(1));
+    // Both boxes open on the side the unfiltered list picks, so typing a
+    // search never moves them across the field.
+    let side = super::anchor::select_min(all_options.len());
 
     // When searching and no options match, show a "+ Create" affordance hint.
     if options.is_empty() {
         let hint_area = Rect {
             x: area.x + 4,
-            y: area.y + y_offset + 1,
             width: area.width.saturating_sub(8).min(40),
-            height: 3,
+            ..super::anchor::overlay_rows(area, field_rows, side, 3)
         };
-        if hint_area.y + hint_area.height > area.y + area.height {
+        if hint_area.height < 3 {
             return;
         }
         let create_line = Line::from(vec![
@@ -573,11 +582,13 @@ fn render_select_options(
         return;
     }
 
+    let full = u16::try_from(options.len())
+        .unwrap_or(u16::MAX)
+        .saturating_add(2);
     let options_area = Rect {
         x: area.x + 4,
-        y: area.y + y_offset + 1,
         width: area.width.saturating_sub(8).min(40),
-        height: (options.len() as u16 + 2).min(area.height.saturating_sub(y_offset + 1)),
+        ..super::anchor::overlay_rows(area, field_rows, side, full)
     };
 
     if options_area.height < 3 {

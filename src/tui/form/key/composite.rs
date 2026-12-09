@@ -30,89 +30,21 @@ pub(in crate::tui::form) fn handle_composite_key(
         return handle_field_preset_picker_key(form_state, &field_name, key);
     }
 
-    let preset_storage_key = crate::data::field_presets::preset_key(module_key, &field_name);
-
     let row = form_state.composite_row;
     let col = form_state.composite_col;
 
-    // ── per-field preset bindings ─────────────────────────────────────────────
-    if key.code == KeyCode::Char('s') {
-        let rows = form_state
-            .composite_values
-            .get(&field_name)
-            .cloned()
-            .unwrap_or_default();
-        let has_data = rows.iter().any(|r| r.iter().any(|c| !c.is_empty()));
-        if !has_data {
-            form_state.composite_status = Some("nothing to save".to_string());
-            return FormAction::None;
-        }
-        let prefill_name = form_state
-            .last_applied_field_preset
-            .get(&field_name)
-            .cloned()
-            .unwrap_or_default();
-        let cursor_position = prefill_name.chars().count();
-        form_state.composite_status = None;
-        form_state.preset_overlay = Some(PresetSaveDialog {
-            name_buffer: prefill_name,
-            cursor_position,
-            description_buffer: String::new(),
-            description_cursor: 0,
-            focus: PresetDialogFocus::Name,
-            target: PresetDialogTarget::CompositeField {
-                field_name: field_name.clone(),
-            },
-            name_was_user_edited: false,
-            awaiting_overwrite_confirm: false,
-        });
-        return FormAction::None;
-    }
-
-    if key.code == KeyCode::Char('l') {
-        form_state.composite_status = None;
-        let entries = field_presets.get(&preset_storage_key);
-        if entries.is_empty() {
-            form_state.composite_status = Some("no presets saved for this field".to_string());
-            return FormAction::None;
-        }
-        let names: Vec<String> = entries.iter().map(|p| p.name.clone()).collect();
-        let descriptions: Vec<Option<String>> =
-            entries.iter().map(|p| p.description.clone()).collect();
-        let selected = form_state
-            .last_applied_field_preset
-            .get(&field_name)
-            .and_then(|cur| names.iter().position(|n| n == cur))
-            .unwrap_or(0);
-        form_state.field_preset_picker = Some(FieldPresetPickerState {
-            field_name: field_name.clone(),
-            names,
-            descriptions,
-            selected,
-        });
-        return FormAction::None;
-    }
-
-    if key.code == KeyCode::Char('p') {
-        form_state.composite_status = None;
-        let entries = field_presets.get(&preset_storage_key);
-        if entries.is_empty() {
-            form_state.composite_status = Some("no presets saved for this field".to_string());
-            return FormAction::None;
-        }
-        let names: Vec<String> = entries.iter().map(|p| p.name.clone()).collect();
-        let cur_idx = form_state
-            .last_applied_field_preset
-            .get(&field_name)
-            .and_then(|cur| names.iter().position(|n| n == cur));
-        let next_idx = match cur_idx {
-            Some(i) => (i + 1) % names.len(),
-            None => 0,
-        };
-        return FormAction::ApplyFieldPreset {
-            field_name,
-            preset_name: names[next_idx].clone(),
-        };
+    // ── per-field preset chords ───────────────────────────────────────────────
+    // Ctrl chords, so bare `s`, `l` and `p` type into the cell. The same
+    // actions take bare letters on the table's row (`handle_composite_row_key`).
+    if let Some(action) = preset_key_action(
+        form_state,
+        &field_name,
+        field_presets,
+        module_key,
+        key,
+        true,
+    ) {
+        return action;
     }
 
     match key.code {
@@ -273,9 +205,145 @@ pub(in crate::tui::form) fn handle_composite_key(
     FormAction::None
 }
 
+/// Handle a key on the table's own form row while the editor is closed.
+///
+/// Bare `s`, `l` and `p` act on the table's per-field presets from the row,
+/// without opening the editor. Returns `None` for any other key, so it falls
+/// through to the form's own handling. A picker opened this way is keyed by
+/// [`handle_field_preset_picker_key`], which the caller routes to first.
+pub(in crate::tui::form) fn handle_composite_row_key(
+    form_state: &mut FormState,
+    field: &FieldConfig,
+    field_presets: &crate::data::field_presets::FieldPresets,
+    module_key: &str,
+    key: KeyEvent,
+) -> Option<FormAction> {
+    preset_key_action(
+        form_state,
+        &field.name,
+        field_presets,
+        module_key,
+        key,
+        false,
+    )
+}
+
+/// Run the per-field preset action `key` names, if it names one: `s` saves
+/// the rows, `l` opens the load picker, `p` applies the next saved preset.
+/// `ctrl` picks which form of the key counts: the Ctrl chord (inside the
+/// editor) or the bare letter (on the table's row).
+fn preset_key_action(
+    form_state: &mut FormState,
+    field_name: &str,
+    field_presets: &crate::data::field_presets::FieldPresets,
+    module_key: &str,
+    key: KeyEvent,
+    ctrl: bool,
+) -> Option<FormAction> {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    let letter = match key.code {
+        KeyCode::Char(c) if ctrl && key.modifiers.contains(KeyModifiers::CONTROL) => {
+            c.to_ascii_lowercase()
+        }
+        KeyCode::Char(c)
+            if !ctrl
+                && !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+        {
+            c
+        }
+        _ => return None,
+    };
+    let field_name = field_name.to_string();
+    let preset_storage_key = crate::data::field_presets::preset_key(module_key, &field_name);
+
+    if letter == 's' {
+        let rows = form_state
+            .composite_values
+            .get(&field_name)
+            .cloned()
+            .unwrap_or_default();
+        let has_data = rows.iter().any(|r| r.iter().any(|c| !c.is_empty()));
+        if !has_data {
+            form_state.composite_status = Some("nothing to save".to_string());
+            return Some(FormAction::None);
+        }
+        let prefill_name = form_state
+            .last_applied_field_preset
+            .get(&field_name)
+            .cloned()
+            .unwrap_or_default();
+        let cursor_position = prefill_name.chars().count();
+        form_state.composite_status = None;
+        form_state.preset_overlay = Some(PresetSaveDialog {
+            name_buffer: prefill_name,
+            cursor_position,
+            description_buffer: String::new(),
+            description_cursor: 0,
+            focus: PresetDialogFocus::Name,
+            target: PresetDialogTarget::CompositeField {
+                field_name: field_name.clone(),
+            },
+            name_was_user_edited: false,
+            awaiting_overwrite_confirm: false,
+        });
+        return Some(FormAction::None);
+    }
+
+    if letter == 'l' {
+        form_state.composite_status = None;
+        let entries = field_presets.get(&preset_storage_key);
+        if entries.is_empty() {
+            form_state.composite_status = Some("no presets saved for this field".to_string());
+            return Some(FormAction::None);
+        }
+        let names: Vec<String> = entries.iter().map(|p| p.name.clone()).collect();
+        let descriptions: Vec<Option<String>> =
+            entries.iter().map(|p| p.description.clone()).collect();
+        let selected = form_state
+            .last_applied_field_preset
+            .get(&field_name)
+            .and_then(|cur| names.iter().position(|n| n == cur))
+            .unwrap_or(0);
+        form_state.field_preset_picker = Some(FieldPresetPickerState {
+            field_name: field_name.clone(),
+            names,
+            descriptions,
+            selected,
+        });
+        return Some(FormAction::None);
+    }
+
+    if letter == 'p' {
+        form_state.composite_status = None;
+        let entries = field_presets.get(&preset_storage_key);
+        if entries.is_empty() {
+            form_state.composite_status = Some("no presets saved for this field".to_string());
+            return Some(FormAction::None);
+        }
+        let names: Vec<String> = entries.iter().map(|p| p.name.clone()).collect();
+        let cur_idx = form_state
+            .last_applied_field_preset
+            .get(&field_name)
+            .and_then(|cur| names.iter().position(|n| n == cur));
+        let next_idx = match cur_idx {
+            Some(i) => (i + 1) % names.len(),
+            None => 0,
+        };
+        return Some(FormAction::ApplyFieldPreset {
+            field_name,
+            preset_name: names[next_idx].clone(),
+        });
+    }
+
+    None
+}
+
 // ── Per-field preset picker overlay ──────────────────────────────────────────
 
-fn handle_field_preset_picker_key(
+pub(in crate::tui::form) fn handle_field_preset_picker_key(
     form_state: &mut FormState,
     field_name: &str,
     key: KeyEvent,

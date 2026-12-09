@@ -264,7 +264,7 @@ prompt = "Brew method"
 options = ["V60", "AeroPress", "Espresso", "French Press"]
 ```
 
-__TUI__: Enter toggles a dropdown overlay. Up/Down cycles options while open. Enter again confirms selection. The selected value is shown inline when the dropdown is closed.
+__TUI__: Enter toggles a dropdown overlay, directly below the field's row. When fewer than three options (or the whole list, if shorter) fit under the row, it opens above the row instead, so the row and any typed search text stay visible. That count is taken from the full option list, not the search results, so typing or deleting search text never moves the dropdown to the other side of the row. The `+ Create` box shown when a search matches nothing opens on the same side as the dropdown. Up/Down cycles options while open. Enter again confirms selection. The selected value is shown inline when the dropdown is closed.
 __Output__: Selected string written to frontmatter. If `wikilink = true`, the value is wrapped in `[[...]]` before output (e.g. `roaster: "[[Onyx]]"`), creating an Obsidian backlink to the named note.
 __Extensible options__: With `allow_create = true`, a novel value typed into the open dropdown is accepted on Enter, appended to the in-memory options list, and persisted back to the field's `options` array in `config.toml`. Fields without `allow_create` remain locked to the configured options.
 __Validation__: `options` must be present and non-empty. Config load fails otherwise. `allow_create` is only valid on `static_select` and `dynamic_select` fields.
@@ -475,7 +475,7 @@ prompt = "Unit"
 options = ["g", "ml", "oz", "cups", "tbsp", "tsp"]
 ```
 
-__TUI__: Enter opens a bordered table editor overlay. Navigate cells with arrow keys. Tab advances to next cell. Enter inserts a new row below the current one, and Delete removes the current row. Space cycles a `static_select` cell. Escape closes the overlay. Empty rows are stripped on output. Inside the overlay, `s` saves the current rows as a per-field preset, `l` opens a picker over saved presets, and `p` cycles through them in place — see "Per-field presets" below. Those three keys are always taken by the preset actions, so a lowercase `s`, `l`, or `p` cannot be typed into a cell.
+__TUI__: Enter opens a bordered table editor overlay directly below the field's row, filling the space there up to 14 rows, or 15 when it shows a preset name or status. With fewer than 5 rows free under the row, it opens above the row instead and fills the space there, so the row stays visible. Navigate cells with arrow keys. Tab advances to next cell. Enter inserts a new row below the current one, and Delete removes the current row. Space cycles a `static_select` cell. Escape closes the overlay. Empty rows are stripped on output. Inside the overlay, `Ctrl+S` saves the current rows as a per-field preset, `Ctrl+L` opens a picker over saved presets, and `Ctrl+P` cycles through them in place. On the field's row with the overlay closed, bare `s`, `l` and `p` do the same without opening it. See "Per-field presets" below. Letters type into text cells, `s`, `l` and `p` included.
 __Output (frontmatter)__: Serialized as a YAML array of objects. Number sub-fields are written as unquoted YAML numbers. Other cells follow the text quoting rules, so plain words stay bare.
 
 ```yaml
@@ -497,17 +497,19 @@ Composite-array fields support saved row-set presets so high-friction inputs (re
 
 __Storage__: `~/.pour/field_presets.json` (or `$POUR_HOME/field_presets.json`). User-curated, atomic-replaced on save, separate from module-level `presets.json`.
 
-__Keys (inside the composite overlay)__:
+__Keys__: the same three actions have two ways in. On the field's own form row with the overlay closed they are bare letters and act without opening the overlay. Inside the overlay, where letters type into cells, they are Ctrl chords. The bare letters come first for the same reason the callout title key is bare `t`: some terminals and multiplexers take Ctrl chords before pour sees them (stock zellij takes `Ctrl+P` and `Ctrl+S`).
 
-| Key | Action |
-|---|---|
-| `s` | Save current rows as a named preset. Opens a name + description prompt. Empty editors are rejected with a status message. |
-| `l` | Open the load picker. Up/Down navigate, Enter applies, `Ctrl+D` deletes, Esc cancels. |
-| `p` | Quick-cycle to the next saved preset. Wraps; no modal. |
+| Row, overlay closed | Inside the overlay | Action |
+|---|---|---|
+| `s` | `Ctrl+S` | Save current rows as a named preset. Opens a name + description prompt. Empty tables are rejected with a status message. |
+| `l` | `Ctrl+L` | Open the load picker. Up/Down navigate, Enter applies, `Ctrl+D` deletes, Esc cancels. |
+| `p` | `Ctrl+P` | Quick-cycle to the next saved preset. Wraps; no modal. |
 
-__Apply behaviour__: Always replaces all existing rows silently — no confirmation prompt. The composite overlay shows `preset: <name>` as a subtitle once a preset has been applied so the active selection is visible.
+On the field's row, `Ctrl+S` and `Ctrl+P` keep their form-level meaning (save the form as a preset, open the `preset_axes` picker), so only the bare letters reach the table's presets there.
 
-__Schema drift__: If `sub_fields` changed since the preset was saved (column added or removed), each saved row is right-padded with empty strings or truncated to match the current sub-field count on apply. The status line reads "preset shape adjusted to current schema" so the change is visible; the on-disk preset is not rewritten — re-save with `s` to clean it up.
+__Apply behaviour__: Always replaces all existing rows silently — no confirmation prompt. Once a preset has been applied, `preset: <name>` shows as a subtitle in the composite overlay, and after the row's value while the overlay is closed, so the active selection is visible.
+
+__Schema drift__: If `sub_fields` changed since the preset was saved (column added or removed), each saved row is right-padded with empty strings or truncated to match the current sub-field count on apply. The status line reads "preset shape adjusted to current schema" so the change is visible; the on-disk preset is not rewritten. Re-save with `s` on the row, or `Ctrl+S` in the overlay, to clean it up. Status messages show in the overlay, or after the row's value when the overlay is closed.
 
 ### PWA Overlay Rendering
 
