@@ -147,10 +147,25 @@ Opens when `Enter` creates a new value on a select field that has `create_templa
 
 ### Composite Array Fields (Table Overlay)
 
+The table's per-field presets have two ways in. On the table's own row with the editor closed, bare `s`, `l` and `p` act on them without opening the editor (footer hint: `s save rows  l load  p cycle`). Inside the editor, where letters type into cells, the same actions are `Ctrl+S`, `Ctrl+L` and `Ctrl+P` (hint line: `^S save  ^L load  ^P cycle`). Bare letters come first because some terminals and multiplexers take Ctrl chords before pour sees them: stock zellij takes `Ctrl+P` and `Ctrl+S`.
+
+On the table's row, editor closed:
+
 | Key | Action |
 |-----|--------|
 | `Enter` | Open table editor overlay |
-| Printable characters | Type into the current cell (`number` columns accept only digits, `.` and `-`; `s`, `l` and `p` are taken by the preset keys below) |
+| `s` | Save the current rows as a per-field preset (name prompt appears) |
+| `l` | Open the per-field preset picker |
+| `p` | Quick-cycle to the next saved per-field preset |
+| `Ctrl+S` / `Ctrl+P` | Form-level meaning, as on any row: save the form as a preset, open the `preset_axes` picker. `Ctrl+L` does nothing here |
+
+The row shows what a key did after its value: `nothing to save`, `no presets saved for this field`, `preset shape adjusted to current schema`, or `preset: <name>` once a preset is loaded. Any key clears a status message.
+
+In the editor:
+
+| Key | Action |
+|-----|--------|
+| Printable characters | Type into the current cell, `s`, `l` and `p` included (`number` columns accept only digits, `.` and `-`) |
 | `Backspace` | Delete character before cursor in the cell |
 | `Up` / `Down` | Move between rows |
 | `Left` / `Right` | Move cursor in the cell; on a `static_select` column, cycle options |
@@ -159,14 +174,14 @@ Opens when `Enter` creates a new value on a select field that has `create_templa
 | `Shift+Tab` | Go back one cell |
 | `Enter` (in table) | Insert a new row below the current one |
 | `Delete` | Delete current row |
-| `s` | Save current rows as a per-field preset |
-| `l` | Open the per-field preset picker |
-| `p` | Quick-cycle to the next saved per-field preset |
+| `Ctrl+S` | Save current rows as a per-field preset |
+| `Ctrl+L` | Open the per-field preset picker |
+| `Ctrl+P` | Quick-cycle to the next saved per-field preset |
 | `Esc` | Close table overlay |
 
 ### Per-field Preset Picker (Composite Overlay)
 
-Appears when `l` is pressed inside a composite_array editor with at least one saved preset.
+Appears when `Ctrl+L` is pressed inside a composite_array editor, or `l` on the table's row with the editor closed, and the field has at least one saved preset. It works the same either way, and closing it leaves the editor open or closed as it was.
 
 | Key | Action |
 |-----|--------|
@@ -182,10 +197,10 @@ Appears when `l` is pressed inside a composite_array editor with at least one sa
 | `Left` / `Right` | Cycle through saved presets (and `<none>`). Only when the module has no `preset_axes` |
 | `Ctrl+Left` | Reorder selected preset backward |
 | `Ctrl+Right` | Reorder selected preset forward |
-| `s` (on preset row or submit row) | Save current form values as preset (name prompt appears) |
-| `Ctrl+S` (any field, unless a textarea editor or table is open) | Save current form values as preset |
+| `s` (on preset row or submit row) | Save current form values as preset (name prompt appears). On a table's row, bare `s` saves the table's rows instead (see Composite Array Fields) |
+| `Ctrl+S` (any row, a table's row included, unless a textarea editor or table is open) | Save current form values as preset |
 | `d` (on preset row, real preset selected) | Delete selected preset (y/n confirmation) |
-| `p` (on preset row) / `Ctrl+P` | Open the preset picker. Only when the module has `preset_axes` |
+| `p` (on preset row) / `Ctrl+P` (any row, a table's row included, unless a textarea editor or table is open) | Open the preset picker. Only when the module has `preset_axes`. On a table's row, bare `p` cycles the table's presets instead |
 
 ### Preset Picker (`preset_axes`)
 

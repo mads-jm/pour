@@ -2288,6 +2288,170 @@ fn popout_opens_directly_below_the_active_textarea() {
     assert!(row(&shot.buf, 3 + 3).contains("Aside :"));
 }
 
+// ── Select dropdown and table editor anchors (#22) ──
+//
+// Same row math as the popout: each overlay's top border sits on the first
+// screen row under its field, however many rows the items above take.
+
+/// A textarea (with a callout when `callout`, so it takes two rows), a
+/// static select, an `allow_create` dynamic select and a table.
+fn anchor_app(callout: bool) -> App {
+    let callout_line = if callout { "callout = \"note\"" } else { "" };
+    let toml = format!(
+        r#"
+[vault]
+base_path = "/tmp/vault"
+
+[modules.anchor]
+mode = "create"
+path = "anchor.md"
+
+[[modules.anchor.fields]]
+name = "aside"
+field_type = "textarea"
+prompt = "Aside"
+{callout_line}
+
+[[modules.anchor.fields]]
+name = "origin"
+field_type = "static_select"
+prompt = "Origin"
+options = ["Ethiopia", "Colombia", "Kenya"]
+
+[[modules.anchor.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+allow_create = true
+source = "beans"
+
+[[modules.anchor.fields]]
+name = "recipe"
+field_type = "composite_array"
+prompt = "Recipe"
+
+[[modules.anchor.fields.sub_fields]]
+name = "amount"
+field_type = "number"
+prompt = "Amount"
+"#
+    );
+    let mut app = app_from(&toml, "anchor");
+    app.form_state.as_mut().unwrap().field_options.insert(
+        "bean".to_string(),
+        vec!["Ethiopia Sidama".to_string(), "Kenya AA".to_string()],
+    );
+    app
+}
+
+// active_field slots in `anchor_app` (preset row is 0).
+const ANCHOR_ORIGIN: usize = 2;
+const ANCHOR_BEAN: usize = 3;
+const ANCHOR_RECIPE: usize = 4;
+
+/// (callout above?, preset description?, rows the items above the field add).
+/// With neither, every item is one row and the overlays open where they did
+/// before the fix: under list row `active_field`.
+const ANCHOR_CASES: [(bool, bool, u16); 4] = [
+    (false, false, 0),
+    (true, false, 1),
+    (false, true, 1),
+    (true, true, 2),
+];
+
+#[test]
+fn select_dropdown_opens_directly_below_the_select_row() {
+    for (callout, described, extra) in ANCHOR_CASES {
+        let mut app = anchor_app(callout);
+        if described {
+            select_described_preset(&mut app);
+        }
+        focus(&mut app, ANCHOR_ORIGIN, "origin");
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.form_state.as_ref().unwrap().dropdown_open);
+
+        let origin_row = ANCHOR_ORIGIN as u16 + extra;
+        let shot = shoot(&app, 80, 24);
+        let p = popout(&shot);
+        assert_eq!(
+            p.y,
+            3 + origin_row + 1,
+            "callout {callout}, described {described}: dropdown top border should sit right under the select row"
+        );
+        assert!(
+            row(&shot.buf, 3 + origin_row).contains("Origin : <select> [^]"),
+            "callout {callout}, described {described}: select row hidden: {:?}",
+            row(&shot.buf, 3 + origin_row)
+        );
+    }
+}
+
+#[test]
+fn allow_create_search_text_stays_visible_above_its_dropdown() {
+    // "et" matches an option, so the Options list opens; "zz" matches none,
+    // so the "+ Create" box opens. Both anchor under the search row.
+    for search in ["et", "zz"] {
+        for (callout, described, extra) in ANCHOR_CASES {
+            let mut app = anchor_app(callout);
+            if described {
+                select_described_preset(&mut app);
+            }
+            focus(&mut app, ANCHOR_BEAN, "bean");
+            for c in search.chars() {
+                handle_key(&mut app, key(KeyCode::Char(c)));
+            }
+            assert!(app.form_state.as_ref().unwrap().dropdown_open);
+
+            let bean_row = ANCHOR_BEAN as u16 + extra;
+            let shot = shoot(&app, 80, 24);
+            let p = popout(&shot);
+            let case = format!("search {search:?}, callout {callout}, described {described}");
+            assert_eq!(
+                p.y,
+                3 + bean_row + 1,
+                "{case}: box top border should sit right under the search row"
+            );
+            assert!(
+                row(&shot.buf, 3 + bean_row).contains(&format!("Bean : {search} [^]")),
+                "{case}: search text hidden: {:?}",
+                row(&shot.buf, 3 + bean_row)
+            );
+            let expected = if search == "zz" { "Create" } else { "Options" };
+            assert!(
+                (p.y..p.bottom()).any(|y| row(&shot.buf, y).contains(expected)),
+                "{case}: expected the {expected} box"
+            );
+        }
+    }
+}
+
+#[test]
+fn table_editor_opens_directly_below_the_table_row() {
+    for (callout, described, extra) in ANCHOR_CASES {
+        let mut app = anchor_app(callout);
+        if described {
+            select_described_preset(&mut app);
+        }
+        focus(&mut app, ANCHOR_RECIPE, "recipe");
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.form_state.as_ref().unwrap().composite_open);
+
+        let recipe_row = ANCHOR_RECIPE as u16 + extra;
+        let shot = shoot(&app, 80, 24);
+        let p = popout(&shot);
+        assert_eq!(
+            p.y,
+            3 + recipe_row + 1,
+            "callout {callout}, described {described}: editor top border should sit right under the table row"
+        );
+        assert!(
+            row(&shot.buf, 3 + recipe_row).contains("Recipe : add rows [^]"),
+            "callout {callout}, described {described}: table row hidden: {:?}",
+            row(&shot.buf, 3 + recipe_row)
+        );
+    }
+}
+
 #[test]
 fn single_line_cursor_lands_on_the_active_row_below_tall_rows() {
     for (described, mood_row) in [(false, 5u16), (true, 6u16)] {

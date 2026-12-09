@@ -95,14 +95,14 @@ fn rows_3(triples: &[(&str, &str, &str)]) -> Vec<Vec<String>> {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn s_in_composite_overlay_opens_save_dialog_with_composite_target() {
+fn ctrl_s_in_composite_overlay_opens_save_dialog_with_composite_target() {
     let mut app = make_app();
     open_composite_with_rows(
         &mut app,
         rows_3(&[("Bloom", "60", "30"), ("First Pour", "120", "30")]),
     );
 
-    handle_key(&mut app, key(KeyCode::Char('s')));
+    handle_key(&mut app, ctrl(KeyCode::Char('s')));
 
     let fs = app.form_state.as_ref().unwrap();
     let dialog = fs.preset_overlay.as_ref().expect("dialog opens");
@@ -115,11 +115,11 @@ fn s_in_composite_overlay_opens_save_dialog_with_composite_target() {
 }
 
 #[test]
-fn s_with_no_rows_shows_status_and_no_dialog() {
+fn ctrl_s_with_no_rows_shows_status_and_no_dialog() {
     let mut app = make_app();
     open_composite_with_rows(&mut app, Vec::new());
 
-    handle_key(&mut app, key(KeyCode::Char('s')));
+    handle_key(&mut app, ctrl(KeyCode::Char('s')));
 
     let fs = app.form_state.as_ref().unwrap();
     assert!(fs.preset_overlay.is_none());
@@ -131,11 +131,11 @@ fn s_with_no_rows_shows_status_and_no_dialog() {
 }
 
 #[test]
-fn s_with_only_empty_rows_shows_status_and_no_dialog() {
+fn ctrl_s_with_only_empty_rows_shows_status_and_no_dialog() {
     let mut app = make_app();
     open_composite_with_rows(&mut app, vec![vec![String::new(); 3]; 2]);
 
-    handle_key(&mut app, key(KeyCode::Char('s')));
+    handle_key(&mut app, ctrl(KeyCode::Char('s')));
 
     let fs = app.form_state.as_ref().unwrap();
     assert!(fs.preset_overlay.is_none());
@@ -171,11 +171,11 @@ fn save_field_preset_persists_rows_and_sets_subtitle() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn l_with_no_saved_presets_shows_status_and_does_not_open_picker() {
+fn ctrl_l_with_no_saved_presets_shows_status_and_does_not_open_picker() {
     let mut app = make_app();
     open_composite_with_rows(&mut app, Vec::new());
 
-    handle_key(&mut app, key(KeyCode::Char('l')));
+    handle_key(&mut app, ctrl(KeyCode::Char('l')));
 
     let fs = app.form_state.as_ref().unwrap();
     assert!(fs.field_preset_picker.is_none());
@@ -183,7 +183,7 @@ fn l_with_no_saved_presets_shows_status_and_does_not_open_picker() {
 }
 
 #[test]
-fn l_opens_picker_populated_from_saved_presets() {
+fn ctrl_l_opens_picker_populated_from_saved_presets() {
     let mut app = make_app();
     // Seed two presets directly into field_presets (not through the dialog).
     app.field_presets.set(
@@ -204,7 +204,7 @@ fn l_opens_picker_populated_from_saved_presets() {
     );
     open_composite_with_rows(&mut app, Vec::new());
 
-    handle_key(&mut app, key(KeyCode::Char('l')));
+    handle_key(&mut app, ctrl(KeyCode::Char('l')));
 
     let fs = app.form_state.as_ref().unwrap();
     let picker = fs.field_preset_picker.as_ref().expect("picker opens");
@@ -231,7 +231,7 @@ fn picker_up_down_navigates_selection() {
         );
     }
     open_composite_with_rows(&mut app, Vec::new());
-    handle_key(&mut app, key(KeyCode::Char('l')));
+    handle_key(&mut app, ctrl(KeyCode::Char('l')));
 
     handle_key(&mut app, key(KeyCode::Down));
     assert_eq!(
@@ -283,7 +283,7 @@ fn picker_esc_cancels_without_changes() {
     let baseline = rows_3(&[("First Pour", "120", "30")]);
     open_composite_with_rows(&mut app, baseline.clone());
 
-    handle_key(&mut app, key(KeyCode::Char('l')));
+    handle_key(&mut app, ctrl(KeyCode::Char('l')));
     handle_key(&mut app, key(KeyCode::Esc));
 
     let fs = app.form_state.as_ref().unwrap();
@@ -303,7 +303,7 @@ fn picker_enter_emits_apply_action() {
         },
     );
     open_composite_with_rows(&mut app, Vec::new());
-    handle_key(&mut app, key(KeyCode::Char('l')));
+    handle_key(&mut app, ctrl(KeyCode::Char('l')));
 
     let action = handle_key(&mut app, key(KeyCode::Enter));
 
@@ -336,7 +336,7 @@ fn picker_ctrl_d_emits_delete_action() {
         },
     );
     open_composite_with_rows(&mut app, Vec::new());
-    handle_key(&mut app, key(KeyCode::Char('l')));
+    handle_key(&mut app, ctrl(KeyCode::Char('l')));
 
     let action = handle_key(&mut app, ctrl(KeyCode::Char('d')));
 
@@ -449,7 +449,7 @@ fn apply_field_preset_truncates_rows_when_schema_narrowed() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn p_cycles_to_next_preset_via_apply_action() {
+fn ctrl_p_cycles_to_next_preset_via_apply_action() {
     let mut app = make_app();
     for n in ["A", "B", "C"] {
         app.field_presets.set(
@@ -464,7 +464,7 @@ fn p_cycles_to_next_preset_via_apply_action() {
     open_composite_with_rows(&mut app, Vec::new());
 
     // No preset applied yet → cycle starts at index 0 ("A").
-    let action = handle_key(&mut app, key(KeyCode::Char('p')));
+    let action = handle_key(&mut app, ctrl(KeyCode::Char('p')));
     assert_eq!(
         action,
         FormAction::ApplyFieldPreset {
@@ -479,7 +479,7 @@ fn p_cycles_to_next_preset_via_apply_action() {
         .unwrap()
         .last_applied_field_preset
         .insert("recipe".to_string(), "A".to_string());
-    let action = handle_key(&mut app, key(KeyCode::Char('p')));
+    let action = handle_key(&mut app, ctrl(KeyCode::Char('p')));
     assert_eq!(
         action,
         FormAction::ApplyFieldPreset {
@@ -494,7 +494,7 @@ fn p_cycles_to_next_preset_via_apply_action() {
         .unwrap()
         .last_applied_field_preset
         .insert("recipe".to_string(), "C".to_string());
-    let action = handle_key(&mut app, key(KeyCode::Char('p')));
+    let action = handle_key(&mut app, ctrl(KeyCode::Char('p')));
     assert_eq!(
         action,
         FormAction::ApplyFieldPreset {
@@ -505,11 +505,11 @@ fn p_cycles_to_next_preset_via_apply_action() {
 }
 
 #[test]
-fn p_with_no_saved_presets_shows_status() {
+fn ctrl_p_with_no_saved_presets_shows_status() {
     let mut app = make_app();
     open_composite_with_rows(&mut app, Vec::new());
 
-    handle_key(&mut app, key(KeyCode::Char('p')));
+    handle_key(&mut app, ctrl(KeyCode::Char('p')));
 
     let fs = app.form_state.as_ref().unwrap();
     assert!(fs.composite_status.is_some());
@@ -560,7 +560,7 @@ fn delete_field_preset_repopulates_open_picker() {
         );
     }
     open_composite_with_rows(&mut app, Vec::new());
-    handle_key(&mut app, key(KeyCode::Char('l')));
+    handle_key(&mut app, ctrl(KeyCode::Char('l')));
 
     let _ = app.delete_field_preset("recipe", "A");
 
@@ -582,7 +582,7 @@ fn delete_last_field_preset_closes_picker() {
         },
     );
     open_composite_with_rows(&mut app, Vec::new());
-    handle_key(&mut app, key(KeyCode::Char('l')));
+    handle_key(&mut app, ctrl(KeyCode::Char('l')));
 
     let _ = app.delete_field_preset("recipe", "OnlyOne");
 
@@ -634,5 +634,449 @@ fn l_outside_composite_is_a_noop_for_field_picker() {
     assert!(
         fs.field_preset_picker.is_none(),
         "l outside the composite overlay must not open the field-preset picker"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// #37: bare s/l/p type inside the open editor; the preset keys are Ctrl
+// chords there, and bare letters on the table's row with the editor closed.
+// ---------------------------------------------------------------------------
+
+const TEXT_CELL_TOML: &str = r####"
+[vault]
+base_path = "/tmp/vault"
+
+[modules.pantry]
+mode = "create"
+path = "pantry.md"
+
+[[modules.pantry.fields]]
+name = "items"
+field_type = "composite_array"
+prompt = "Items"
+
+[[modules.pantry.fields.sub_fields]]
+name = "item"
+field_type = "text"
+prompt = "Item"
+"####;
+
+/// A table with one text column, editor open on one empty row.
+fn text_cell_app() -> App {
+    let config = Config::from_toml(TEXT_CELL_TOML).expect("parse");
+    let transport = Transport::Fs(FsWriter::new(std::path::PathBuf::from("/tmp/vault")));
+    let mut app = App::new(
+        config,
+        transport,
+        History::load_from(std::path::PathBuf::from(
+            "/tmp/test-field-preset-history.json",
+        )),
+        Presets::empty(),
+        FieldPresets::empty(),
+    );
+    app.selected_module = 0;
+    app.form_state = app.init_form("pantry");
+    app.screen = pour::app::Screen::Form;
+    let fs = app.form_state.as_mut().unwrap();
+    fs.active_field = 1;
+    handle_key(&mut app, key(KeyCode::Enter)); // open the editor
+    handle_key(&mut app, key(KeyCode::Enter)); // add a row
+    app
+}
+
+fn type_str(app: &mut App, text: &str) {
+    for c in text.chars() {
+        let action = handle_key(app, key(KeyCode::Char(c)));
+        assert_eq!(action, FormAction::None, "typing {c:?} must not act");
+    }
+}
+
+#[test]
+fn s_l_and_p_type_into_an_open_text_cell() {
+    let mut app = text_cell_app();
+    type_str(&mut app, "salt pulse SLP");
+
+    let fs = app.form_state.as_ref().unwrap();
+    assert_eq!(fs.composite_values["items"], vec![vec!["salt pulse SLP"]]);
+    assert!(fs.composite_open, "the editor stays open");
+    assert!(
+        fs.preset_overlay.is_none(),
+        "s must not open the save dialog"
+    );
+    assert!(
+        fs.field_preset_picker.is_none(),
+        "l must not open the picker"
+    );
+    assert!(fs.composite_status.is_none());
+}
+
+#[test]
+fn ctrl_chords_in_the_editor_act_without_typing() {
+    let mut app = text_cell_app();
+    type_str(&mut app, "salt");
+    app.field_presets.set(
+        "pantry.items",
+        FieldPresetEntry {
+            name: "Staples".to_string(),
+            description: None,
+            rows: vec![vec!["flour".to_string()]],
+        },
+    );
+
+    // Ctrl+L opens the picker; Esc closes it.
+    handle_key(&mut app, ctrl(KeyCode::Char('l')));
+    assert!(
+        app.form_state
+            .as_ref()
+            .unwrap()
+            .field_preset_picker
+            .is_some()
+    );
+    handle_key(&mut app, key(KeyCode::Esc));
+
+    // Ctrl+P cycles to the next saved preset.
+    let action = handle_key(&mut app, ctrl(KeyCode::Char('p')));
+    assert_eq!(
+        action,
+        FormAction::ApplyFieldPreset {
+            field_name: "items".to_string(),
+            preset_name: "Staples".to_string(),
+        }
+    );
+
+    // Ctrl+S opens the per-field save dialog.
+    handle_key(&mut app, ctrl(KeyCode::Char('s')));
+    let fs = app.form_state.as_ref().unwrap();
+    assert!(matches!(
+        fs.preset_overlay.as_ref().map(|d| &d.target),
+        Some(PresetDialogTarget::CompositeField { field_name }) if field_name == "items"
+    ));
+    assert_eq!(
+        fs.composite_values["items"],
+        vec![vec!["salt"]],
+        "no chord typed its letter into the cell"
+    );
+}
+
+/// `recipe` focused (slot 2) with the editor closed, seeded with `rows`.
+fn on_table_row(app: &mut App, rows: Vec<Vec<String>>) {
+    let fs = app.form_state.as_mut().unwrap();
+    fs.active_field = 2;
+    fs.composite_open = false;
+    fs.composite_values.insert("recipe".to_string(), rows);
+}
+
+fn seed_presets(app: &mut App, names: &[&str]) {
+    for n in names {
+        app.field_presets.set(
+            "coffee.recipe",
+            FieldPresetEntry {
+                name: n.to_string(),
+                description: None,
+                rows: rows_3(&[("Bloom", "60", "30")]),
+            },
+        );
+    }
+}
+
+#[test]
+fn bare_s_on_the_table_row_opens_the_per_field_save_dialog() {
+    let mut app = make_app();
+    on_table_row(&mut app, rows_3(&[("Bloom", "60", "30")]));
+
+    handle_key(&mut app, key(KeyCode::Char('s')));
+
+    let fs = app.form_state.as_ref().unwrap();
+    assert!(!fs.composite_open, "the editor stays closed");
+    assert!(matches!(
+        fs.preset_overlay.as_ref().map(|d| &d.target),
+        Some(PresetDialogTarget::CompositeField { field_name }) if field_name == "recipe"
+    ));
+}
+
+#[test]
+fn bare_keys_on_the_table_row_report_why_nothing_happened() {
+    for (c, status) in [
+        ('s', "nothing to save"),
+        ('l', "no presets saved for this field"),
+        ('p', "no presets saved for this field"),
+    ] {
+        let mut app = make_app();
+        on_table_row(&mut app, Vec::new());
+
+        let action = handle_key(&mut app, key(KeyCode::Char(c)));
+
+        let fs = app.form_state.as_ref().unwrap();
+        assert_eq!(action, FormAction::None);
+        assert_eq!(fs.composite_status.as_deref(), Some(status), "key {c:?}");
+        assert!(fs.preset_overlay.is_none() && fs.field_preset_picker.is_none());
+        assert!(!fs.composite_open);
+    }
+}
+
+#[test]
+fn bare_l_on_the_table_row_opens_a_working_picker() {
+    let mut app = make_app();
+    seed_presets(&mut app, &["A", "B"]);
+    on_table_row(&mut app, Vec::new());
+
+    handle_key(&mut app, key(KeyCode::Char('l')));
+    let fs = app.form_state.as_ref().unwrap();
+    assert!(!fs.composite_open, "the editor stays closed");
+    assert_eq!(
+        fs.field_preset_picker.as_ref().unwrap().names,
+        vec!["A", "B"]
+    );
+
+    // Down then Ctrl+D targets the second preset.
+    handle_key(&mut app, key(KeyCode::Down));
+    assert_eq!(
+        handle_key(&mut app, ctrl(KeyCode::Char('d'))),
+        FormAction::DeleteFieldPreset {
+            field_name: "recipe".to_string(),
+            preset_name: "B".to_string(),
+        }
+    );
+
+    // Up then Enter loads the first and closes the picker.
+    handle_key(&mut app, key(KeyCode::Up));
+    assert_eq!(
+        handle_key(&mut app, key(KeyCode::Enter)),
+        FormAction::ApplyFieldPreset {
+            field_name: "recipe".to_string(),
+            preset_name: "A".to_string(),
+        }
+    );
+    let fs = app.form_state.as_ref().unwrap();
+    assert!(fs.field_preset_picker.is_none());
+    assert!(
+        !fs.composite_open,
+        "Enter loads; it does not open the editor"
+    );
+}
+
+#[test]
+fn esc_in_a_picker_opened_from_the_row_closes_only_the_picker() {
+    let mut app = make_app();
+    seed_presets(&mut app, &["A"]);
+    on_table_row(&mut app, Vec::new());
+    handle_key(&mut app, key(KeyCode::Char('l')));
+
+    let action = handle_key(&mut app, key(KeyCode::Esc));
+
+    assert_eq!(action, FormAction::None, "Esc must not cancel the form");
+    let fs = app.form_state.as_ref().unwrap();
+    assert!(fs.field_preset_picker.is_none());
+    assert_eq!(fs.active_field, 2);
+}
+
+#[test]
+fn bare_p_on_the_table_row_cycles_presets() {
+    let mut app = make_app();
+    seed_presets(&mut app, &["A", "B"]);
+    on_table_row(&mut app, Vec::new());
+    app.form_state
+        .as_mut()
+        .unwrap()
+        .last_applied_field_preset
+        .insert("recipe".to_string(), "A".to_string());
+
+    assert_eq!(
+        handle_key(&mut app, key(KeyCode::Char('p'))),
+        FormAction::ApplyFieldPreset {
+            field_name: "recipe".to_string(),
+            preset_name: "B".to_string(),
+        }
+    );
+}
+
+#[test]
+fn ctrl_s_on_the_table_row_keeps_its_form_level_meaning() {
+    let mut app = make_app();
+    on_table_row(&mut app, rows_3(&[("Bloom", "60", "30")]));
+
+    handle_key(&mut app, ctrl(KeyCode::Char('s')));
+
+    let fs = app.form_state.as_ref().unwrap();
+    assert!(matches!(
+        fs.preset_overlay.as_ref().map(|d| &d.target),
+        Some(PresetDialogTarget::Module)
+    ));
+}
+
+#[test]
+fn ctrl_l_and_ctrl_p_on_the_table_row_without_axes_are_inert() {
+    for c in ['l', 'p'] {
+        let mut app = make_app();
+        seed_presets(&mut app, &["A"]);
+        on_table_row(&mut app, Vec::new());
+
+        let action = handle_key(&mut app, ctrl(KeyCode::Char(c)));
+
+        let fs = app.form_state.as_ref().unwrap();
+        assert_eq!(action, FormAction::None, "Ctrl+{c}");
+        assert!(fs.field_preset_picker.is_none(), "Ctrl+{c}");
+        assert!(fs.preset_picker.is_none(), "Ctrl+{c}");
+        assert!(fs.composite_status.is_none(), "Ctrl+{c}");
+    }
+}
+
+#[test]
+fn ctrl_p_on_the_table_row_opens_the_preset_axes_picker() {
+    let toml = FIELD_PRESET_TOML.replace(
+        "path = \"Coffee/log.md\"",
+        "path = \"Coffee/log.md\"\npreset_axes = [\"bean\"]",
+    );
+    let config = Config::from_toml(&toml).expect("parse");
+    let transport = Transport::Fs(FsWriter::new(std::path::PathBuf::from("/tmp/vault")));
+    let mut app = App::new(
+        config,
+        transport,
+        History::load_from(std::path::PathBuf::from(
+            "/tmp/test-field-preset-history.json",
+        )),
+        Presets::empty(),
+        FieldPresets::empty(),
+    );
+    app.selected_module = app.module_keys.iter().position(|k| k == "coffee").unwrap();
+    app.form_state = app.init_form("coffee");
+    app.screen = pour::app::Screen::Form;
+    seed_presets(&mut app, &["A"]);
+    on_table_row(&mut app, Vec::new());
+
+    handle_key(&mut app, ctrl(KeyCode::Char('p')));
+
+    let fs = app.form_state.as_ref().unwrap();
+    assert!(
+        fs.preset_picker.is_some(),
+        "Ctrl+P opens the preset_axes picker"
+    );
+    assert!(fs.field_preset_picker.is_none());
+}
+
+// ── What the row keys did, drawn with the editor closed ──
+
+fn screen_of(app: &App) -> Vec<String> {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).expect("terminal");
+    terminal
+        .draw(|frame| pour::tui::form::render(app, frame))
+        .expect("render must not panic");
+    let buf = terminal.backend().buffer();
+    (0..buf.area.height)
+        .map(|y| {
+            (0..buf.area.width)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect()
+}
+
+fn recipe_row(screen: &[String]) -> &str {
+    screen
+        .iter()
+        .find(|r| r.contains("Recipe"))
+        .expect("recipe row on screen")
+}
+
+#[test]
+fn row_key_status_shows_on_the_table_row() {
+    let mut app = make_app();
+    on_table_row(&mut app, Vec::new());
+    handle_key(&mut app, key(KeyCode::Char('l')));
+
+    let screen = screen_of(&app);
+    assert!(
+        recipe_row(&screen).contains("no presets saved for this field"),
+        "got {:?}",
+        recipe_row(&screen)
+    );
+
+    // The next key clears it, as it does inside the editor.
+    handle_key(&mut app, key(KeyCode::Char('x')));
+    assert!(app.form_state.as_ref().unwrap().composite_status.is_none());
+}
+
+#[test]
+fn applied_preset_name_shows_on_the_table_row() {
+    let mut app = make_app();
+    seed_presets(&mut app, &["Hoffmann"]);
+    on_table_row(&mut app, Vec::new());
+    app.apply_field_preset("recipe", "Hoffmann");
+
+    let screen = screen_of(&app);
+    assert!(
+        recipe_row(&screen).contains("1 row [v]  preset: Hoffmann"),
+        "got {:?}",
+        recipe_row(&screen)
+    );
+}
+
+#[test]
+fn picker_opened_from_the_row_is_drawn() {
+    let mut app = make_app();
+    seed_presets(&mut app, &["Hoffmann"]);
+    on_table_row(&mut app, Vec::new());
+    handle_key(&mut app, key(KeyCode::Char('l')));
+
+    let screen = screen_of(&app).join("\n");
+    assert!(screen.contains("Load Preset — recipe"), "{screen}");
+    assert!(screen.contains("Hoffmann"), "{screen}");
+}
+
+#[test]
+fn table_row_footer_names_the_row_keys() {
+    let mut app = make_app();
+    on_table_row(&mut app, Vec::new());
+
+    let screen = screen_of(&app);
+    let footer = &screen[22];
+    assert!(
+        footer.contains("s save rows  l load  p cycle"),
+        "got {footer:?}"
+    );
+    assert!(
+        footer.contains("Esc clear/back"),
+        "fits 80 columns: {footer:?}"
+    );
+    assert!(
+        !footer.contains("d delete") && !footer.contains("p picker"),
+        "form preset keys are not offered on the table row: {footer:?}"
+    );
+
+    // Other rows keep the form-level footer.
+    app.form_state.as_mut().unwrap().active_field = 1;
+    let screen = screen_of(&app);
+    assert!(screen[22].contains("s save  d delete"), "{:?}", screen[22]);
+}
+
+#[test]
+fn editor_hint_line_names_the_ctrl_chords_untruncated_at_80_columns() {
+    let mut app = make_app();
+    open_composite_with_rows(&mut app, Vec::new());
+
+    let screen = screen_of(&app).join("\n");
+    assert!(
+        screen.contains("Tab next  Enter add  Del drop  ^S save  ^L load  ^P cycle  Esc done"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn empty_picker_names_keys_that_work_and_fits_at_80_columns() {
+    let mut app = make_app();
+    on_table_row(&mut app, Vec::new());
+    app.form_state.as_mut().unwrap().field_preset_picker =
+        Some(pour::app::FieldPresetPickerState {
+            field_name: "recipe".to_string(),
+            names: Vec::new(),
+            descriptions: Vec::new(),
+            selected: 0,
+        });
+
+    let screen = screen_of(&app).join("\n");
+    assert!(
+        screen.contains("(none saved — s on the row, ^S in the editor)"),
+        "{screen}"
     );
 }

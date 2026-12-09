@@ -230,8 +230,9 @@ pub fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> FormAction 
             None
         };
 
-        // Composite field clone for composite overlay
-        let composite_field_data = if is_composite && form_state.composite_open {
+        // The active composite field: the open editor takes its keys, and
+        // with the editor closed its row takes bare `s`/`l`/`p`.
+        let composite_field_data = if is_composite {
             active_field.cloned()
         } else {
             None
@@ -333,15 +334,27 @@ pub fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> FormAction 
     }
 
     // Composite overlay
-    if let Some(field) = composite_field_data {
+    if let Some(field) = &composite_field_data
+        && app.form_state.as_ref().is_some_and(|fs| fs.composite_open)
+    {
         let form_state = app.form_state.as_mut().unwrap();
         return key::composite::handle_composite_key(
             form_state,
-            &field,
+            field,
             &app.field_presets,
             &module_key,
             key,
         );
+    }
+
+    // A per-field picker opened from the table's row takes every key, as it
+    // does inside the editor. Otherwise any key clears the last row-key status.
+    if let Some(field) = &composite_field_data {
+        let form_state = app.form_state.as_mut().unwrap();
+        if form_state.field_preset_picker.is_some() {
+            return key::composite::handle_field_preset_picker_key(form_state, &field.name, key);
+        }
+        form_state.composite_status = None;
     }
 
     // ── Hotkey triggers ───────────────────────────────────────────────────────
@@ -445,6 +458,22 @@ pub fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> FormAction 
             });
         }
         return FormAction::None;
+    }
+
+    // Table row, editor closed: bare `s`/`l`/`p` act on the table's presets.
+    // After the hotkeys above, so `Ctrl+S` and `Ctrl+P` keep their form-level
+    // meaning here.
+    if let Some(field) = &composite_field_data {
+        let form_state = app.form_state.as_mut().unwrap();
+        if let Some(action) = key::composite::handle_composite_row_key(
+            form_state,
+            field,
+            &app.field_presets,
+            &module_key,
+            key,
+        ) {
+            return action;
+        }
     }
 
     // ── Mode dispatch ─────────────────────────────────────────────────────────

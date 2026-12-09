@@ -11,9 +11,13 @@ use crate::app::{FieldPresetPickerState, FormState};
 use crate::config::FieldConfig;
 
 /// Render a bordered table editor overlay for composite_array fields.
+///
+/// `below_row` is the first row under the table's field, counted from the top
+/// of `area`.
 pub(super) fn render_composite_editor(
     frame: &mut Frame,
     area: Rect,
+    below_row: usize,
     field: &FieldConfig,
     form_state: &FormState,
 ) {
@@ -28,8 +32,10 @@ pub(super) fn render_composite_editor(
         .cloned()
         .unwrap_or_default();
 
-    // Position below the active field row, fill available space
-    let y_offset = (form_state.active_field as u16 + 1).min(area.height.saturating_sub(1));
+    // Position directly below the active field row, fill available space
+    let y_offset = u16::try_from(below_row)
+        .unwrap_or(u16::MAX)
+        .min(area.height.saturating_sub(1));
     let editor_area = Rect {
         x: area.x + 2,
         y: area.y + y_offset,
@@ -180,15 +186,15 @@ pub(super) fn render_composite_editor(
         Span::styled("Enter", Style::default().fg(Color::Yellow)),
         Span::raw(" add  "),
         Span::styled("Del", Style::default().fg(Color::Yellow)),
-        Span::raw(" remove  "),
-        Span::styled("s", Style::default().fg(Color::Yellow)),
+        Span::raw(" drop  "),
+        Span::styled("^S", Style::default().fg(Color::Yellow)),
         Span::raw(" save  "),
-        Span::styled("l", Style::default().fg(Color::Yellow)),
+        Span::styled("^L", Style::default().fg(Color::Yellow)),
         Span::raw(" load  "),
-        Span::styled("p", Style::default().fg(Color::Yellow)),
+        Span::styled("^P", Style::default().fg(Color::Yellow)),
         Span::raw(" cycle  "),
         Span::styled("Esc", Style::default().fg(Color::Yellow)),
-        Span::raw(" close"),
+        Span::raw(" done"),
     ]));
 
     // Extra row to fit the optional subtitle without clipping the hint.
@@ -219,9 +225,30 @@ pub(super) fn render_composite_editor(
     frame.render_widget(editor, editor_area);
 }
 
+/// What the table's row shows after its value while the editor is closed: the
+/// last row-key status ("nothing to save"), or else the last applied preset.
+/// The same text the open editor shows under its rows, so a row key's result
+/// is visible without opening the editor.
+pub(super) fn row_note(field: &FieldConfig, form_state: &FormState) -> Option<Span<'static>> {
+    if form_state.composite_open {
+        return None;
+    }
+    let note = match &form_state.composite_status {
+        Some(status) => status.clone(),
+        None => format!(
+            "preset: {}",
+            form_state.last_applied_field_preset.get(&field.name)?
+        ),
+    };
+    Some(Span::styled(
+        format!("  {note}"),
+        Style::default().fg(Color::DarkGray),
+    ))
+}
+
 /// Render the centered modal overlay listing saved per-field presets for a
-/// composite_array field. Shown on top of the composite editor when the user
-/// presses `l`. Mirrors the styling of the module-level preset save dialog.
+/// composite_array field. Opened by `Ctrl+L` in the editor or `l` on the
+/// table's row. Mirrors the styling of the module-level preset save dialog.
 pub(super) fn render_field_preset_picker(
     frame: &mut Frame,
     area: Rect,
@@ -257,7 +284,7 @@ pub(super) fn render_field_preset_picker(
     let mut lines: Vec<Line> = Vec::new();
     if picker.names.is_empty() {
         lines.push(Line::from(Span::styled(
-            " (no saved presets — press s in the editor to save one)",
+            " (none saved — s on the row, ^S in the editor)",
             Style::default().fg(Color::DarkGray),
         )));
     } else {
