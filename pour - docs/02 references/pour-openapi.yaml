@@ -405,12 +405,11 @@ paths:
           headers:
             Location:
               description: >
-                `/api/v1/history/{history_id}`. No route serves this path, so
-                fetching it returns 404. Read the capture back with
-                `GET /captures/{history_id}`.
+                `/api/v1/captures/{history_id}`, the read-back route for the
+                new capture (`GET /captures/{history_id}`).
               schema:
                 type: string
-              example: "/api/v1/history/20260425T143302000-0-coffee"
+              example: "/api/v1/captures/20260425T143302000-0-coffee"
             Cache-Control:
               description: Always `no-store`.
               schema:

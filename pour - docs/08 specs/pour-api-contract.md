@@ -343,7 +343,7 @@ __Response 201 Created:__
 }
 ```
 
-- `Location: /api/v1/history/<history_id>` header on 201.
+- `Location: /api/v1/captures/<history_id>` header on 201, the §6.6 read-back route for the new capture. *(Amendment round 11 — 2026-12-09)*
 - `auto_created[].templated` — whether `create_template` was used (sub-form path) vs bare-stub.
 - `post_create_commands[].fired` — `true` only on API transport. Filesystem transport returns `fired: false` with no error (engine treats this as best-effort, mirroring TUI behavior).
 
@@ -736,3 +736,4 @@ All future deviations require an amendment to this contract committed before the
 - __2026-12-08__ — template field format amendment (round 9). §7.4: template field objects gain `format` and `format_hint`, both `null` unless the field sets `format = "date"`, so a client can refuse a bad date before it submits. §5: per-field code `invalid_date`, with `template_field` and `message`. Both are additive.
 - __2026-12-08__ — template path amendment (round 10). §5: per-field code `invalid_path_value`, sent when a template `path` uses a field whose submitted value can't go in it. Field tokens in a template path were not filled in before (#34).
 - __2026-12-08__ — PWA queued edits, no amendment. §10: an edit of a queued capture sends the first `captured_at`, so a capture over 30 days old can't be synced or saved by editing (the PWA used to send the edit time, #48). A queued edit replaces the queued original instead of queuing beside it (#47). Client-side only; the server is unchanged.
+- __2026-12-09__ — submit `Location` amendment (round 11). §6.4: the 201 from `POST /api/v1/submit/{module}` sends `Location: /api/v1/captures/<history_id>`, which §6.6 serves. It used to send `/api/v1/history/<history_id>`, a path no route serves, so following it got a 404 (#38). The idempotency replay 201 still carries no `Location`.

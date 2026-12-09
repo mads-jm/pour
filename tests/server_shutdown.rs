@@ -1,6 +1,10 @@
 // Tests for `server::run_with_shutdown` — verifies that the server exits
 // cleanly when the caller-supplied shutdown future resolves, and that the
 // listener port is freed after the server task completes.
+//
+// Also covers `server::run_until_signal`, the lifecycle the dashboard `s`
+// handoff calls (#33): the drain limit starts at the signal, a held request is
+// cut off by the drain cap, and a dropped signal sender is reported.
 
 mod common;
 
@@ -8,8 +12,12 @@ use std::time::Duration;
 
 use common::StateHome;
 use pour::config::Config;
-use pour::server::run_with_shutdown;
+use pour::server::{
+    HANDOFF_DRAIN_LIMIT, HandoffOutcome, ServeEnd, ShutdownTrigger, run_until_signal,
+    run_with_shutdown,
+};
 use pour::transport::{Transport, fs::FsWriter};
+use tokio::io::AsyncWriteExt as _;
 
 /// Config TOML with a concrete vault path. Forward slashes for TOML safety.
 fn make_config(vault_path: &std::path::Path) -> Config {
@@ -283,4 +291,198 @@ async fn run_with_shutdown_uses_caller_supplied_listener() {
         result.is_ok(),
         "run_with_shutdown returned error: {result:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// run_until_signal — the dashboard handoff lifecycle (#33)
+// ---------------------------------------------------------------------------
+
+/// Drain limit for the handoff tests. Production uses `HANDOFF_DRAIN_LIMIT`
+/// (5 s) through the same `run_until_signal`; a short limit keeps these fast.
+const TEST_DRAIN_LIMIT: Duration = Duration::from_millis(300);
+
+/// Slack allowed on top of the drain limit for scheduling and teardown.
+const MARGIN: Duration = Duration::from_millis(700);
+
+struct Handoff {
+    signal: tokio::sync::oneshot::Sender<()>,
+    port: u16,
+    task: tokio::task::JoinHandle<HandoffOutcome>,
+    _vault: tempfile::TempDir,
+}
+
+/// Start `run_until_signal` on a port-0 listener with `drain_limit`.
+async fn start_handoff(drain_limit: Duration) -> Handoff {
+    let vault = tempfile::tempdir().expect("vault tempdir");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind port 0");
+    let port = listener.local_addr().expect("local_addr").port();
+    let config = make_config(vault.path());
+    let transport = make_transport(vault.path());
+    let (signal, rx) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(run_until_signal(
+        config,
+        transport,
+        port,
+        "test-token".to_string(),
+        listener,
+        rx,
+        drain_limit,
+    ));
+    // Give the server a moment to start accepting.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    Handoff {
+        signal,
+        port,
+        task,
+        _vault: vault,
+    }
+}
+
+/// The server keeps serving past the drain limit until the signal fires, then
+/// stops cleanly with no warning. With the timeout wrapped around the whole
+/// server future (the bug in #33), the server is gone by the time the request
+/// is sent.
+#[tokio::test]
+async fn handoff_serves_past_drain_limit_until_signal() {
+    let _home = StateHome::new().await;
+    let h = start_handoff(TEST_DRAIN_LIMIT).await;
+
+    tokio::time::sleep(TEST_DRAIN_LIMIT * 2).await;
+    assert!(
+        !h.task.is_finished(),
+        "server stopped before any signal (drain limit applied to the whole run)"
+    );
+    let resp = reqwest::Client::new()
+        .get(format!("http://127.0.0.1:{}/", h.port))
+        .timeout(Duration::from_secs(2))
+        .send()
+        .await
+        .expect("server must still answer after the drain limit has passed");
+    assert_eq!(resp.status(), 200, "expected 200 from /");
+
+    h.signal
+        .send(())
+        .expect("server must still hold the receiver");
+    let outcome = tokio::time::timeout(TEST_DRAIN_LIMIT + MARGIN, h.task)
+        .await
+        .expect("server did not stop after the signal")
+        .expect("handoff task panicked");
+
+    assert_eq!(outcome.trigger, ShutdownTrigger::Signal);
+    assert!(
+        matches!(outcome.end, ServeEnd::Clean),
+        "expected a clean stop, got {outcome:?}"
+    );
+    assert!(
+        outcome.warnings().is_empty(),
+        "a clean Ctrl+C stop must add no warning: {:?}",
+        outcome.warnings()
+    );
+}
+
+/// A request still in flight when the signal fires does not hold the run open:
+/// the drain cap ends it within the limit plus margin, measured from the
+/// signal, and the outcome reports the timeout.
+#[tokio::test]
+async fn handoff_drain_cap_ends_run_with_request_held_open() {
+    let _home = StateHome::new().await;
+    let h = start_handoff(TEST_DRAIN_LIMIT).await;
+
+    // Send a complete request head and only part of the promised body. The
+    // submit handler waits for the rest, so the connection stays busy.
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", h.port))
+        .await
+        .expect("connect");
+    let head = "POST /api/v1/submit/test HTTP/1.1\r\n\
+                Host: 127.0.0.1\r\n\
+                Authorization: Bearer test-token\r\n\
+                Content-Type: application/json\r\n\
+                Content-Length: 1000\r\n\r\n\
+                {\"field_values\":";
+    stream.write_all(head.as_bytes()).await.expect("write");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    h.signal
+        .send(())
+        .expect("server must still hold the receiver");
+    let signalled_at = std::time::Instant::now();
+    let outcome = tokio::time::timeout(TEST_DRAIN_LIMIT + MARGIN, h.task)
+        .await
+        .expect("drain cap did not end the run within the limit plus margin")
+        .expect("handoff task panicked");
+    let elapsed = signalled_at.elapsed();
+
+    assert!(
+        elapsed >= TEST_DRAIN_LIMIT,
+        "run ended {elapsed:?} after the signal, before the drain limit; \
+         the held request was not drained"
+    );
+    assert_eq!(outcome.trigger, ShutdownTrigger::Signal);
+    assert!(
+        matches!(outcome.end, ServeEnd::DrainTimedOut(d) if d == TEST_DRAIN_LIMIT),
+        "expected a drain timeout, got {outcome:?}"
+    );
+    assert_eq!(
+        outcome.warnings(),
+        vec!["serve: server did not drain within 300ms; forced exit.".to_string()]
+    );
+    drop(stream);
+}
+
+/// When the signal sender is dropped without sending (the TUI's signal task
+/// does this if the Ctrl+C handler fails to install), the server stops on its
+/// own and the outcome names the handler failure, unlike a clean stop.
+#[tokio::test]
+async fn handoff_dropped_sender_stops_and_reports_handler_failure() {
+    let _home = StateHome::new().await;
+    let h = start_handoff(TEST_DRAIN_LIMIT).await;
+
+    drop(h.signal);
+    let outcome = tokio::time::timeout(TEST_DRAIN_LIMIT + MARGIN, h.task)
+        .await
+        .expect("server did not stop after the sender was dropped")
+        .expect("handoff task panicked");
+
+    assert_eq!(outcome.trigger, ShutdownTrigger::SenderDropped);
+    assert!(
+        matches!(outcome.end, ServeEnd::Clean),
+        "expected the server to stop cleanly, got {outcome:?}"
+    );
+    let warnings = outcome.warnings();
+    assert_eq!(warnings.len(), 1, "warnings: {warnings:?}");
+    assert!(warnings[0].starts_with("serve:"), "{warnings:?}");
+    assert!(warnings[0].contains("Ctrl+C handler"), "{warnings:?}");
+    assert!(warnings[0].contains("server stopped"), "{warnings:?}");
+}
+
+/// The warning strings the dashboard shows, at the production drain limit.
+#[test]
+fn handoff_warning_wording() {
+    assert_eq!(HANDOFF_DRAIN_LIMIT, Duration::from_secs(5));
+
+    let timed_out = HandoffOutcome {
+        trigger: ShutdownTrigger::Signal,
+        end: ServeEnd::DrainTimedOut(HANDOFF_DRAIN_LIMIT),
+    };
+    assert_eq!(
+        timed_out.warnings(),
+        vec!["serve: server did not drain within 5s; forced exit.".to_string()]
+    );
+
+    let errored = HandoffOutcome {
+        trigger: ShutdownTrigger::NotFired,
+        end: ServeEnd::Error(anyhow::anyhow!("boom")),
+    };
+    assert_eq!(
+        errored.warnings(),
+        vec!["serve: server error: boom".to_string()]
+    );
+
+    let clean = HandoffOutcome {
+        trigger: ShutdownTrigger::Signal,
+        end: ServeEnd::Clean,
+    };
+    assert!(clean.warnings().is_empty());
 }
