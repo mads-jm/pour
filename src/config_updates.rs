@@ -120,6 +120,13 @@ pub fn validate_vault_settings(settings: &[ConfigSetting]) -> Result<(), String>
                     ));
                 }
             }
+            // Checked here as well as at load: a refused save must not reach
+            // `update_vault_on_disk`, and this message uses the screen's label.
+            "date_format" => {
+                if let Some(msg) = crate::config::date_format_error("Date Format", &setting.value) {
+                    return Err(msg);
+                }
+            }
             _ => {}
         }
     }
