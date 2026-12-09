@@ -11,10 +11,13 @@
 //! - [`plan`] — derive a resolver-ready plan from `[priors]` config (or the
 //!   zero-config default).
 //! - [`jsonlogic`] — injection-safe `/search/` predicate builder.
+//! - [`folder`] — match the tokens in the module's folder against real
+//!   folder names.
 //! - [`search`] — transport wrapper collecting the module's captures (API→FS).
 //! - [`resolver`] — `show_when` hard filter, similarity score, ordering,
 //!   opt-in summary column.
 
+pub mod folder;
 pub mod jsonlogic;
 pub mod plan;
 pub mod resolver;
@@ -99,9 +102,9 @@ pub fn trigger_values(module: &ModuleConfig, form_values: &HashMap<String, Strin
         .collect()
 }
 
-/// Derive the vault directory that holds a module's captures from its `path`
-/// template. The `path` may contain date/field tokens and a filename; the
-/// directory is everything up to the last `/`.
+/// Derive the folder template that holds a module's captures from its `path`
+/// template: everything up to the last `/`. Tokens are kept; the corpus fetch
+/// matches them against real folder names ([`folder`]).
 pub fn module_directory(path: &str) -> String {
     let trimmed = path.trim_end_matches('/');
     match trimmed.rfind('/') {

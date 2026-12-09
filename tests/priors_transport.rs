@@ -512,3 +512,207 @@ prompt = "Water"
     assert_eq!(panel.columns.len(), 2);
     assert_eq!(panel.cell(&panel.columns[0], "water"), Some("40"));
 }
+
+// ── Tokens in the module folder (#35) ────────────────────────────────────────
+
+/// An FS transport over `vault`.
+fn fs_over(vault: &std::path::Path) -> Transport {
+    Transport::Fs(FsWriter::new(vault.to_path_buf()))
+}
+
+/// The corpus for a module `path`, as vault-relative note paths in scan order.
+async fn corpus_paths(vault: &std::path::Path, module_path: &str) -> Vec<String> {
+    let folder = pour::priors::module_directory(module_path);
+    fetch_corpus(&fs_over(vault), &folder)
+        .await
+        .into_iter()
+        .map(|c| c.path)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_strftime_folder_finds_captures_in_every_year() {
+    let vault = tempfile::tempdir().unwrap();
+    write_note(vault.path(), "Dated/2025/2025-06-01.md", "---\nx: 1\n---\n");
+    write_note(vault.path(), "Dated/2026/2026-06-01.md", "---\nx: 2\n---\n");
+
+    let paths = corpus_paths(vault.path(), "Dated/%Y/%Y-%m-%d.md").await;
+    assert_eq!(
+        paths,
+        vec!["Dated/2026/2026-06-01.md", "Dated/2025/2025-06-01.md"]
+    );
+}
+
+/// A segment mixing literal text and tokens matches as a whole.
+#[tokio::test]
+async fn a_mixed_folder_segment_finds_every_month() {
+    let vault = tempfile::tempdir().unwrap();
+    write_note(vault.path(), "Log/2026-11/30.md", "---\nx: 1\n---\n");
+    write_note(vault.path(), "Log/2026-12/01.md", "---\nx: 2\n---\n");
+    write_note(vault.path(), "Log/archive/01.md", "---\nx: 3\n---\n");
+
+    let paths = corpus_paths(vault.path(), "Log/%Y-%m/%d.md").await;
+    assert_eq!(paths, vec!["Log/2026-12/01.md", "Log/2026-11/30.md"]);
+}
+
+/// A `{{field}}` folder matches every value, whatever the form holds.
+#[tokio::test]
+async fn a_field_folder_finds_every_value_whatever_the_form_holds() {
+    let vault = tempfile::tempdir().unwrap();
+    write_note(
+        vault.path(),
+        "Brewers/grinder/Comandante.md",
+        "---\ncategory: grinder\n---\n",
+    );
+    write_note(
+        vault.path(),
+        "Brewers/kettle/Stagg.md",
+        "---\ncategory: kettle\n---\n",
+    );
+    let toml = r#"
+[vault]
+base_path = "/tmp"
+
+[modules.brewer]
+mode = "create"
+path = "Brewers/{{category}}/{{name}}.md"
+
+[[modules.brewer.fields]]
+name = "category"
+field_type = "static_select"
+prompt = "Category"
+options = ["grinder", "kettle"]
+
+[[modules.brewer.fields]]
+name = "name"
+field_type = "text"
+prompt = "Name"
+"#;
+    let module = Config::from_toml(toml).unwrap().modules["brewer"].clone();
+    let transport = fs_over(vault.path());
+
+    for category in ["", "grinder"] {
+        let mut form = HashMap::new();
+        form.insert("category".to_string(), category.to_string());
+        let panel = pour::priors::resolve_panel(&transport, &module, &form)
+            .await
+            .expect("create module with frontmatter fields");
+        let mut paths: Vec<&str> = panel.columns.iter().map(|c| c.path.as_str()).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            vec!["Brewers/grinder/Comandante.md", "Brewers/kettle/Stagg.md"],
+            "category = {category:?}"
+        );
+    }
+}
+
+/// With the default coffee path, sibling folders that `%Y` could never
+/// produce stay out, and so do notes nested below the year folder.
+#[tokio::test]
+async fn folders_a_token_cannot_produce_stay_out_of_the_corpus() {
+    let vault = tempfile::tempdir().unwrap();
+    write_note(
+        vault.path(),
+        "Coffee/2026/2026-12-01-Onyx.md",
+        "---\nx: 1\n---\n",
+    );
+    write_note(
+        vault.path(),
+        "Coffee/Beans/Onyx.md",
+        "---\nroaster: Onyx\n---\n",
+    );
+    write_note(
+        vault.path(),
+        "Coffee/Brewers/grinder/Comandante.md",
+        "---\ncategory: grinder\n---\n",
+    );
+    write_note(vault.path(), "Coffee/2026/old/x.md", "---\nx: 2\n---\n");
+
+    let paths = corpus_paths(vault.path(), "Coffee/%Y/%Y-%m-%d-{{bean}}.md").await;
+    assert_eq!(paths, vec!["Coffee/2026/2026-12-01-Onyx.md"]);
+}
+
+/// The 500-note cap counts across every matched folder, not per folder.
+#[tokio::test]
+async fn the_corpus_cap_counts_notes_across_all_matched_folders() {
+    let vault = tempfile::tempdir().unwrap();
+    for year in ["2024", "2025", "2026"] {
+        for n in 0..200 {
+            write_note(
+                vault.path(),
+                &format!("Years/{year}/{n:03}.md"),
+                "---\nx: 1\n---\n",
+            );
+        }
+    }
+
+    let paths = corpus_paths(vault.path(), "Years/%Y/{{n}}.md").await;
+    assert_eq!(paths.len(), 500);
+}
+
+/// The cap keeps the newest names: every folder level is walked Z to A, so
+/// of 600 date-named notes the 100 dropped are the oldest.
+#[tokio::test]
+async fn the_corpus_cap_keeps_the_newest_names() {
+    let vault = tempfile::tempdir().unwrap();
+    let start = chrono::NaiveDate::from_ymd_opt(2025, 3, 1).unwrap();
+    let mut all: Vec<String> = (0..600)
+        .map(|i| {
+            let day = start + chrono::Days::new(i);
+            let rel = format!("Daily/{}/{}.md", day.format("%Y"), day.format("%Y-%m-%d"));
+            write_note(vault.path(), &rel, "---\nx: 1\n---\n");
+            rel
+        })
+        .collect();
+
+    let paths = corpus_paths(vault.path(), "Daily/%Y/%Y-%m-%d.md").await;
+
+    all.sort();
+    all.reverse();
+    let (kept, dropped) = all.split_at(500);
+    assert_eq!(paths.len(), 500);
+    assert_eq!(paths.first(), kept.first(), "newest name first");
+    assert_eq!(paths.last(), kept.last(), "oldest kept name last");
+    assert!(
+        dropped.iter().all(|d| !paths.contains(d)),
+        "the 100 oldest are dropped"
+    );
+    assert!(paths == kept, "the newest 500, in Z-to-A order");
+}
+
+/// `rank_by = "none"` keeps scan order, which is now newest name first.
+#[tokio::test]
+async fn rank_by_none_shows_priors_in_z_to_a_scan_order() {
+    let vault = tempfile::tempdir().unwrap();
+    for name in ["a", "b", "c", "d"] {
+        write_note(
+            vault.path(),
+            &format!("Notes/{name}.md"),
+            "---\nx: 1\n---\n",
+        );
+    }
+    let toml = r#"
+[vault]
+base_path = "/tmp"
+
+[modules.note]
+mode = "create"
+path = "Notes/{{title}}.md"
+
+[modules.note.priors]
+rank_by = "none"
+
+[[modules.note.fields]]
+name = "title"
+field_type = "text"
+prompt = "Title"
+"#;
+    let module = Config::from_toml(toml).unwrap().modules["note"].clone();
+
+    let panel = pour::priors::resolve_panel(&fs_over(vault.path()), &module, &HashMap::new())
+        .await
+        .unwrap();
+    let paths: Vec<&str> = panel.columns.iter().map(|c| c.path.as_str()).collect();
+    assert_eq!(paths, vec!["Notes/d.md", "Notes/c.md", "Notes/b.md"]);
+}
