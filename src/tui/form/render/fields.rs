@@ -542,12 +542,16 @@ fn render_select_options(
         .map(|s| s.as_str())
         .unwrap_or("");
 
+    // Both boxes open on the side the unfiltered list picks, so typing a
+    // search never moves them across the field.
+    let side = super::anchor::select_min(all_options.len());
+
     // When searching and no options match, show a "+ Create" affordance hint.
     if options.is_empty() {
         let hint_area = Rect {
             x: area.x + 4,
             width: area.width.saturating_sub(8).min(40),
-            ..super::anchor::overlay_rows(area, field_rows, 3, 3)
+            ..super::anchor::overlay_rows(area, field_rows, side, 3)
         };
         if hint_area.height < 3 {
             return;
@@ -578,15 +582,13 @@ fn render_select_options(
         return;
     }
 
-    // Moves above the select when fewer than three options (or the whole
-    // list, if shorter) would fit under it.
     let full = u16::try_from(options.len())
         .unwrap_or(u16::MAX)
         .saturating_add(2);
     let options_area = Rect {
         x: area.x + 4,
         width: area.width.saturating_sub(8).min(40),
-        ..super::anchor::overlay_rows(area, field_rows, full.min(5), full)
+        ..super::anchor::overlay_rows(area, field_rows, side, full)
     };
 
     if options_area.height < 3 {

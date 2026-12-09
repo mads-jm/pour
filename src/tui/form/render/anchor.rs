@@ -31,3 +31,11 @@ pub(super) fn overlay_rows(area: Rect, field: Range<usize>, min: u16, max: u16) 
         ..area
     }
 }
+
+/// The `min` for a select's boxes: room for the whole option list or three
+/// options, whichever is fewer, plus two borders. Pass the unfiltered count,
+/// so the options box and the "+ Create" box keep one side however the
+/// search narrows the list.
+pub(super) fn select_min(options: usize) -> u16 {
+    u16::try_from(options.min(3)).unwrap_or(3) + 2
+}

@@ -2601,6 +2601,129 @@ fn overlays_near_the_bottom_render_at_any_terminal_height() {
     }
 }
 
+/// Checks the overlay is `height` rows tall and opens under screen row
+/// `field_row` when `below`, or ends on the row over it otherwise.
+fn assert_side(shot: &Shot, field_row: u16, below: bool, height: u16, case: &str) {
+    let p = popout(shot);
+    assert_eq!(p.height, height, "{case}: overlay drawn at {p:?}");
+    if below {
+        assert_eq!(
+            p.y,
+            field_row + 1,
+            "{case}: should open under the field row"
+        );
+    } else {
+        assert_eq!(
+            p.bottom(),
+            field_row,
+            "{case}: should end on the row over the field"
+        );
+    }
+}
+
+const TEN_BEANS: [&str; 10] = [
+    "Brazil Cerrado",
+    "Burundi Kayanza",
+    "Colombia Huila",
+    "Ethiopia Sidama",
+    "Ethiopia Yirga",
+    "Guatemala Antigua",
+    "Kenya AA",
+    "Kenya Peaberry",
+    "Peru Cajamarca",
+    "Rwanda Huye",
+];
+
+#[test]
+fn allow_create_boxes_keep_their_side_while_the_search_narrows() {
+    // Six callouts put Bean on list row 14, with 3 rows free under it at 24
+    // rows and 4 at 25. That fits the one-match list and the Create box but
+    // not three options. The side comes from all ten beans, so every step
+    // opens above, typing and backspacing alike.
+    let typed = |s: &str| s.chars().map(KeyCode::Char).collect::<Vec<_>>();
+    for h in [24, 25] {
+        let mut app = tall_app(6);
+        app.form_state.as_mut().unwrap().field_options.insert(
+            "bean".to_string(),
+            TEN_BEANS.iter().map(|b| b.to_string()).collect(),
+        );
+        focus(&mut app, 8, "bean");
+        let field_row = 3 + 14;
+        let steps = [
+            (typed("k"), "k", "Options", 5),
+            (typed("enya a"), "kenya a", "Options", 3),
+            (typed("x"), "kenya ax", "New", 3),
+            (vec![KeyCode::Backspace; 7], "k", "Options", 5),
+        ];
+        for (keys, search, title, height) in steps {
+            for code in keys {
+                handle_key(&mut app, key(code));
+            }
+            let shot = shoot(&app, 80, h);
+            let case = format!("{h} rows, search {search:?}");
+            assert_side(&shot, field_row, false, height, &case);
+            let p = popout(&shot);
+            assert!(
+                row(&shot.buf, p.y).contains(title),
+                "{case}: expected the {title} box: {:?}",
+                row(&shot.buf, p.y)
+            );
+            assert!(
+                row(&shot.buf, field_row).contains(&format!("Bean : {search} [^]")),
+                "{case}: search text hidden: {:?}",
+                row(&shot.buf, field_row)
+            );
+        }
+    }
+}
+
+#[test]
+fn overlays_stay_below_with_exactly_their_minimum_free() {
+    // `tall_app(7)` puts Origin, Bean and Recipe on list rows 15, 16 and 17,
+    // and the fields area is `h - 6` rows, so the terminal height sets the
+    // rows free under each field. With exactly the minimum free the overlay
+    // opens below, where round 1 put it; one row short, it moves above.
+    // The ten-bean list opens below with three options showing, not the
+    // twelve rows it takes above. A one-bean list lets the Create box's side
+    // need only its own 3 rows.
+    let one: &[&str] = &["Kenya AA"];
+    let enter: &[KeyCode] = &[KeyCode::Enter];
+    let zz: &[KeyCode] = &[KeyCode::Char('z'), KeyCode::Char('z')];
+    // (slot, keys, beans, minimum, height below, height above, what)
+    let cases = [
+        (8, enter, one, 5, 5, 5, "3-option dropdown"),
+        (9, enter, &TEN_BEANS, 5, 5, 12, "10-option dropdown"),
+        (9, zz, one, 3, 3, 3, "Create box, 1 option"),
+        (10, enter, one, 5, 5, 14, "editor"),
+    ];
+    for (slot, keys, beans, min, below_height, above_height, what) in cases {
+        for (free, below) in [(min, true), (min - 1, false)] {
+            let mut app = tall_app(7);
+            app.form_state.as_mut().unwrap().field_options.insert(
+                "bean".to_string(),
+                beans.iter().map(|b| b.to_string()).collect(),
+            );
+            focus(&mut app, slot, ["origin", "bean", "recipe"][slot - 8]);
+            for &code in keys {
+                handle_key(&mut app, key(code));
+            }
+            let list_row = slot as u16 + 7;
+            let shot = shoot(&app, 80, 6 + list_row + 1 + free);
+            let height = if below { below_height } else { above_height };
+            let case = format!("{what}, {free} rows free below");
+            assert_side(&shot, 3 + list_row, below, height, &case);
+        }
+    }
+
+    // Neither side has the editor's 5 rows and both have 4: it stays below,
+    // where round 1 drew it. Recipe is on list row 4 of a 9-row fields area.
+    let mut app = anchor_app(false);
+    focus(&mut app, ANCHOR_RECIPE, "recipe");
+    handle_key(&mut app, key(KeyCode::Enter));
+    let case = "editor with 4 rows on each side";
+    assert_side(&shoot(&app, 80, 15), 3 + 4, true, 4, case);
+}
+
 #[test]
 fn single_line_cursor_lands_on_the_active_row_below_tall_rows() {
     for (described, mood_row) in [(false, 5u16), (true, 6u16)] {
