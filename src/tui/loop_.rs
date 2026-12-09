@@ -1631,7 +1631,9 @@ fn priors_trigger_values(app: &App, module_key: &str) -> Vec<String> {
 /// submit.
 ///
 /// Best-effort: a transport failure yields the empty state (a panel with no
-/// columns), never an error surfaced mid-capture.
+/// columns), never an error surfaced mid-capture. A module that gets no panel
+/// (`PriorsPlan::has_panel`) leaves `priors_panel` at `None`, which draws
+/// nothing.
 pub async fn resolve_priors(app: &mut App, module_key: &str) {
     let module = match app.config.modules.get(module_key).cloned() {
         Some(m) => m,
@@ -1645,10 +1647,14 @@ pub async fn resolve_priors(app: &mut App, module_key: &str) {
         None => return,
     };
 
-    let panel = crate::priors::resolve_panel(&app.transport, &module, &match_values).await;
+    // A module with its own root reads its priors from that root, over the
+    // filesystem, the same transport its writes use (see `handle_submit`).
+    let module_transport = crate::transport::Transport::for_module(&module);
+    let transport = module_transport.as_ref().unwrap_or(&app.transport);
+    let panel = crate::priors::resolve_panel(transport, &module, &match_values).await;
 
     if let Some(ref mut fs) = app.form_state {
-        fs.priors_panel = Some(panel);
+        fs.priors_panel = panel;
     }
 }
 

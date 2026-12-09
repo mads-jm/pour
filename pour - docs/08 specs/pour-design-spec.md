@@ -41,7 +41,7 @@ Bypasses the dashboard and launches directly into a specific data-entry view.
 - `pour me` — Opens the journal appending view.
 - `pour coffee` — Opens the coffee logging form.
 
-*[Deviation: not in the original vision. The capture form shows a read-only priors panel to its right, one column per similar earlier capture from the same module, each row on the same line as its form field. A narrower terminal drops columns, and below 74 columns the panel shrinks to a one-line hint. It resolves when the form opens and again when a match or `show_when` gate field changes, never on submit. Ctrl+R collapses it. A module with no `[modules.<name>.priors]` block gets a zero-config panel. TUI only. See [[pour-review-priors]].]*
+*[Deviation: not in the original vision. The capture form shows a read-only priors panel to its right, one column per similar earlier capture from the same module, each row on the same line as its form field. A narrower terminal drops columns, and below 74 columns the panel shrinks to a one-line hint. It resolves when the form opens and again when a match or `show_when` gate field changes, never on submit. Ctrl+R collapses it. A `create` or `update` module with no `[modules.<name>.priors]` block gets a zero-config panel when it has a frontmatter field to show; an `append` module gets a panel only with the block. TUI only. See [[pour-review-priors]].]*
 
 ### __2.3 Post-Execution Summary__
 

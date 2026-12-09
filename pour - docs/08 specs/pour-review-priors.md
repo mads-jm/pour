@@ -63,6 +63,8 @@ rank_by = "recent"
 
 Every key is optional. __Zero-config default__ (no `[priors]` block at all): `match_on` = every `wikilink`/select field in config order; `rank_by = "recent"`; `show` = every visible field; `limit = 3`; `summary = false`. The hard filter (§4.1) needs no config. This makes a useful panel appear for `me`/`note` with no setup, while `coffee` opts into richness.
 
+*[Deviation: the built default `show` is every field except `textarea`, `composite_array`, and fields whose target is the body, because cells are read from frontmatter. Only `create` and `update` modules get the zero-config panel, and only when that `show` keeps at least one field. An `append` module never writes frontmatter, so without a `[priors]` block it gets no panel, and neither does a body-only module. The default `me` and `todo` are `append` modules, so they get no panel until they add a block. A `[priors]` block turns the panel on in every mode (v1.2.0, #36).]*
+
 ### 3.1 `rank_by` Grammar
 
 | Form | Meaning | Example |
@@ -111,6 +113,8 @@ Bare string ⇒ `equality` (or `wikilink` if the field is declared `wikilink = t
 ### 4.3 Text-only Modules (`me`/`note`)
 
 No wikilink/select/number to match on. Zero-config behavior: __recent-N of the same module, unfiltered__, PLUS `#tag`-in-body overlap when the body contains inline tags (parse `#\w+`, match on intersection). This gives journals a "recent context" rail without demanding schema they don't have.
+
+*[Deviation: not built. The `#tag` overlap is L2, and cells come from frontmatter only. A module whose fields all go to the body gets no zero-config panel, and neither does any `append` module without a `[priors]` block, so a body-only journal has no rail. The default `note` module, a `create` module with one frontmatter `text` field, keeps a panel of its most recent notes (v1.2.0, #36).]*
 
 ## 5. Ranking
 
@@ -161,7 +165,7 @@ Two-tier, matching the existing transport fallback:
 
 2. __API down__ — filesystem scan of the module's `source`/output directory: `list_directory_entries` → `read_file` with `Accept: application/vnd.olrapi.note+json` semantics (frontmatter parse) → filter/rank in-process. Bounded: stop once `limit` matches are found per tier.
 
-*[Deviation: neither L1 nor L1.5 calls `POST /search/`. Both paths list the module folder (`list_directory_entries`), then read every note in it: the API path as `note+json`, the FS path from disk. The resolver filters in-process (see Resolved #1). The fetch stops at 500 notes, not at `limit` matches per tier. The folder is the module `path` up to its last `/`, taken literally, so a strftime or `{{field}}` token in the folder part, like the default config's `Coffee/%Y/`, points at a folder that doesn't exist and the panel shows its empty state.]*
+*[Deviation: neither L1 nor L1.5 calls `POST /search/`. Both paths list the module's folders (`list_directory_entries`), then read every note in them: the API path as `note+json`, the FS path from disk. The resolver filters in-process (see Resolved #1). The folder is the module `path` up to its last `/`. A token in it matches every folder it could have produced: `Coffee/%Y/` reads `Coffee/2026/` and `Coffee/2025/` but not `Coffee/Beans/`, and a `{{field}}` folder matches every value. Notes below that depth are not read. Both transports walk the same folders Z to A by name at every level, so they build the same corpus in the same order. The fetch stops at 500 notes across all matched folders, not at `limit` matches per tier, and the Z-to-A walk makes the cap keep the newest names. A module with its own `base_path` or `platform` root reads from that root over the filesystem, as its writes do (v1.2.0, #35).]*
 
 __Why not the in-memory history log?__ `HistoryEntry` (`src/data/history.rs`) stores only `id`, `module_key`, `timestamp`, `vault_path`, `first_field` — __not__ field values. The heatmap's "pure in-memory view" trick does not apply; the corpus must be read from the notes. (Enriching `history.jsonl` with field values is a *possible* future fast-path — see §11 — but deliberately out of L1 to avoid a log-schema change.)
 
@@ -316,6 +320,8 @@ Replaces L1's row panel with the column layout. Driven by first real use (2026-1
 - [[pour-api-contract]] — L2 amendment target (§9).
 
 ## 14. Change Log
+
+- __2026-12-09 (v1.2.0 fixes, #36, #35)__ — The default `show` leaves out body-target fields, and only `create` and `update` modules get a zero-config panel, when that `show` keeps a field. Tokens in the module folder match every folder they could produce, the walk reads names Z to A so the 500-note cap keeps the newest, and `rank_by = "none"` lists newest name first. A module with its own root reads priors from that root. Deviation notes in §3, §4.3 and §7 updated.
 
 - __2026-10-02 (L1.5 built)__ — Reference columns landed in the TUI. The resolver hard-filters on `show_when` gates, scores by plain `match_on` agreement count with earlier-field tie-breaks, and orders by score, `rank_by`, then recency. No minimum score; `no close match` needs at least one filled `match_on` field. Config: `limit` defaults to 3, `show` to every non-textarea, non-composite field, zero-config `match_on` to every wikilink/select field in config order, and a new opt-in `summary` key. No `config_version` bump. The panel draws one column per prior with rows placed from the form's own item heights, `·` for values equal to the live form (defaults included), dimmed columns for priors missing `rank_by`, `rank_by` values as column headers and ages as footers. Narrow terminals drop columns, then fall back to a one-line hint; the stacked layout and `repeat:` line are gone. Composite rows render blank. The resolver ignores values of fields `show_when` hides, and cells elide a prefix shared with another value on the same row. Deviation notes closed by this work were removed.
 
