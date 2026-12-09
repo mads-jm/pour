@@ -5,56 +5,23 @@
 //
 // Test isolation
 // --------------
-// Tests that mutate POUR_HOME must hold ENV_LOCK for their entire duration and
-// use EnvGuard to restore the prior value on drop. This prevents the race where
-// one test's set_var races with another, or a Drop fires while a concurrent
-// test is mid-handler, silently falling through to the real ~/.pour/.
+// Any test whose submit gets past validation reads and writes POUR_HOME (cache,
+// history). It binds a `StateHome`, or holds ENV_LOCK with its own EnvGuard, for
+// its entire duration. See tests/common/mod.rs.
+
+mod common;
 
 use std::sync::Arc;
 
 use axum::body::to_bytes;
 use axum::http::{Request, StatusCode};
 use serde_json::json;
-use tokio::sync::Mutex;
 use tower::ServiceExt as _;
 
 use chrono::Timelike as _;
+use common::{ENV_LOCK, EnvGuard, StateHome};
 use pour::server::{AppState, handlers, not_found_handler};
 use pour::transport::TransportMode;
-
-// ---------------------------------------------------------------------------
-// Env serialization helpers
-// ---------------------------------------------------------------------------
-
-static ENV_LOCK: Mutex<()> = Mutex::const_new(());
-
-struct EnvGuard {
-    key: &'static str,
-    prior: Option<String>,
-}
-
-impl EnvGuard {
-    fn set(key: &'static str, value: &str) -> Self {
-        let prior = std::env::var(key).ok();
-        // SAFETY: set_var is process-global. Access is serialized via ENV_LOCK
-        // within this test file so all POUR_HOME-touching tests run serially.
-        unsafe { std::env::set_var(key, value) };
-        EnvGuard { key, prior }
-    }
-}
-
-impl Drop for EnvGuard {
-    fn drop(&mut self) {
-        // SAFETY: set_var/remove_var are process-global. Access is serialized
-        // via ENV_LOCK so no concurrent test observes the transition window.
-        unsafe {
-            match &self.prior {
-                Some(v) => std::env::set_var(self.key, v),
-                None => std::env::remove_var(self.key),
-            }
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -373,6 +340,7 @@ async fn submit_empty_required_field_returns_400() {
 
 #[tokio::test]
 async fn submit_hidden_required_field_does_not_block() {
+    let _home = StateHome::new().await;
     // `espresso_only` is required but show_when=Espresso. With method=V60 it's hidden.
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
@@ -411,6 +379,7 @@ async fn submit_missing_field_values_key_returns_400() {
 
 #[tokio::test]
 async fn submit_create_mode_returns_201_with_expected_shape() {
+    let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
     let state = make_state(create_config(&base), tmp.path());
@@ -453,6 +422,7 @@ async fn submit_create_mode_returns_201_with_expected_shape() {
 
 #[tokio::test]
 async fn submit_create_mode_location_header_points_to_history() {
+    let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
     let state = make_state(create_config(&base), tmp.path());
@@ -479,6 +449,7 @@ async fn submit_create_mode_location_header_points_to_history() {
 
 #[tokio::test]
 async fn submit_creates_file_on_disk() {
+    let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
     let state = make_state(create_config(&base), tmp.path());
@@ -513,6 +484,7 @@ async fn submit_creates_file_on_disk() {
 
 #[tokio::test]
 async fn submit_append_mode_returns_201() {
+    let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
 
@@ -543,6 +515,7 @@ async fn submit_append_mode_returns_201() {
 
 #[tokio::test]
 async fn submit_captured_at_valid_is_echoed_in_response() {
+    let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
     let state = make_state(create_config(&base), tmp.path());
@@ -643,6 +616,7 @@ async fn submit_captured_at_too_far_future_returns_400() {
 
 #[tokio::test]
 async fn submit_null_captured_at_uses_server_time() {
+    let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
     let state = make_state(create_config(&base), tmp.path());
@@ -703,6 +677,7 @@ async fn submit_idempotency_key_invalid_format_returns_400() {
 
 #[tokio::test]
 async fn submit_idempotency_key_replay_returns_same_body_with_header() {
+    let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
     let state = make_state(create_config(&base), tmp.path());
@@ -837,6 +812,7 @@ async fn submit_auto_create_existing_value_is_not_auto_created() {
 
 #[tokio::test]
 async fn submit_response_has_no_store_cache_control() {
+    let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
     let state = make_state(create_config(&base), tmp.path());
@@ -924,6 +900,7 @@ async fn submit_body_too_large_returns_413() {
 /// so we assert the pair sums to exactly one 201 and one 409.
 #[tokio::test]
 async fn submit_idempotency_in_flight_returns_409() {
+    let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
     let state = make_state(create_config(&base), tmp.path());
@@ -1249,6 +1226,7 @@ async fn submit_invalid_template_date_rejects_even_for_an_existing_value() {
 /// Auto-create failure: transport write fails → still returns 201 with warning.
 #[tokio::test]
 async fn submit_auto_create_failure_populates_warnings_and_still_returns_201() {
+    let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
 
@@ -1367,6 +1345,7 @@ async fn submit_idempotency_key_non_printable_returns_400() {
 ///    (must NOT replay the 400)
 #[tokio::test]
 async fn submit_idempotency_400_not_cached_allows_retry_with_fix() {
+    let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
     let state = make_state(create_config(&base), tmp.path());
@@ -1428,6 +1407,7 @@ async fn submit_idempotency_400_not_cached_allows_retry_with_fix() {
 /// This test ensures the fix for CRITICAL #1 did not regress the happy path.
 #[tokio::test]
 async fn submit_idempotency_201_is_cached_replay_returns_201() {
+    let _home = StateHome::new().await;
     let tmp = tempfile::tempdir().unwrap();
     let base = fwd(tmp.path());
     let state = make_state(create_config(&base), tmp.path());
@@ -1808,6 +1788,7 @@ prompt = "Partaken?"
 
 #[tokio::test]
 async fn submit_update_module_patches_frontmatter() {
+    let _home = StateHome::new().await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("daily")).unwrap();
     let note = "---\ndate: 2026-08-05\nwater: null\n---\n\nbody\n";
@@ -1911,6 +1892,7 @@ async fn submit_rejects_a_malformed_toggle_token() {
 
 #[tokio::test]
 async fn submit_update_module_on_a_missing_note_is_a_write_error() {
+    let _home = StateHome::new().await;
     let dir = tempfile::tempdir().unwrap();
     let state = make_state(update_config(&fwd(dir.path())), dir.path());
     let app = make_router(state);
@@ -1934,6 +1916,7 @@ async fn submit_update_module_on_a_missing_note_is_a_write_error() {
 
 #[tokio::test]
 async fn submit_update_module_reports_a_stale_template_as_a_warning() {
+    let _home = StateHome::new().await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("daily")).unwrap();
     std::fs::write(

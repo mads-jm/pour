@@ -9,8 +9,8 @@ Usage:
     python scripts/clean_test_pollution.py --dry-run   # preview
     python scripts/clean_test_pollution.py --apply     # rewrite the file
 
-The original file is backed up (caller's responsibility — see EnvGuard guidance
-in `pour - docs/08 specs/pour-test-isolation.md`).
+Back up the original file yourself first. Tests can no longer cause this: see
+`pour_home()` in `src/paths.rs`.
 """
 
 from __future__ import annotations

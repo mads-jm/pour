@@ -22,24 +22,25 @@ use std::path::PathBuf;
 /// `~/.pour/`. Falls back to `./.pour` if the home directory cannot be
 /// resolved.
 ///
-/// Test isolation tripwire: when running under a cargo integration-test binary
-/// (cargo sets `CARGO_TARGET_TMPDIR` only for `tests/*.rs` binaries — never
-/// for `cargo run` / `cargo build` / `--lib` / doc-tests), this function will
-/// panic if `POUR_HOME` is unset. This prevents the silent leak where a test
-/// that forgot `EnvGuard` falls through to the user's real `~/.pour/` and
-/// pollutes their capture history. See `pour - docs/08 specs/pour-test-isolation.md`.
+/// # Panics
+///
+/// Under `cargo test`, if `POUR_HOME` is unset or empty. A test that forgot to
+/// isolate itself fails here instead of writing to the developer's `~/.pour/`.
+/// The check is the `test-guard` feature, which only the crate's dev-dependency
+/// on itself enables, so `cargo build`, `cargo run` and `cargo install` leave it
+/// out. An environment check can't do this job: Cargo sets
+/// `CARGO_TARGET_TMPDIR` while compiling tests, not while running them.
 pub fn pour_home() -> PathBuf {
     if let Ok(env_path) = std::env::var("POUR_HOME")
         && !env_path.is_empty()
     {
         return PathBuf::from(env_path);
     }
-    if std::env::var_os("CARGO_TARGET_TMPDIR").is_some() {
+    if cfg!(feature = "test-guard") {
         panic!(
-            "POUR_HOME is unset inside an integration test — refusing to fall \
-             through to ~/.pour/. Tests that touch state must acquire ENV_LOCK \
-             and call EnvGuard::set(\"POUR_HOME\", tempdir). See \
-             tests/common/env_isolation.rs and pour-test-isolation.md."
+            "POUR_HOME is unset in a build with the `test-guard` feature — \
+             refusing to fall through to ~/.pour/. A test that touches state \
+             must bind a `StateHome` (tests/common/mod.rs)."
         );
     }
     dirs::home_dir()

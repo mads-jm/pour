@@ -14,6 +14,9 @@
 /// 5.  Scroll sync         — `sync_scroll_offset` boundary conditions
 /// 6.  Browser nav         — Enter / Backspace / Esc inside the browser
 /// 7.  Confirm dialog      — y / n resolve PendingConfirm correctly
+mod common;
+
+use common::StateHome;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pour::app::{App, BrowserState, ConfigureLevel, PendingConfirm, SettingKind};
 use pour::config::Config;
@@ -204,6 +207,7 @@ fn render_sub_field_list_does_not_panic_and_shows_column_text() {
 
 #[test]
 fn render_vault_settings_shows_base_path_label() {
+    let _home = StateHome::new_blocking();
     use ratatui::{Terminal, backend::TestBackend};
     let mut app = make_app();
     app.configure_state = Some(app.init_vault_configure());
@@ -573,6 +577,7 @@ fn quick_select_hotkey_sets_value() {
 
 #[test]
 fn vault_settings_s_returns_save() {
+    let _home = StateHome::new_blocking();
     let mut app = make_app();
     app.configure_state = Some(app.init_vault_configure());
 
@@ -582,6 +587,7 @@ fn vault_settings_s_returns_save() {
 
 #[test]
 fn vault_settings_esc_returns_cancel() {
+    let _home = StateHome::new_blocking();
     let mut app = make_app();
     app.configure_state = Some(app.init_vault_configure());
 
