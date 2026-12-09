@@ -164,7 +164,7 @@ fn format_row(cells: &[String], log: &TableEdits) -> Result<String> {
 ///
 /// Backslashes the value has right before a `|` are doubled, so the pipe stays
 /// escaped for readers that count them and for readers that don't.
-fn escape_cell(value: &str) -> String {
+pub(crate) fn escape_cell(value: &str) -> String {
     let flat = value.replace("\r\n", " ").replace(['\r', '\n'], " ");
     let mut out = String::with_capacity(flat.len());
     let mut backslashes = 0;
@@ -342,7 +342,7 @@ fn block_start(line: &str) -> Option<&str> {
 }
 
 /// The level of a `#` heading, or `None` if the line isn't one.
-fn heading_level(line: &str) -> Option<usize> {
+pub(crate) fn heading_level(line: &str) -> Option<usize> {
     let text = block_start(line)?;
     let rest = text.trim_start_matches('#');
     let level = text.len() - rest.len();

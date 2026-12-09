@@ -1010,6 +1010,7 @@ fn make_template() -> pour::config::TemplateConfig {
     pour::config::TemplateConfig {
         path: "Beans/{name}.md".to_string(),
         fields: vec![],
+        archive: None,
     }
 }
 

@@ -510,6 +510,7 @@ fn make_template() -> TemplateConfig {
                 format: None,
             },
         ],
+        archive: None,
     }
 }
 
@@ -628,6 +629,7 @@ fn path_template(path: &str) -> TemplateConfig {
             field("category", TemplateFieldType::StaticSelect, None),
             field("brand", TemplateFieldType::Text, Some("Hario")),
         ],
+        archive: None,
     }
 }
 
@@ -828,6 +830,7 @@ fn dated_template(default: Option<&str>) -> TemplateConfig {
                 format: Some(FieldFormat::Date),
             },
         ],
+        archive: None,
     }
 }
 
