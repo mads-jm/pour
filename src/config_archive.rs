@@ -1,9 +1,9 @@
 //! The `[templates.<n>.archive]` table: what it holds, its defaults, and the
 //! rules config load checks it against.
 //!
-//! The table does nothing yet. The archive and restock operations that read it
-//! are step 5 of the option-archive spec. Until then this is the contract they
-//! build on: a table that loads is one those operations can act on.
+//! The archive and restock operations in [`crate::shelf`] read it, and nothing
+//! in the app calls them yet. This is the contract they build on: a table that
+//! loads is one those operations can act on.
 
 use std::collections::BTreeMap;
 
@@ -246,6 +246,9 @@ impl ArchiveConfig {
                         ));
                     } else if restock[..i].contains(entry) {
                         errors.push(format!("{}: '{entry}' is listed twice", at("restock")));
+                    } else if let Some(problem) = frontmatter_key_problem(entry) {
+                        // Restock writes each one as a top-level key.
+                        errors.push(format!("{}: '{entry}' {problem}", at("restock")));
                     }
                 }
             }
@@ -300,15 +303,16 @@ impl ArchiveConfig {
 
         let keys = &self.keys;
         for (key, value) in keys.entries() {
+            // `shelf` and `archived` are values, not key names.
+            let problem = match key {
+                "shelf" | "archived" => (value.trim() != value).then_some(PADDED),
+                _ => frontmatter_key_problem(value),
+            };
             if value.trim().is_empty() {
                 errors.push(format!("{}: must not be empty", at(&format!("keys.{key}"))));
-            } else if value.trim() != value {
-                // `patch_frontmatter_line` matches a line on its trimmed key,
-                // so `"status "` would never match `status:` and each write
-                // would add a second `status` key. Refusing padding also keeps
-                // the exact-string checks below sound.
+            } else if let Some(problem) = problem {
                 errors.push(format!(
-                    "{}: '{value}' must not start or end with whitespace",
+                    "{}: '{value}' {problem}",
                     at(&format!("keys.{key}"))
                 ));
             }
@@ -337,6 +341,36 @@ impl ArchiveConfig {
                 keys.archived()
             ));
         }
+    }
+}
+
+const PADDED: &str = "must not start or end with whitespace";
+
+/// Why `patch_frontmatter_line` couldn't write `key` and find its line again,
+/// or `None` if it can. Checked for the four `keys` names and every `restock`
+/// field, which are the keys archive and restock write.
+///
+/// - Padding: the patcher matches a line on its trimmed key, so `"status "`
+///   would never match `status:` and each write would add a second line.
+///   Refusing it also keeps the exact-string uniqueness checks sound.
+/// - A `:`: the patcher splits a line at its first one, so `a:b: 1` reads as
+///   the key `a`.
+/// - A line break: the written line would be two lines.
+/// - A leading `#` or `-`: YAML reads the line as a comment or a list item, and
+///   the patcher skips lines that start with `-`.
+fn frontmatter_key_problem(key: &str) -> Option<&'static str> {
+    if key.trim().is_empty() {
+        Some("must not be empty")
+    } else if key.trim() != key {
+        Some(PADDED)
+    } else if key.contains([':', '\r', '\n']) {
+        Some(
+            "must not contain ':' or a line break, or Pour couldn't find the key again after writing it",
+        )
+    } else if key.starts_with(['#', '-']) {
+        Some("must not start with '#' or '-', or Pour couldn't find the key again after writing it")
+    } else {
+        None
     }
 }
 

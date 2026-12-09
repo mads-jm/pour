@@ -782,7 +782,9 @@ Templates define the note structure created when a `dynamic_select` field with `
 
 `[templates.<name>.archive]` sets up option archiving for every `dynamic_select` whose `create_template` names this template. Nothing goes on the field itself. See [[pour-option-archive]].
 
-**The table does nothing yet.** Config load reads it and checks it, but the archive and restock operations that use it haven't landed.
+**The table does nothing yet.** Config load reads it and checks it. The archive and restock operations that act on it exist (`src/shelf/`), but nothing you can run calls them until the dropdown keys land.
+
+Archive and restock write the frontmatter keys below and each `restock` field as a top-level key, so all of those names have to be keys Pour can write and then find again. See the `archive.keys` and `archive.restock` rules under Validation Rules.
 
 ```toml
 [templates.stock.archive]
@@ -804,7 +806,7 @@ count = "bags"
 | `keys.status` | string | no | `"status"` | Frontmatter key mirroring whether the note is on the shelf or archived. |
 | `keys.shelf` | string | no | `"shelf"` | Value written into the status key on restock. |
 | `keys.archived` | string | no | `"archived"` | Value written into the status key on archive. |
-| `keys.count` | string | no | `"stocked"` | Frontmatter key holding the number of log rows. |
+| `keys.count` | string | no | `"stocked"` | Frontmatter key holding the number of log rows. Archive and restock rewrite it from the row count each time, so a number set by hand is replaced. |
 | `keys.last_added` | string | no | `"last_added"` | Frontmatter key holding the latest `added` date. |
 | `keys.last_removed` | string | no | `"last_removed"` | Frontmatter key holding the latest `removed` date. |
 
@@ -852,10 +854,11 @@ This means Pour handles *data capture* and Templater handles *presentation* — 
 - A `default` on a `format = "date"` field must itself be a valid `YYYY-MM-DD` date, with no surrounding whitespace and not empty. The note writes a default as configured, so ` 2026-09-11 ` or `""` would otherwise reach frontmatter. Leave `default` out to mean unknown
 - `format` on a module field (`[[modules.<name>.fields]]`) is rejected as template-only
 - `archive.folder` is required and names one child folder: not empty, no `/` or `\`, not starting with `.`, which rules out `.`, `..` and the dot-folders Obsidian doesn't index, and nothing the `{{field}}` path-value rule would refuse or change, such as `CON`, a `:`, surrounding spaces or `--`
-- `archive.restock` is required. `[]` is allowed. Each entry must be a field of the same template, listed once
+- `archive.restock` is required. `[]` is allowed. Each entry must be a field of the same template, listed once, whose name passes the key rule below. Template fields left out of `restock` aren't checked
 - `archive.heading` must be one line that starts with `#` and reads as a Markdown heading: 1 to 6 `#`, then a space, a tab or nothing. `#Log` is a tag and `####### Log` isn't a heading, so both fail
 - `archive.labels` keys must be restock field names, `added` or `removed`. A label can't be empty after trimming. The header row can't hold the same header twice, compared after trimming, with newlines read as spaces, so `"g"` and `"g "` collide
 - Every `archive.keys` entry must be non-empty, with no whitespace at either end. Pour matches a frontmatter line on its trimmed key, so `"status "` would never find `status:` and would write a second `status` key. The four key names, `status`, `count`, `last_added` and `last_removed`, must differ from each other, from the template's field names, and from `date` and `name`. `shelf` and `archived` must differ from each other, and nothing else checks them
+- **The key rule.** The four `archive.keys` key names (`status`, `count`, `last_added`, `last_removed`) and every `archive.restock` field name are frontmatter keys archive and restock write. Each must be a key Pour can write and find again on the next write: no whitespace at either end, no `:`, no line break, and no leading `#` or `-`. Pour splits a frontmatter line at its first `:`, so `a:b: 1` reads as the key `a`, and YAML reads a line starting with `#` as a comment and one starting with `-` as a list item. Each of these would add another line on every write. `shelf` and `archived` are values, not keys, and may hold any of them
 - An archive-enabled field always has a `source`, because `create_template` requires `dynamic_select` and `dynamic_select` requires `source`
 - **Warning, not an error.** An archive-enabled field whose `source` isn't the folder of its template's `path` gets a warning naming the module, the field, the `source` and the folder. It shows in the dashboard's startup overlay and in the configure screen's status line after a save. Pour compares the two after trimming trailing slashes and reading `\` as `/`, and skips a template whose folder holds a `{{token}}` or a strftime `%`
 

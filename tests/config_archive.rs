@@ -537,6 +537,109 @@ fn inner_whitespace_in_a_key_name_is_allowed() {
     assert_eq!(archive(&config).keys().count(), "bags left");
 }
 
+/// Key shapes `patch_frontmatter_line` would write and then not find again:
+/// (TOML source, as the message quotes it, the problem).
+const UNFINDABLE: [(&str, &str, &str); 6] = [
+    ("a:b", "a:b", "must not contain ':' or a line break"),
+    ("seen:", "seen:", "must not contain ':' or a line break"),
+    ("a\\nb", "a\nb", "must not contain ':' or a line break"),
+    ("a\\rb", "a\rb", "must not contain ':' or a line break"),
+    ("#seen", "#seen", "must not start with '#' or '-'"),
+    ("-seen", "-seen", "must not start with '#' or '-'"),
+];
+
+#[test]
+fn key_names_the_patcher_could_not_find_again_are_rejected() {
+    for key in ["status", "count", "last_added", "last_removed"] {
+        for (toml, shown, problem) in UNFINDABLE {
+            assert_err(
+                &keys(&format!("{key} = \"{toml}\"")),
+                &[&format!(
+                    "template 'stock', archive.keys.{key}: '{shown}' {problem}"
+                )],
+            );
+        }
+    }
+}
+
+#[test]
+fn shelf_and_archived_values_may_hold_any_of_those_shapes() {
+    let config = load(&keys("shelf = \"on: shelf\"\narchived = \"#gone\""));
+    assert_eq!(archive(&config).keys().shelf(), "on: shelf");
+}
+
+/// The fixture config with one more template field, named `name` (TOML
+/// source), and `restock` set to `restock`.
+fn with_field(name: &str, restock: &str) -> String {
+    let field = format!(
+        "[[templates.stock.fields]]\nname = \"{name}\"\nfield_type = \"text\"\nprompt = \"Extra\"\n\n"
+    );
+    config_with_archive(&format!(
+        "[templates.stock.archive]\nfolder = \"archive\"\nrestock = {restock}\n"
+    ))
+    .replace(
+        "[templates.stock.archive]",
+        &format!("{field}[templates.stock.archive]"),
+    )
+}
+
+#[test]
+fn restock_fields_the_patcher_could_not_find_again_are_rejected() {
+    let padded = [
+        (" extra", " extra", "must not start or end with whitespace"),
+        (
+            "extra\\t",
+            "extra\t",
+            "must not start or end with whitespace",
+        ),
+    ];
+    for (toml, shown, problem) in UNFINDABLE.into_iter().chain(padded) {
+        let err = Config::from_toml(&with_field(toml, &format!("[\"price\", \"{toml}\"]")))
+            .expect_err("should fail to load")
+            .to_string();
+        let needle = format!("template 'stock', archive.restock: '{shown}' {problem}");
+        assert!(err.contains(&needle), "expected {needle:?} in: {err}");
+    }
+}
+
+#[test]
+fn fields_left_out_of_restock_are_not_checked() {
+    for (toml, _, _) in UNFINDABLE {
+        Config::from_toml(&with_field(toml, "[\"price\"]"))
+            .unwrap_or_else(|e| panic!("{toml:?} outside restock should load: {e}"));
+    }
+}
+
+#[test]
+fn accepted_key_names_are_written_once_and_found_again() {
+    use pour::output::frontmatter::patch_frontmatter_line;
+
+    for key in [
+        "seen",
+        "bags left",
+        "last-added",
+        "a#b",
+        "x-",
+        "über",
+        "two\tparts",
+    ] {
+        let toml = key.replace('\t', "\\t");
+        load(&keys(&format!("count = \"{toml}\"")));
+        Config::from_toml(&with_field(&toml, &format!("[\"{toml}\"]")))
+            .unwrap_or_else(|e| panic!("{key:?} as a restock field should load: {e}"));
+
+        let mut note = "---\ndate: 2026-01-01\n---\nbody\n".to_string();
+        for value in ["1", "2"] {
+            note = patch_frontmatter_line(&note, key, value).unwrap().0;
+        }
+        let lines: Vec<&str> = note
+            .lines()
+            .filter(|line| line.split_once(':').is_some_and(|(k, _)| k.trim() == key))
+            .collect();
+        assert_eq!(lines, [format!("{key}: 2")], "{note}");
+    }
+}
+
 #[test]
 fn two_equal_key_names_are_rejected() {
     assert_err(

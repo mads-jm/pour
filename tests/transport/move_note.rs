@@ -446,3 +446,60 @@ async fn a_module_with_its_own_root_skips_the_check() {
     assert!(module_dir.path().join(ARCHIVED).exists());
     assert_eq!(obsidian.requests(), []);
 }
+
+// ─── The check alone ─────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn check_move_refuses_what_the_move_refuses_and_changes_nothing() {
+    let dir = vault();
+    std::fs::create_dir(dir.path().join("Beans/archive")).unwrap();
+    std::fs::write(dir.path().join("Beans/archive/Taken.md"), "taken").unwrap();
+    std::fs::write(dir.path().join("Beans/Taken.md"), "mine").unwrap();
+    let before = snapshot(dir.path());
+    let transport = fs_transport(dir.path());
+
+    for (from, to) in [
+        ("Beans/Nope.md", "Beans/archive/Nope.md"),
+        ("Beans", "Archive/Beans"),
+        ("Beans/Taken.md", "Beans/archive/Taken.md"),
+        (SHELF, SHELF),
+        (SHELF, "../x.md"),
+    ] {
+        let checked = transport.check_move(from, to).await.unwrap_err();
+        assert_eq!(snapshot(dir.path()), before, "{from} -> {to}");
+        let moved = transport.move_note(from, to).await.unwrap_err();
+        assert_eq!(
+            std::mem::discriminant(&checked),
+            std::mem::discriminant(&moved),
+            "{from} -> {to}: {checked:?} vs {moved:?}"
+        );
+    }
+    assert_eq!(snapshot(dir.path()), before);
+}
+
+#[tokio::test]
+async fn check_move_passes_without_moving_or_creating_anything() {
+    let dir = vault();
+    let before = snapshot(dir.path());
+    let obsidian = Obsidian::serving(NOTE);
+    for transport in [obsidian.transport(dir.path()), fs_transport(dir.path())] {
+        transport.check_move(SHELF, ARCHIVED).await.unwrap();
+    }
+    assert_eq!(snapshot(dir.path()), before, "no archive folder either");
+    assert_eq!(obsidian.methods(), ["GET"]);
+}
+
+#[tokio::test]
+async fn over_the_api_check_move_runs_the_same_vault_check() {
+    let dir = vault();
+    let obsidian = Obsidian::serving("a different note");
+    let err = obsidian
+        .transport(dir.path())
+        .check_move(SHELF, ARCHIVED)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, MoveError::SameVaultCheckFailed(_)),
+        "got {err:?}"
+    );
+}

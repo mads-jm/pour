@@ -72,6 +72,30 @@ impl Obsidian {
         })
     }
 
+    /// A vault kept on disk at `root`, as Obsidian keeps it: a GET reads the
+    /// note there, or 404s, and a PUT writes it. `first` answers a request
+    /// instead, when it returns `Some`.
+    pub fn over(root: &Path, first: impl Fn(&Request) -> Option<Reply> + Send + 'static) -> Self {
+        let root = root.to_path_buf();
+        Self::start(move |request| {
+            if let Some(reply) = first(request) {
+                return reply;
+            }
+            let Some(path) = request.path.strip_prefix("/vault/") else {
+                return Reply::Status(404);
+            };
+            let file = root.join(percent_decode(path));
+            match request.method.as_str() {
+                "GET" => std::fs::read(file).map_or(Reply::Status(404), Reply::Ok),
+                "PUT" => match std::fs::write(file, &request.body) {
+                    Ok(()) => Reply::Status(204),
+                    Err(_) => Reply::Status(500),
+                },
+                _ => Reply::Status(405),
+            }
+        })
+    }
+
     pub fn requests(&self) -> Vec<Request> {
         self.requests.lock().unwrap().clone()
     }
@@ -92,6 +116,29 @@ pub fn transport_on(port: u16, vault: &Path) -> Transport {
         ApiClient::new(port, "test-key".to_string()).unwrap(),
         FsWriter::new(vault.to_path_buf()),
     )
+}
+
+/// A request path with its `%XX` escapes decoded.
+pub fn percent_decode(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .and_then(|h| std::str::from_utf8(h).ok());
+        match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            Some(byte) if bytes[i] == b'%' => {
+                out.push(byte);
+                i += 3;
+            }
+            _ => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap()
 }
 
 /// A port with nothing listening on it. Fixed, because one the OS has just

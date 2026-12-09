@@ -57,21 +57,7 @@ impl FsWriter {
     /// Linux can close that gap with `RENAME_NOREPLACE`, but ntfs-3g answers it
     /// with `EINVAL`, and std doesn't expose it.
     pub fn move_note(&self, from: &str, to: &str) -> Result<(), MoveError> {
-        let target = self.resolve_path_validated(to).map_err(other)?;
-        let source = self.movable_source(from)?;
-
-        // Not `Path::exists`, which says `false` both for a dangling symlink
-        // and when it isn't allowed to look.
-        match std::fs::symlink_metadata(&target) {
-            Ok(_) => return Err(MoveError::DestinationExists(target.display().to_string())),
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(MoveError::Other(format!(
-                    "can't tell whether {} exists: {e}",
-                    target.display()
-                )));
-            }
-        }
+        let (source, target) = self.check_move(from, to)?;
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| {
                 MoveError::Other(format!("failed to create {}: {e}", parent.display()))
@@ -84,6 +70,24 @@ impl FsWriter {
                 target.display()
             ))
         })
+    }
+
+    /// Every refusal [`FsWriter::move_note`] can give before it touches the
+    /// disk, as (source, destination) on success. Changes nothing.
+    pub(super) fn check_move(&self, from: &str, to: &str) -> Result<(PathBuf, PathBuf), MoveError> {
+        let target = self.resolve_path_validated(to).map_err(other)?;
+        let source = self.movable_source(from)?;
+
+        // Not `Path::exists`, which says `false` both for a dangling symlink
+        // and when it isn't allowed to look.
+        match std::fs::symlink_metadata(&target) {
+            Ok(_) => Err(MoveError::DestinationExists(target.display().to_string())),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok((source, target)),
+            Err(e) => Err(MoveError::Other(format!(
+                "can't tell whether {} exists: {e}",
+                target.display()
+            ))),
+        }
     }
 
     /// The path of a note that can be moved: a regular file inside the vault.

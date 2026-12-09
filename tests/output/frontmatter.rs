@@ -681,7 +681,7 @@ fn no_statics_is_byte_identical_to_before_the_feature() {
 
 use pour::output::frontmatter::{
     FrontmatterValue, PatchLineError, PatchOutcome, format_number, patch_frontmatter_line,
-    read_frontmatter,
+    read_frontmatter, read_frontmatter_uncommented,
 };
 
 /// A realistic daily note: mixed quoting, a block sequence, an explicit `null`,
@@ -760,6 +760,39 @@ fn read_frontmatter_returns_none_without_a_block() {
     assert_eq!(read_frontmatter("---\nwater: 4\n"), None);
     // The block must open on line 1, as Obsidian requires.
     assert_eq!(read_frontmatter("\n---\nwater: 4\n---\n"), None);
+}
+
+#[test]
+fn read_frontmatter_uncommented_drops_a_trailing_comment() {
+    for (value, expected) in [
+        ("340  # this bag", "340"),
+        ("2026-04-14\t# first bag", "2026-04-14"),
+        ("\"340\" # g", "340"),
+        ("'it''s' # c", "it's"),
+        ("\"x\" # \"y\"", "x"),
+        ("[a, b] # c", "[a, b]"),
+        ("# only a comment", ""),
+        ("plain #", "plain"),
+        // Not comments: no space before the `#`, or inside quotes.
+        ("market#2", "market#2"),
+        ("\"a # b\"", "a # b"),
+        ("'a # b' # c", "a # b"),
+        // In a plain value a quote is text, so it can't hide a comment.
+        ("a, 'b # c'", "a, 'b"),
+    ] {
+        let note = format!("---\nkey: {value}\n---\n");
+        let map = read_frontmatter_uncommented(&note).unwrap();
+        assert_eq!(map["key"], expected, "{value}");
+    }
+}
+
+#[test]
+fn read_frontmatter_keeps_a_trailing_comment() {
+    // Update mode reads values as written; only the uncommented reader cuts.
+    let map = read_frontmatter("---\nwater: 3  # glasses\n---\n").unwrap();
+    assert_eq!(map["water"], "3  # glasses");
+    let uncommented = read_frontmatter_uncommented(DAILY_NOTE).unwrap();
+    assert_eq!(uncommented, read_frontmatter(DAILY_NOTE).unwrap());
 }
 
 #[test]

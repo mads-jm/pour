@@ -333,6 +333,16 @@ fn unquote(value: &str) -> String {
 /// `water: null` yields `"null"`, and it is the caller's job to decide that a
 /// counter reads it as `0`.
 pub fn read_frontmatter(content: &str) -> Option<BTreeMap<String, String>> {
+    read_scalars(content, false)
+}
+
+/// [`read_frontmatter`], with a trailing comment cut off each value before its
+/// quotes are stripped, so `size: "340"  # this bag` reads as `340`.
+pub fn read_frontmatter_uncommented(content: &str) -> Option<BTreeMap<String, String>> {
+    read_scalars(content, true)
+}
+
+fn read_scalars(content: &str, uncomment: bool) -> Option<BTreeMap<String, String>> {
     let (start, end) = frontmatter_span(content)?;
     let block = &content[start..end];
 
@@ -353,7 +363,13 @@ pub fn read_frontmatter(content: &str) -> Option<BTreeMap<String, String>> {
         if key.is_empty() {
             continue;
         }
-        map.insert(key.trim().to_string(), unquote(value.trim()));
+        let value = value.trim();
+        let value = if uncomment {
+            strip_comment(value)
+        } else {
+            value
+        };
+        map.insert(key.trim().to_string(), unquote(value));
     }
     Some(map)
 }
@@ -397,24 +413,39 @@ impl std::error::Error for PatchLineError {}
 
 /// Whether a YAML value opens a quote, `[` or `{` that this line doesn't close.
 fn leaves_value_open(value: &str) -> bool {
-    if !value.starts_with(['"', '\'', '[', '{']) {
-        return false;
+    value.starts_with(['"', '\'', '[', '{']) && scan_value(value).1
+}
+
+/// `value` without a trailing comment, or the whitespace before it.
+fn strip_comment(value: &str) -> &str {
+    match scan_value(value).0 {
+        Some(at) => value[..at].trim_end(),
+        None => value,
     }
+}
+
+/// Scan a one-line YAML value: where a trailing comment starts, if there is
+/// one, and whether the value opens a quote, `[` or `{` that the line doesn't
+/// close. Quotes and brackets only count in a value that starts with one. In a
+/// plain value they are text, and only a `#` after whitespace means anything.
+fn scan_value(value: &str) -> (Option<usize>, bool) {
+    let flow = value.starts_with(['"', '\'', '[', '{']);
     let mut depth = 0usize;
     let mut quote = None;
     // `last` is the previous character; `token` the previous non-space one. A
     // quote only opens at the start of a token, so the apostrophe in `[it's]`
     // is text. A doubled `''` closes and reopens.
     let (mut last, mut token) = (' ', ',');
-    let mut chars = value.chars();
-    while let Some(c) = chars.next() {
+    let mut chars = value.char_indices();
+    while let Some((at, c)) = chars.next() {
         match (quote, c) {
             (Some('"'), '\\') => {
                 chars.next();
             }
             (Some(q), _) if c == q => quote = None,
             (Some(_), _) => {}
-            (None, '#') if last.is_whitespace() => break,
+            (None, '#') if last.is_whitespace() => return (Some(at), depth > 0),
+            (None, _) if !flow => {}
             (None, '"' | '\'') if token == c || "[{,:".contains(token) => quote = Some(c),
             (None, '[' | '{') => depth += 1,
             (None, ']' | '}') => depth = depth.saturating_sub(1),
@@ -425,7 +456,7 @@ fn leaves_value_open(value: &str) -> bool {
             token = c;
         }
     }
-    quote.is_some() || depth > 0
+    (None, quote.is_some() || depth > 0)
 }
 
 /// Replace (or insert) a single top-level frontmatter key, line-level.
