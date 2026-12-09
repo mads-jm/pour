@@ -46,6 +46,8 @@ Duplicate detection is __case-insensitive__ and checks both the raw typed value 
 
 Note creation is best-effort. If the transport layer fails (network error, permission issue), the main form write still proceeds. The failure is logged to stderr but does not block the user's capture flow.
 
+The bare stub is never written over an existing note, on either transport. The options list the value was checked against can be stale, so Pour checks the vault for the stub's path right before it writes. If a note is already there, no stub is written, the capture still saves, and the failure is reported like any other: on stderr after the TUI exits, or as an `autocreate_failed` warning from `pour serve`.
+
 ## Template-Driven Creation
 
 By default, inline creation produces a __bare stub__ — a note with only a `date` field. For richer notes, add a `create_template` reference to the field:
