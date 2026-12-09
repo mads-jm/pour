@@ -63,8 +63,8 @@ let _activePreset = null;    // name of currently applied preset, or null
 let _pendingIdempotencyKey = null;
 
 // Counts form sessions: goes up when a form opens and when the user heads back to
-// the dashboard. handleSubmit compares it across its request to tell whether the
-// form it submitted is still the one on screen.
+// the dashboard. Anything that awaits compares it before and after, to tell whether
+// the form it started from is still the one on screen.
 let _formSession = 0;
 
 // ---------------------------------------------------------------------------
@@ -898,7 +898,7 @@ async function openForm(moduleKey) {
 
   _currentModule = moduleKey;
   _currentModuleData = mod;
-  _formSession++;
+  const session = ++_formSession;
   _presetsCache = [];
   _activePreset = null;
   // Rotate idempotency key for this new form session
@@ -920,6 +920,9 @@ async function openForm(moduleKey) {
     Promise.all(dynFields.map(f => fetchOptions(moduleKey, f.name))),
     fetchPresets(moduleKey),
   ]);
+  // The user left, or opened another form, while this one loaded. Rendering now
+  // would draw this module's fields over it.
+  if (session !== _formSession) return;
   // null = fetch failed — treat as empty so form renders without preset row
   _presetsCache = presets || [];
 
@@ -2322,6 +2325,9 @@ async function handleSubmit() {
   }
   const idempotencyKey = _pendingIdempotencyKey;
   const session = _formSession;
+  // The queued record this submit replaces, or null. Read now: by the time the
+  // response arrives, _editingQueueId may name a record the user opened since.
+  const editingId = _editingQueueId;
   const capturedAt = new Date().toISOString();
 
   // TASK-2.3.3 — Include auto_create_inputs when the map is non-empty.
@@ -2347,6 +2353,11 @@ async function handleSubmit() {
       headers: { "Idempotency-Key": idempotencyKey },
     });
 
+    // Whether the user has left the form this submit came from. Read it after the
+    // last await before each use, since the user can leave during any of them.
+    const sameSession = () => session === _formSession;
+    const formGone = () => !sameSession() || document.getElementById("form").hidden;
+
     if (resp.status === 201) {
       const data = await resp.json();
       // Check for Idempotency-Replay header (TASK-2.1.5 — edit-and-resubmit path).
@@ -2355,18 +2366,28 @@ async function handleSubmit() {
       if (isReplay) {
         showToast('This was already saved — showing the original.', 5000);
       }
-      // Success — rotate key and clear auto-create state for the new session.
-      _pendingIdempotencyKey = null;
-      _pendingAutoCreateInputs = {};
-      // If this was an edit of a queued record (TASK-2.1.5), clean it up from IDB.
-      if (_editingQueueId !== null) {
-        const editId = _editingQueueId;
+      // Success — rotate key and clear auto-create state for the new session. If a
+      // form opened since, these already belong to it.
+      if (sameSession()) {
+        _pendingIdempotencyKey = null;
+        _pendingAutoCreateInputs = {};
         _editingQueueId = null;
-        removeQueueRecord(editId).catch(() => {}); // non-fatal if already gone
+      }
+      // If this was an edit of a queued record (TASK-2.1.5), clean it up from IDB.
+      if (editingId !== null) {
+        removeQueueRecord(editingId).catch(() => {}); // non-fatal if already gone
         _queueCount = Math.max(0, _queueCount - 1);
         updateQueueBadge();
       }
-      showSummary(data);
+      if (!formGone()) {
+        showSummary(data);
+      } else if (!isReplay) {
+        // The summary would pull the user off whatever they moved on to.
+        const noteFailed = (data.warnings || []).some(w => w.code === "autocreate_failed");
+        showToast(noteFailed
+          ? "Your last entry was saved, but a linked note could not be created."
+          : "Your last entry was saved.");
+      }
       return;
     }
 
@@ -2388,8 +2409,10 @@ async function handleSubmit() {
       const data = await resp.json().catch(() => ({}));
       // Key is NOT rotated — will be reused by drain
       // _pendingAutoCreateInputs cleared so the same body isn't re-accumulated
-      _pendingAutoCreateInputs = {};
-      showQueuedSummary(data);
+      // (unless a form opened since, whose inputs they now are)
+      if (sameSession()) _pendingAutoCreateInputs = {};
+      if (!formGone()) showQueuedSummary(data);
+      else showToast("Your last entry was queued — will sync when online.");
       // Refresh badge count after a new record is queued
       refreshQueueBadge();
       return;
@@ -2401,8 +2424,7 @@ async function handleSubmit() {
     // A 400 for a form the user has since left. Its errors belong to fields that are
     // gone, or to another module's fields of the same name, and the create overlay
     // would open over whatever is on screen now. Say it failed and stop.
-    const formGone = session !== _formSession || document.getElementById("form").hidden;
-    if (resp.status === 400 && formGone) {
+    if (resp.status === 400 && formGone()) {
       showToast("Your last entry was not saved. The server rejected it after you left the form.");
       return;
     }
@@ -3002,9 +3024,14 @@ async function editQueueRecord(record) {
   // Pre-fill the form with the queued body.
   _currentModule = moduleKey;
   _currentModuleData = mod;
-  _formSession++;
+  const session = ++_formSession;
   _presetsCache = [];
   _activePreset = null;
+
+  // The record handleSubmit removes once this edit saves. Set before the fetch
+  // below, so that leaving the form clears it. Set after, it would attach to
+  // whatever form is open by then, and saving that form would delete this record.
+  _editingQueueId = record.id;
 
   // Restore the original Idempotency-Key — NOT rotated (critical for §9 compliance).
   _pendingIdempotencyKey = record.idempotency_key;
@@ -3023,6 +3050,7 @@ async function editQueueRecord(record) {
     Promise.all(dynFields.map(f => fetchOptions(moduleKey, f.name))),
     fetchPresets(moduleKey),
   ]);
+  if (session !== _formSession) return; // the user left while this loaded
   _presetsCache = presets || [];
 
   // Render with the queued field values pre-filled.
@@ -3041,12 +3069,10 @@ async function editQueueRecord(record) {
   // The submit handler in handleSubmit reads the Idempotency-Replay header and
   // shows the toast. The IDB record is deleted after a successful resubmit (see
   // handleSubmit's 201 path — the key rotation signals success).
-  // Store the queue id in a module-level variable so handleSubmit can clean up IDB.
-  _editingQueueId = record.id;
 }
 
 // ID of the IDB record being edited via editQueueRecord(), or null.
-// Set by editQueueRecord, cleared after successful submit.
+// Set by editQueueRecord. Cleared by a successful submit, and by leaving the form.
 let _editingQueueId = null;
 
 // Helper: format a queued_at ISO string as a relative time ("3m ago", "2h ago", etc.)
