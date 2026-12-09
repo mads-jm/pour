@@ -6,7 +6,7 @@ aliases:
   - pour review
   - review panel spec
 date created: Monday, July 13th 2026, 2:05:00 pm
-status: partial — L1 and L1.5 shipped (TUI, unreleased); L2/L3 not started
+status: partial — L1 and L1.5 shipped in v1.2.0 (TUI); L2/L3 not started
 date modified: Saturday, October 3rd 2026, 6:47:09 am
 ---
 
@@ -165,7 +165,7 @@ Two-tier, matching the existing transport fallback:
 
 2. __API down__ — filesystem scan of the module's `source`/output directory: `list_directory_entries` → `read_file` with `Accept: application/vnd.olrapi.note+json` semantics (frontmatter parse) → filter/rank in-process. Bounded: stop once `limit` matches are found per tier.
 
-*[Deviation: neither L1 nor L1.5 calls `POST /search/`. Both paths list the module's folders (`list_directory_entries`), then read every note in them: the API path as `note+json`, the FS path from disk. The resolver filters in-process (see Resolved #1). The folder is the module `path` up to its last `/`. A token in it matches every folder it could have produced: `Coffee/%Y/` reads `Coffee/2026/` and `Coffee/2025/` but not `Coffee/Beans/`, and a `{{field}}` folder matches every value. Notes below that depth are not read. Both transports walk the same folders Z to A by name at every level, so they build the same corpus in the same order. The fetch stops at 500 notes across all matched folders, not at `limit` matches per tier, and the Z-to-A walk makes the cap keep the newest names. A module with its own `base_path` or `platform` root reads from that root over the filesystem, as its writes do (v1.2.0, #35).]*
+*[Deviation: neither L1 nor L1.5 calls `POST /search/`. Both paths list the module's folders (`list_directory_entries`), then read every note in them: the API path as `note+json`, the FS path from disk. The resolver filters in-process (see Resolved #1). The folder is the module `path` up to its last `/` or `\`, and `\` separates folders as `/` does, the way Pour writes them (#62). A token in it matches every folder it could have produced: `Coffee/%Y/` reads `Coffee/2026/` and `Coffee/2025/` but not `Coffee/Beans/`, and a `{{field}}` folder matches every value. A `{{date}}` folder matches only names in the shape of `[vault].date_format`, and a `{{time}}` folder only `HH:MM` names, so after `date_format` changes, folders written under the old format are no longer read (#57). Folders and notes whose names start with `.` are skipped on both transports (#57). Notes below that depth are not read. Both transports walk the same folders Z to A by name at every level, so they build the same corpus in the same order. The fetch stops at 500 notes across all matched folders, not at `limit` matches per tier, and the Z-to-A walk makes the cap keep the newest names. It also makes `rank_by = "none"` list newest name first. A module with its own `base_path` or `platform` root reads from that root over the filesystem, as its writes do (v1.2.0, #35).]*
 
 __Why not the in-memory history log?__ `HistoryEntry` (`src/data/history.rs`) stores only `id`, `module_key`, `timestamp`, `vault_path`, `first_field` — __not__ field values. The heatmap's "pure in-memory view" trick does not apply; the corpus must be read from the notes. (Enriching `history.jsonl` with field values is a *possible* future fast-path — see §11 — but deliberately out of L1 to avoid a log-schema change.)
 
@@ -320,6 +320,8 @@ Replaces L1's row panel with the column layout. Driven by first real use (2026-1
 - [[pour-api-contract]] — L2 amendment target (§9).
 
 ## 14. Change Log
+
+- __2026-12-09 (v1.2.0 fixes, #57, #62)__ — `{{date}}` and `{{time}}` folders match only their own shapes, the API walk skips dot-named folders and notes as the filesystem walk already did, and `\` separates folders in the module `path`. Deviation note in §7 updated.
 
 - __2026-12-09 (v1.2.0 fixes, #36, #35)__ — The default `show` leaves out body-target fields, and only `create` and `update` modules get a zero-config panel, when that `show` keeps a field. Tokens in the module folder match every folder they could produce, the walk reads names Z to A so the 500-note cap keeps the newest, and `rank_by = "none"` lists newest name first. A module with its own root reads priors from that root. Deviation notes in §3, §4.3 and §7 updated.
 

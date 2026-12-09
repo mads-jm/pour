@@ -2565,14 +2565,14 @@ function showSummary(data) {
   for (const w of warnings) {
     if (w.code === "autocreate_failed") {
       // NOTE: per contract §14 we do not log user content.
-      // The message from the server is safe to display (server sanitizes it).
       if (!warningContainer) continue;
       const chip = document.createElement("div");
       chip.className = "autocreate-warning";
       // w.field is the parent field name (e.g. "bean") — server-supplied, not user content.
-      // w.message is intentionally code-only on the server (no user-typed values, no
-      // filesystem paths). textContent prevents XSS regardless, but the server guarantee
-      // means the message is safe to display as human-readable context.
+      // w.message is the server's error text and can hold user content: "a note already
+      // exists at <vault path>" carries the typed value in the path (#65), and some
+      // transport errors name a path on disk. It is shown with textContent, so it can't
+      // inject markup, and like any user content it must never be logged.
       chip.textContent = "Saved, but note creation for '" + (w.field || "") + "' failed: " + (w.message || "");
       warningContainer.appendChild(chip);
     }

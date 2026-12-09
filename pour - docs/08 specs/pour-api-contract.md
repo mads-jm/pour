@@ -357,7 +357,7 @@ __Error cases:__
 | 500 | `write_error` | Engine returned an error from `write_create`/`write_append`. `details.engine_error` carries the underlying message. |
 | 502 | `transport_error` | API + filesystem both unreachable. |
 
-*[Deviation: the submit handler never returns 502. Any engine failure, transport failures included, comes back as `500 write_error` with `details.engine_error`. Unknown field names are not rejected either: values for fields the module does not declare, or that `show_when` hides, are dropped before validation. A novel value on a `create_template` field with no matching `auto_create_inputs` entry returns `400 validation_failed` with `details.code = "auto_create_input_required"`.]*
+*[Deviation: the submit handler never returns 502. Any engine failure, transport failures included, comes back as `500 write_error` with `details.engine_error`. Unknown field names are not rejected either: values for fields the module does not declare, or that `show_when` hides, are dropped before validation. A novel value on a `create_template` field with no matching `auto_create_inputs` entry returns `400 validation_failed` with `details.code = "auto_create_input_required"`. Since v1.2.0 a `create` capture whose path already holds a note returns `500 write_error` on both transports, with `engine_error` `a note already exists at <vault path>`, and the note is left alone (#66). When the PWA's service worker controls the page, it queues any 5xx, so the page shows Queued and every sync retries that capture until the user discards it. Browsers register a service worker only over HTTPS or on `localhost`, so a page loaded from the plain-HTTP LAN address `pour serve` prints has none. There the PWA toasts the 500's `message`, `Engine write failed.`, keeps the form and queues nothing (#69).]*
 
 __Synthetic 202 (PWA service worker only — round 6 amendment):__
 
@@ -384,7 +384,7 @@ __Engine semantics preserved:__
 }
 ```
 
-*[Deviation: warning codes in use on a 201 are `autocreate_failed`, `history_record_failed`, `frontmatter_update_notice` (an `update` capture added a key the note was missing) and `post_write_shell_failed`.]*
+*[Deviation: warning codes in use on a 201 are `autocreate_failed`, `history_record_failed`, `frontmatter_update_notice` (an `update` capture added a key the note was missing) and `post_write_shell_failed`. Since v1.2.0 a bare stub whose path already holds a note is not written, on either transport, and its `autocreate_failed` warning reads `a note already exists at <vault path>` (#65).]*
 
 ### 6.5 `GET /api/v1/history` — AMENDED 2026-04-26
 
@@ -736,4 +736,5 @@ All future deviations require an amendment to this contract committed before the
 - __2026-12-08__ — template field format amendment (round 9). §7.4: template field objects gain `format` and `format_hint`, both `null` unless the field sets `format = "date"`, so a client can refuse a bad date before it submits. §5: per-field code `invalid_date`, with `template_field` and `message`. Both are additive.
 - __2026-12-08__ — template path amendment (round 10). §5: per-field code `invalid_path_value`, sent when a template `path` uses a field whose submitted value can't go in it. Field tokens in a template path were not filled in before (#34).
 - __2026-12-08__ — PWA queued edits, no amendment. §10: an edit of a queued capture sends the first `captured_at`, so a capture over 30 days old can't be synced or saved by editing (the PWA used to send the edit time, #48). A queued edit replaces the queued original instead of queuing beside it (#47). Client-side only; the server is unchanged.
+- __2026-12-09__ — create collisions, no amendment. §6.4: a bare stub whose path already holds a note gets an `autocreate_failed` warning instead of replacing the note over the API (#65), and a `create` capture whose path already holds a note gets `500 write_error` on both transports (#66). Both messages read `a note already exists at <vault path>`. No code or field changed.
 - __2026-12-09__ — submit `Location` amendment (round 11). §6.4: the 201 from `POST /api/v1/submit/{module}` sends `Location: /api/v1/captures/<history_id>`, which §6.6 serves. It used to send `/api/v1/history/<history_id>`, a path no route serves, so following it got a 404 (#38). The idempotency replay 201 still carries no `Location`.

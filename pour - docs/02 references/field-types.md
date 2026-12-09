@@ -539,8 +539,8 @@ These keys are set on the module itself, not on individual fields:
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
-| `mode` | string | yes | `"create"` (new file per entry), `"append"` (add to existing note), or `"update"` (mutate frontmatter keys on an existing note — see [[#`update` mode]]) |
-| `path` | string | yes | Vault-relative output path. Supports strftime tokens: `%Y`, `%m`, `%d`, `%H`, `%M`, `%S`. `%%` is a literal `%`, and a `%` that starts no chrono specifier stays a literal `%`. |
+| `mode` | string | yes | `"create"` (new file per entry; the write fails if a note is already at the path), `"append"` (add to existing note), or `"update"` (mutate frontmatter keys on an existing note — see [[#`update` mode]]) |
+| `path` | string | yes | Vault-relative output path. Supports strftime tokens: `%Y`, `%m`, `%d`, `%H`, `%M`, `%S`. `%%` is a literal `%`, and a `%` that starts no chrono specifier stays a literal `%`. `\` separates folders as `/` does, and a folder name can't start with `%.f`, `%.3f`, `%.6f` or `%.9f`. See the `path` row in [[#Module Config Keys]]. |
 | `fields` | array | yes | At least one field definition |
 | `display_name` | string | no | Human-readable name shown in the dashboard (defaults to module key) |
 | `append_under_header` | string | conditional | Required when `mode = "append"`. The Markdown heading to append under |
