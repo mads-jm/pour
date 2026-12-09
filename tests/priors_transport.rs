@@ -716,3 +716,60 @@ prompt = "Title"
     let paths: Vec<&str> = panel.columns.iter().map(|c| c.path.as_str()).collect();
     assert_eq!(paths, vec!["Notes/d.md", "Notes/c.md", "Notes/b.md"]);
 }
+
+// ── Module roots ─────────────────────────────────────────────────────────────
+
+/// A module with its own `base_path` reads priors from that root, over the
+/// filesystem, as its writes do (`Transport::for_module`), even when the vault
+/// has a folder of the same name.
+#[tokio::test]
+async fn a_module_with_its_own_root_reads_priors_from_that_root() {
+    let vault = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    write_note(
+        root.path(),
+        "Inbox/2026/root-a.md",
+        "---\nsource: root\n---\n",
+    );
+    write_note(
+        root.path(),
+        "Inbox/2026/root-b.md",
+        "---\nsource: root\n---\n",
+    );
+    write_note(
+        vault.path(),
+        "Inbox/2026/vault-a.md",
+        "---\nsource: vault\n---\n",
+    );
+
+    let modules = format!(
+        r#"
+[modules.lyra]
+mode = "create"
+path = "Inbox/%Y/{{{{title}}}}.md"
+base_path = {:?}
+
+[[modules.lyra.fields]]
+name = "source"
+field_type = "text"
+prompt = "Source"
+"#,
+        root.path().to_string_lossy()
+    );
+    let mut app = app_over(vault.path(), &modules, "lyra");
+
+    pour::tui::resolve_priors(&mut app, "lyra").await;
+
+    let panel = app.form_state.as_ref().unwrap().priors_panel.as_ref();
+    let panel = panel.expect("create module with a frontmatter field");
+    let mut paths: Vec<&str> = panel.columns.iter().map(|c| c.path.as_str()).collect();
+    paths.sort();
+    assert_eq!(paths, vec!["Inbox/2026/root-a.md", "Inbox/2026/root-b.md"]);
+    assert!(
+        panel
+            .columns
+            .iter()
+            .all(|c| panel.cell(c, "source") == Some("root")),
+        "no prior comes from the vault"
+    );
+}
