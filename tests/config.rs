@@ -959,6 +959,48 @@ prompt = "Origin"
 }
 
 #[test]
+fn template_path_with_a_field_token_loads() {
+    let toml = config_with_template(
+        r#"
+[templates.brewer]
+path = "Brewers/{{category}}/{{name}}.md"
+
+[[templates.brewer.fields]]
+name = "category"
+field_type = "text"
+prompt = "Category"
+"#,
+    );
+    Config::from_toml(&toml).expect("a token naming a template field is valid");
+}
+
+#[test]
+fn template_path_with_an_unknown_token_fails() {
+    for path in [
+        "Brewers/{{categroy}}/{{name}}.md",
+        "Brewers/{{ category }}/{{name}}.md",
+        "Brewers/{{category/{{name}}.md",
+    ] {
+        let toml = config_with_template(&format!(
+            r#"
+[templates.brewer]
+path = "{path}"
+
+[[templates.brewer.fields]]
+name = "category"
+field_type = "text"
+prompt = "Category"
+"#
+        ));
+        let err = Config::from_toml(&toml).unwrap_err().to_string();
+        assert!(
+            err.contains("template 'brewer': path token"),
+            "{path}: {err}"
+        );
+    }
+}
+
+#[test]
 fn template_path_with_traversal_fails() {
     let toml = config_with_template(
         r#"

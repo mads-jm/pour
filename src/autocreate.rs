@@ -9,7 +9,7 @@ use crate::config::{
 };
 use crate::data::cache::Cache;
 use crate::output::frontmatter::format_value;
-use crate::transport::Transport;
+use crate::transport::{Transport, TransportReadError};
 use chrono::{DateTime, Local};
 use std::collections::HashMap;
 
@@ -296,26 +296,129 @@ pub fn invalid_template_fields<'a>(
         .collect()
 }
 
-/// Resolve a template path pattern into a concrete vault-relative path.
+/// What to type instead, written after the field's prompt when a value can't go
+/// in the template's `path`. Shared by the TUI sub-form and the server.
+pub const PATH_HINT: &str = "enter a value that can name a folder or file";
+
+/// A piece of a template `path`: text to keep, or the inside of a `{{token}}`.
+enum PathPart<'a> {
+    Literal(&'a str),
+    Token(&'a str),
+}
+
+fn path_parts(path: &str) -> Vec<PathPart<'_>> {
+    let mut parts = Vec::new();
+    let mut rest = path;
+    while let Some((literal, after)) = rest.split_once("{{")
+        && let Some((token, tail)) = after.split_once("}}")
+    {
+        parts.push(PathPart::Literal(literal));
+        parts.push(PathPart::Token(token));
+        rest = tail;
+    }
+    parts.push(PathPart::Literal(rest));
+    parts
+}
+
+/// The names inside every `{{token}}` in a template `path`, in order.
+pub fn path_tokens(path: &str) -> Vec<&str> {
+    path_parts(path)
+        .into_iter()
+        .filter_map(|part| match part {
+            PathPart::Token(token) => Some(token),
+            PathPart::Literal(_) => None,
+        })
+        .collect()
+}
+
+/// The text a template field contributes to the `path`: the submitted value, or
+/// the default when it's empty, made safe for a filename. `None` when neither
+/// yields one. A leading dot is refused too: it would hide the note from
+/// Obsidian, and a bare `..` would climb out of the folder.
+fn path_value(field: &TemplateFieldConfig, values: &HashMap<String, String>) -> Option<String> {
+    values
+        .get(&field.name)
+        .map(String::as_str)
+        .filter(|v| !v.trim().is_empty())
+        .or(field.default.as_deref())
+        .and_then(sanitize_filename)
+        .filter(|v| !v.starts_with('.'))
+}
+
+/// Template fields the `path` names whose value can't go in it, in declaration
+/// order. Check this before creating the note: an empty `{{category}}` would
+/// otherwise drop the folder level it stands for.
+pub fn invalid_path_fields<'a>(
+    template: &'a TemplateConfig,
+    values: &HashMap<String, String>,
+) -> Vec<&'a TemplateFieldConfig> {
+    let tokens = path_tokens(&template.path);
+    template
+        .fields
+        .iter()
+        .filter(|f| tokens.contains(&f.name.as_str()) && path_value(f, values).is_none())
+        .collect()
+}
+
+/// Resolve a template's `path` into a concrete vault-relative path.
 ///
-/// Substitutes `{{name}}` with the sanitized filename stem and expands
-/// strftime specifiers (`%Y`, `%m`, etc.) against `now`.
-/// Returns `None` if filename sanitization fails.
+/// Expands strftime specifiers (`%Y`, `%m`, etc.) against `now`, then replaces
+/// `{{name}}` with the sanitized filename stem and any other `{{field}}` with
+/// that template field's value from `values`, or its default. Each value fills
+/// its own token only: a typed `%Y` or `{{category}}` stays as typed.
+///
+/// Returns `None` if the name or a field the path uses has no usable value, or
+/// the result would contain a `.` or `..` segment.
 ///
 /// `now` is passed explicitly so callers can supply a `captured_at`-derived
 /// timestamp (server) or `Local::now()` (TUI) without internal clock calls.
 pub fn resolve_template_path(
-    template_path: &str,
+    template: &TemplateConfig,
     name: &str,
+    values: &HashMap<String, String>,
     now: DateTime<Local>,
 ) -> Option<String> {
     let stem = sanitize_filename(name)?;
-    // Expand strftime BEFORE substituting {{name}} to prevent user-typed
+    // Expand strftime BEFORE substituting values to prevent user-typed
     // percent sequences (e.g. "Ethiopia %Y") from being interpreted as
     // format specifiers.
-    let expanded = now.format(template_path).to_string().replace('\\', "/");
-    let resolved = expanded.replace("{{name}}", &stem);
+    let expanded = now.format(&template.path).to_string().replace('\\', "/");
+
+    let mut resolved = String::with_capacity(expanded.len());
+    for part in path_parts(&expanded) {
+        match part {
+            PathPart::Literal(text) => resolved.push_str(text),
+            PathPart::Token("name") => resolved.push_str(&stem),
+            PathPart::Token(token) => {
+                let field = template.fields.iter().find(|f| f.name == token)?;
+                resolved.push_str(&path_value(field, values)?);
+            }
+        }
+    }
+
+    // The path is checked for `..` at config load, but a value can form one.
+    // The filesystem transport refuses it; the API transport would not.
+    if resolved.split('/').any(|s| s == "." || s == "..") {
+        return None;
+    }
     Some(resolved)
+}
+
+/// Create a templated note, refusing if one already exists at `vault_path`.
+///
+/// A value counts as novel when the field's `source` folder doesn't list it, but
+/// the template's `path` can put the note in a different folder, where that name
+/// may be taken. Over the API `create_file` is a plain PUT and would replace it.
+pub async fn create_new_note(
+    transport: &Transport,
+    vault_path: &str,
+    content: &str,
+) -> anyhow::Result<()> {
+    match transport.read_file(vault_path).await {
+        Err(TransportReadError::NotFound) => transport.create_file(vault_path, content).await,
+        Ok(_) => anyhow::bail!("a note already exists at {vault_path}"),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Whether this field is eligible for auto-creation.

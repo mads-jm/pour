@@ -289,6 +289,17 @@ pub(in crate::tui::form) fn handle_key(
                     ));
                     return FormAction::None;
                 }
+                let unusable =
+                    crate::autocreate::invalid_path_fields(template, &sub_form.field_values);
+                if !unusable.is_empty() {
+                    let prompts: Vec<&str> = unusable.iter().map(|tf| tf.prompt.as_str()).collect();
+                    sub_form.error_message = Some(format!(
+                        "{}: {}",
+                        prompts.join(", "),
+                        crate::autocreate::PATH_HINT
+                    ));
+                    return FormAction::None;
+                }
                 sub_form.error_message = None;
                 return FormAction::CreateFromTemplate {
                     field_name: sub_form.parent_field_name.clone(),

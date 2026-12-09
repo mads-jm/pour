@@ -66,7 +66,7 @@ The app has no hardcoded knowledge of specific modules. All modules, fields, pat
 - Example: `src/config.rs` tests are in `tests/config.rs`
 - `tempfile` is available as a dev-dependency for filesystem tests
 - Use `POUR_CONFIG` env var to point tests at temporary config files
-- Use `POUR_HOME` env var to override the `~/.pour/` state directory in tests or alternate environments. `paths::pour_home()` panics inside integration tests when `POUR_HOME` is unset, so tests that touch state must set it
+- Use `POUR_HOME` env var to override the `~/.pour/` state directory in tests or alternate environments. `paths::pour_home()` panics under `cargo test` when `POUR_HOME` is unset (the `test-guard` feature, enabled only by the crate's dev-dependency on itself), so tests that touch state must bind a `StateHome` from `tests/common/mod.rs`
 
 ## Documentation
 

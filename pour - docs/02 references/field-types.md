@@ -762,7 +762,7 @@ Templates define the note structure created when a `dynamic_select` field with `
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
-| `path` | string | yes | Vault-relative output path for the created note. Must contain `{{name}}` (replaced with the user's typed value). Supports strftime tokens (`%Y`, `%m`, `%d`). Must not contain `..` path traversal. |
+| `path` | string | yes | Vault-relative output path for the created note. Must contain `{{name}}` (replaced with the user's typed value). Any template field's name works as a token too: `Brewers/{{category}}/{{name}}.md` files the note under the `category` the user picked. Supports strftime tokens (`%Y`, `%m`, `%d`). Must not contain `..` path traversal. See [[#Field Tokens in the Path]]. |
 | `fields` | array | yes | At least one field definition (see below) |
 
 ### Template Field Keys
@@ -776,6 +776,14 @@ Templates define the note structure created when a `dynamic_select` field with `
 | `default` | string | no | Pre-filled value. If the user leaves a field empty and no default exists, the key is omitted from frontmatter. |
 | `allow_create` | bool | no | Only valid on `static_select` template fields. Accepts a typed value outside `options` and appends it to the field's `options` in `config.toml` after the note is written. See [[#Template Fields and `allow_create`]]. |
 | `format` | string | no | Only valid on `text` template fields, and only value is `"date"`. The field then takes a real calendar date written `YYYY-MM-DD` (`2026-09-11`). Empty still passes and the key is omitted. Surrounding whitespace is trimmed before the value is written. A bad value blocks the note: the TUI sub-form shows an error naming the field's prompt and keeps what you typed; `pour serve` returns 400 `validation_failed` with per-field code `invalid_date`. The PWA refuses it when you tap Confirm in the create overlay, with the message under the field, and reopens the overlay if a bad date reaches the server anyway. Not valid on module fields. |
+
+### Field Tokens in the Path
+
+A `{{field}}` token takes the value entered in the sub-form, or the field's `default` if that's empty. The value becomes one path segment: characters a filename can't hold, `/` included, turn into `-`.
+
+A field the path uses has to have a usable value. An empty one, a Windows device name like `CON`, or one that starts with `.` blocks the note. The TUI sub-form shows an error naming the field's prompt; `pour serve` returns 400 `validation_failed` with per-field code `invalid_path_value`, and the PWA reopens the overlay.
+
+The folder a note lands in can differ from the select's `source`, so the name may already be taken there. Pour never replaces the existing note. In the TUI the sub-form stays open with an error. On `pour serve` the capture still saves, with an `autocreate_failed` warning.
 
 ### How Pour Templates Relate to Obsidian Templater
 
@@ -797,6 +805,7 @@ This means Pour handles *data capture* and Templater handles *presentation* — 
 ### Validation Rules
 
 - Template `path` must contain `{{name}}`
+- Any other `{{token}}` in the `path` must be the name of one of the template's fields, spelled exactly, with no spaces inside the braces
 - Template `path` must be vault-relative: no absolute, drive-qualified, or UNC paths, and no `..` segments
 - A template must have at least one field
 - `static_select` template fields require non-empty `options`

@@ -329,17 +329,20 @@ prompt = "Origin"
 options = ["Ethiopia", "Colombia", "Guatemala", "Kenya", "Brazil"]
 ```
 
-__Path tokens__: A template path substitutes `{{name}}` (the typed value, cleaned up for use as a filename) and strftime tokens (`%Y`, `%m`, `%d`). The path must contain `{{name}}`. Template field values are not substituted into the path, so `Coffee/Brewers/{{category}}/{{name}}.md` keeps `{{category}}` as written. To sort new notes into subfolders, give each subfolder its own template and point each conditional select at the matching one:
+__Path tokens__: A template path substitutes `{{name}}` (the typed value, cleaned up for use as a filename) and strftime tokens (`%Y`, `%m`, `%d`). The path must contain `{{name}}`. It can also name any of the template's own fields, which sorts new notes into subfolders by what you pick:
 
 ```toml
-[templates.brewer_pour_over]
-path = "Coffee/Brewers/Pour Over/{{name}}.md"
+[templates.brewer]
+path = "Coffee/Brewers/{{category}}/{{name}}.md"
 
-[[templates.brewer_pour_over.fields]]
-name = "brand"
-field_type = "text"
-prompt = "Brand"
+[[templates.brewer.fields]]
+name = "category"
+field_type = "static_select"
+prompt = "Brewer category"
+options = ["Pour Over", "Espresso", "Immersion"]
 ```
+
+A field the path uses can't be left empty. A token that isn't `{{name}}` or one of the template's fields fails at load.
 
 `date` and `name` are reserved template field names, because Pour writes both into the new note's frontmatter itself.
 
@@ -615,6 +618,7 @@ Common errors:
 - __"Circular show_when dependency detected"__: field A depends on B which depends on A
 - __"create_template references unknown template"__: `create_template` names a template that doesn't exist in `[templates]`
 - __"path must contain the {{name}} placeholder"__: a template path has no `{{name}}`
+- __"path token '{{…}}' is neither {{name}} nor one of the template's fields"__: a template path has a misspelled token, or one with no matching `[[templates.<name>.fields]]` entry
 - __"is not valid on update mode modules"__: an update module uses a key or field shape that belongs to another mode
 - __"Config version … is not supported by this version of Pour"__: `config_version` is newer than your build; update Pour
 

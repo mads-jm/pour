@@ -7,7 +7,8 @@
 /// - `captured_at` window validation and resolution (§10).
 /// - Visibility filtering (`show_when`).
 /// - Field-level validation (required; `number`/`toggle`/`counter` tokens).
-/// - Template-field `format` rules on `auto_create_inputs` (`invalid_date`).
+/// - Template-field `format` rules on `auto_create_inputs` (`invalid_date`), and
+///   values the template's `path` needs (`invalid_path_value`).
 ///
 /// Returns `ValidatedData` on success; returns a ready `Response` on any
 /// failure so the caller can short-circuit immediately.
@@ -188,7 +189,7 @@ pub(super) async fn run(
         }
     }
 
-    // -- Template-field formats in auto_create_inputs ----------------------
+    // -- Template-field values in auto_create_inputs -----------------------
     // Checked here, before any listing or write, so a bad value can never
     // leave one field's option note on disk while another field's inputs
     // reject the submit. Inputs are checked whenever they are sent, even if
@@ -224,6 +225,15 @@ pub(super) async fn run(
                 "template_field": tf.name,
                 "value": inputs.get(&tf.name).map(String::as_str).unwrap_or(""),
                 "message": format!("{}: {}", tf.prompt, crate::autocreate::format_hint(format)),
+            }));
+        }
+        for tf in crate::autocreate::invalid_path_fields(template, inputs) {
+            field_errors.push(json!({
+                "field": field.name,
+                "code": "invalid_path_value",
+                "template_field": tf.name,
+                "value": inputs.get(&tf.name).map(String::as_str).unwrap_or(""),
+                "message": format!("{}: {}", tf.prompt, crate::autocreate::PATH_HINT),
             }));
         }
     }

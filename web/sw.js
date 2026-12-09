@@ -19,8 +19,9 @@
 //   'v2'  2026-11-10  app.js: invalid_date reopens the create overlay
 //   'v3'  2026-12-08  app.js: Confirm checks dates, one POST per Pour tap
 //   'v4'  2026-12-08  styles.css, app.js: overlay keeps Confirm on screen
+//   'v5'  2026-12-08  app.js: a late response can't delete a queued capture
 // ─────────────────────────────────────────────────────────────────────────────
-const CACHE_VERSION = 'v4';
+const CACHE_VERSION = 'v5';
 
 // Shell assets pre-cached on install.
 // Listed explicitly because web/ has no build manifest — any new file added

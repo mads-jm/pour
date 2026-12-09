@@ -1,3 +1,6 @@
+mod common;
+
+use common::StateHome;
 use pour::app::{App, ConfigureLevel, SettingKind};
 use pour::config::Config;
 use pour::data::field_presets::FieldPresets;
@@ -155,6 +158,7 @@ fn init_configure_populates_path_and_display_name() {
 
 #[test]
 fn vault_configure_has_four_settings() {
+    let _home = StateHome::new_blocking();
     let app = make_app();
     let state = app.init_vault_configure();
     assert_eq!(state.settings.len(), 4);
@@ -167,6 +171,7 @@ fn vault_configure_has_four_settings() {
 
 #[test]
 fn vault_configure_module_key_is_sentinel() {
+    let _home = StateHome::new_blocking();
     let app = make_app();
     let state = app.init_vault_configure();
     assert_eq!(state.module_key, "__vault__");
@@ -174,6 +179,7 @@ fn vault_configure_module_key_is_sentinel() {
 
 #[test]
 fn vault_configure_level_is_vault_settings() {
+    let _home = StateHome::new_blocking();
     let app = make_app();
     let state = app.init_vault_configure();
     assert_eq!(state.level, ConfigureLevel::VaultSettings);
@@ -181,6 +187,7 @@ fn vault_configure_level_is_vault_settings() {
 
 #[test]
 fn vault_configure_populates_values() {
+    let _home = StateHome::new_blocking();
     let app = make_app();
     let state = app.init_vault_configure();
     let base = state

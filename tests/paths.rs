@@ -1,4 +1,4 @@
-//! Tests for `POUR_HOME` / `POUR_CONFIG` path resolution.
+//! Tests for `POUR_HOME` / `POUR_CONFIG` path resolution and the test guard.
 //!
 //! These tests mutate process-global env vars and therefore must run
 //! serially. They restore prior state on exit.
@@ -99,4 +99,18 @@ fn pour_config_overrides_pour_home_for_config_and_secrets() {
         paths::state_path(),
         home_tmp.path().join("cache").join("state.json"),
     );
+}
+
+/// The guard that keeps every other test out of the real `~/.pour/`. If this
+/// fails, the suite is writing to the developer's own state.
+#[test]
+fn pour_home_panics_in_tests_when_unset_or_empty() {
+    let _lock = ENV_LOCK.lock().unwrap();
+
+    let unset = EnvGuard::unset("POUR_HOME");
+    assert!(std::panic::catch_unwind(paths::pour_home).is_err());
+    drop(unset);
+
+    let _empty = EnvGuard::set("POUR_HOME", "");
+    assert!(std::panic::catch_unwind(paths::pour_home).is_err());
 }

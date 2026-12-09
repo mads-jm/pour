@@ -2,8 +2,11 @@
 // cleanly when the caller-supplied shutdown future resolves, and that the
 // listener port is freed after the server task completes.
 
+mod common;
+
 use std::time::Duration;
 
+use common::StateHome;
 use pour::config::Config;
 use pour::server::run_with_shutdown;
 use pour::transport::{Transport, fs::FsWriter};
@@ -39,6 +42,7 @@ fn make_transport(vault_path: &std::path::Path) -> Transport {
 /// deterministically without relying on SIGINT.
 #[tokio::test]
 async fn run_with_shutdown_exits_when_signal_fires() {
+    let _home = StateHome::new().await;
     let vault_dir = tempfile::tempdir().expect("vault tempdir");
 
     // Bind to port 0 — OS assigns an ephemeral port.
@@ -100,6 +104,7 @@ async fn run_with_shutdown_exits_when_signal_fires() {
 /// and presses Ctrl+C before making any requests" path.
 #[tokio::test]
 async fn shutdown_with_no_connections() {
+    let _home = StateHome::new().await;
     let vault_dir = tempfile::tempdir().expect("vault tempdir");
     let vault_path = vault_dir.path().to_path_buf();
 
@@ -148,6 +153,7 @@ async fn shutdown_with_no_connections() {
 /// complete successfully and the server must exit within 600 ms total.
 #[tokio::test]
 async fn shutdown_drains_in_flight_request() {
+    let _home = StateHome::new().await;
     let vault_dir = tempfile::tempdir().expect("vault tempdir");
     let vault_path = vault_dir.path().to_path_buf();
 
@@ -226,6 +232,7 @@ async fn shutdown_drains_in_flight_request() {
 /// collision detection) and passes the live listener into `run_with_shutdown`.
 #[tokio::test]
 async fn run_with_shutdown_uses_caller_supplied_listener() {
+    let _home = StateHome::new().await;
     let vault_dir = tempfile::tempdir().expect("vault tempdir");
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

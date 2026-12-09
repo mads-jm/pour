@@ -7,6 +7,13 @@ edition = "2024"
 name = "pour"
 path = "src/main.rs"
 
+[features]
+# Makes `paths::pour_home()` panic when `POUR_HOME` is unset, so a test can't
+# reach the developer's real ~/.pour/. Only the self dev-dependency below turns
+# it on, which covers `cargo test` and nothing that ships. Never build a binary
+# for use with `--all-features`.
+test-guard = []
+
 [dependencies]
 anyhow = "1"
 axum = { version = "0.7", default-features = false, features = ["http1", "json", "tokio", "query"] }
@@ -40,5 +47,6 @@ uuid = { version = "1", features = ["v4"] }
 alsa = "0.11"
 
 [dev-dependencies]
+pour = { path = ".", features = ["test-guard"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

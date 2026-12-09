@@ -1,4 +1,9 @@
 // Integration tests for GET /api/v1/options/{module}/{field} (§6.3).
+//
+// The handler loads the options cache from POUR_HOME, and saves it when the
+// listing succeeds, so every test that reaches it isolates POUR_HOME first.
+
+mod common;
 
 use std::sync::Arc;
 
@@ -6,6 +11,7 @@ use axum::body::to_bytes;
 use axum::http::{Request, StatusCode};
 use tower::ServiceExt as _;
 
+use common::{ENV_LOCK, EnvGuard, StateHome};
 use pour::server::{AppState, handlers, not_found_handler};
 use pour::transport::TransportMode;
 
@@ -26,38 +32,6 @@ fn make_state_with_fs(config: pour::config::Config, base_path: &str) -> AppState
         )))),
         idempotency: Arc::new(IdempotencyCache::new()),
         presets: Arc::new(tokio::sync::Mutex::new(Presets::empty())),
-    }
-}
-
-static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// Points `POUR_HOME` at a tempdir for the life of the guard, so the handler's
-/// `Cache::load`/`save` use an isolated `state.json`. Hold `ENV_LOCK` first.
-/// Every test here whose request lists a real folder saves the cache, so it
-/// must hold both, or it writes into another test's `POUR_HOME`.
-struct EnvGuard {
-    key: &'static str,
-    prior: Option<String>,
-}
-
-impl EnvGuard {
-    fn set(key: &'static str, value: &str) -> Self {
-        let prior = std::env::var(key).ok();
-        // SAFETY: process-global; every test that sets it holds ENV_LOCK.
-        unsafe { std::env::set_var(key, value) };
-        EnvGuard { key, prior }
-    }
-}
-
-impl Drop for EnvGuard {
-    fn drop(&mut self) {
-        // SAFETY: as in `set`, serialized by ENV_LOCK.
-        unsafe {
-            match &self.prior {
-                Some(v) => std::env::set_var(self.key, v),
-                None => std::env::remove_var(self.key),
-            }
-        }
     }
 }
 
@@ -247,6 +221,7 @@ async fn options_number_field_returns_400_validation_failed() {
 
 #[tokio::test]
 async fn options_empty_tier_when_source_not_found() {
+    let _home = StateHome::new().await;
     // /tmp/Coffee/Beans does not exist → transport fails → cache empty → empty tier
     let state = make_state_with_fs(coffee_config(), "/tmp");
     let router = make_router(state);
@@ -355,6 +330,7 @@ async fn options_empty_folder_with_stale_cache_returns_transport_tier_and_no_opt
 
 #[tokio::test]
 async fn options_response_has_required_fields() {
+    let _home = StateHome::new().await;
     let state = make_state_with_fs(coffee_config(), "/tmp");
     let router = make_router(state);
 
@@ -379,6 +355,7 @@ async fn options_response_has_required_fields() {
 
 #[tokio::test]
 async fn options_returns_no_store_cache_control() {
+    let _home = StateHome::new().await;
     let state = make_state_with_fs(coffee_config(), "/tmp");
     let router = make_router(state);
 

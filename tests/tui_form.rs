@@ -1123,6 +1123,33 @@ fn sub_form(app: &App) -> &pour::app::SubFormState {
 }
 
 #[test]
+fn sub_form_refuses_an_empty_value_its_path_needs() {
+    let mut app = make_dated_subform_app();
+    let templates = app.config.templates.as_mut().unwrap();
+    templates.get_mut("bean").unwrap().path = "Beans/{{origin}}/{{name}}.md".to_string();
+
+    // Straight to [ create ], leaving origin empty.
+    handle_key(&mut app, key(KeyCode::Tab));
+    handle_key(&mut app, key(KeyCode::Tab));
+    assert_eq!(handle_key(&mut app, key(KeyCode::Enter)), FormAction::None);
+    // Same wording as the server's `invalid_path_value` (server_submit.rs).
+    assert_eq!(
+        sub_form(&app).error_message.as_deref(),
+        Some("Origin: enter a value that can name a folder or file")
+    );
+
+    // Wrap around to origin, fill it in, and create.
+    handle_key(&mut app, key(KeyCode::Tab));
+    type_str(&mut app, "Guji");
+    handle_key(&mut app, key(KeyCode::Tab));
+    handle_key(&mut app, key(KeyCode::Tab));
+    assert!(matches!(
+        handle_key(&mut app, key(KeyCode::Enter)),
+        FormAction::CreateFromTemplate { .. }
+    ));
+}
+
+#[test]
 fn sub_form_refuses_an_invalid_date_and_keeps_typed_values() {
     let mut app = make_dated_subform_app();
     type_str(&mut app, "Guji");

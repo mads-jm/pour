@@ -183,7 +183,7 @@ Templates define the schema of notes created via `dynamic_select` + `allow_creat
 
 ```toml
 [templates.bean]
-path = "Coffee/Beans/{{name}}.md"   # must contain {{name}}; no `..` traversal
+path = "Coffee/Beans/{{name}}.md"   # must contain {{name}}; may use {{field}}; no `..`
 
 [[templates.bean.fields]]
 name = "roaster"                    # cannot be "date" or "name" (reserved)
@@ -198,6 +198,7 @@ Constraints:
 - Sub-form field types restricted to `text`, `number`, `static_select`
 - Template `static_select` fields support `allow_create`; novel values persist back to the template's `options` array
 - Template `path` must contain `{{name}}` and be vault-relative (no absolute, drive, or UNC path, no `..`)
+- Any other `{{token}}` in the `path` must be one of the template's fields: `Brewers/{{category}}/{{name}}.md` routes by the `category` field
 - `post_create_command` only valid when `create_template` is set
 - Referenced template names in `create_template` must exist in `[templates]`
 

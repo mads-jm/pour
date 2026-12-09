@@ -87,7 +87,7 @@ Do **not** use inline `#[cfg(test)]` blocks in `src/`.
 
 - Use `tempfile` (dev-dependency) for any test that touches the filesystem.
 - Use `POUR_CONFIG` env var to point tests at temporary config files.
-- Set `POUR_HOME` to a temp dir in any test that touches state (presets, cache, history, secrets). Integration tests panic if they reach `pour_home()` with `POUR_HOME` unset, so a forgotten override can't write to your real `~/.pour/`. Tests that set env vars hold the file's `ENV_LOCK` mutex while they do.
+- Set `POUR_HOME` to a temp dir in any test that touches state (presets, cache, history, secrets). `StateHome` in `tests/common/mod.rs` does it: `let _home = StateHome::new().await;` (or `new_blocking()` in a plain `#[test]`). Under `cargo test`, `pour_home()` panics if `POUR_HOME` is unset, so a forgotten override can't write to your real `~/.pour/`. That guard is the `test-guard` feature, so don't install a binary built with `--all-features`. Tests that set env vars themselves hold their binary's `ENV_LOCK` mutex while they do.
 - A test that only works on Unix (symlinks, `sh` hooks) needs its imports and helpers gated too, not just the `#[test]` functions. CI runs clippy with `-D warnings` on Windows, where an ungated helper is dead code and fails the build. When every test in a file is Unix-only, put `#![cfg(unix)]` at the top of the file, as `tests/config_symlink.rs` does.
 - Test the boundary, not the internals: validate outputs for given inputs rather than asserting on intermediate state.
 
