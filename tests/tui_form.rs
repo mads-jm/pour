@@ -2574,7 +2574,7 @@ fn table_editor_moves_above_the_table_row_near_the_bottom() {
     assert_eq!(p.height, 15, "editor with subtitle drawn at {p:?}");
     assert_eq!(p.bottom(), 3 + 17);
     let inside: Vec<String> = (p.y..p.bottom()).map(|y| row(&shot.buf, y)).collect();
-    assert!(inside.iter().any(|r| r.contains("preset: salty")));
+    assert!(inside.iter().any(|r| r.contains("from preset: salty")));
     assert!(inside.iter().any(|r| r.contains("Esc done")));
     assert!(row(&shot.buf, 3 + 17).contains("Recipe : add rows [^]"));
 }
@@ -2722,6 +2722,193 @@ fn overlays_stay_below_with_exactly_their_minimum_free() {
     handle_key(&mut app, key(KeyCode::Enter));
     let case = "editor with 4 rows on each side";
     assert_side(&shoot(&app, 80, 15), 3 + 4, true, 4, case);
+}
+
+// ── Long dropdowns scroll with the selection (#53) ──
+//
+// `tall_app(5)` puts Origin on list row 11 and Bean on row 12 of the 18-row
+// fields area, so at 80x24 Origin's dropdown gets 4 option rows and Bean's 3.
+
+const TEN_ORIGINS: [&str; 10] = [
+    "Ethiopia",
+    "Colombia",
+    "Kenya",
+    "Peru",
+    "Brazil",
+    "Rwanda",
+    "Burundi",
+    "Guatemala",
+    "Honduras",
+    "Panama",
+];
+
+/// `tall_app(5)` with ten origins and ten beans, focused on Origin holding
+/// `value` ("" for none).
+fn long_select_app(value: &str) -> App {
+    let mut app = tall_app(5);
+    let fs = app.form_state.as_mut().unwrap();
+    fs.field_options
+        .insert("origin".to_string(), TEN_ORIGINS.map(String::from).to_vec());
+    fs.field_options
+        .insert("bean".to_string(), TEN_BEANS.map(String::from).to_vec());
+    if !value.is_empty() {
+        fs.field_values
+            .insert("origin".to_string(), value.to_string());
+    }
+    focus(&mut app, 6, "origin");
+    app
+}
+
+/// The open dropdown's option rows, trimmed and without the hints, and
+/// whether its first row shows ▲ and its last row ▼.
+fn dropdown_rows(app: &App) -> (Vec<String>, bool, bool) {
+    let shot = shoot(app, 80, 24);
+    let p = popout(&shot);
+    let rows: Vec<String> = (0..p.height - 2)
+        .map(|line| popout_row(&shot.buf, p, line))
+        .collect();
+    let up = rows[0].contains('▲');
+    let down = rows[rows.len() - 1].contains('▼');
+    let text = rows
+        .iter()
+        .map(|r| r.replace(['▲', '▼'], "").trim().to_string())
+        .collect();
+    (text, up, down)
+}
+
+#[test]
+fn dropdown_scrolls_to_keep_the_selection_in_view() {
+    // The issue's repro: ten options, 4 option rows, six Downs.
+    let mut app = long_select_app("");
+    handle_key(&mut app, key(KeyCode::Enter));
+    for _ in 0..6 {
+        handle_key(&mut app, key(KeyCode::Down));
+    }
+    assert_eq!(
+        app.form_state.as_ref().unwrap().field_values["origin"],
+        "Rwanda"
+    );
+
+    let (rows, up, down) = dropdown_rows(&app);
+    assert_eq!(rows, ["Kenya", "Peru", "Brazil", "▸ Rwanda"]);
+    assert!(up && down, "options hidden on both sides: ▲ {up}, ▼ {down}");
+
+    // The selected option keeps its look: the marker, cyan and bold.
+    let shot = shoot(&app, 80, 24);
+    let p = popout(&shot);
+    let cell = &shot.buf[(p.x + 1, p.y + 4)];
+    assert_eq!(cell.symbol(), "▸");
+    assert_eq!(cell.fg, ratatui::style::Color::Cyan);
+    assert!(cell.modifier.contains(ratatui::style::Modifier::BOLD));
+}
+
+#[test]
+fn dropdown_opens_on_its_value_with_hints_for_hidden_options() {
+    // (value, rows drawn, ▲, ▼): the top, the middle and the bottom of the list.
+    let cases: [(&str, [&str; 4], bool, bool); 4] = [
+        (
+            "Ethiopia",
+            ["▸ Ethiopia", "Colombia", "Kenya", "Peru"],
+            false,
+            true,
+        ),
+        (
+            "Peru",
+            ["Ethiopia", "Colombia", "Kenya", "▸ Peru"],
+            false,
+            true,
+        ),
+        (
+            "Honduras",
+            ["Rwanda", "Burundi", "Guatemala", "▸ Honduras"],
+            true,
+            true,
+        ),
+        (
+            "Panama",
+            ["Burundi", "Guatemala", "Honduras", "▸ Panama"],
+            true,
+            false,
+        ),
+    ];
+    for (value, expected, up, down) in cases {
+        let mut app = long_select_app(value);
+        handle_key(&mut app, key(KeyCode::Enter));
+        let (rows, got_up, got_down) = dropdown_rows(&app);
+        assert_eq!(rows, expected, "opened on {value}");
+        assert_eq!((got_up, got_down), (up, down), "opened on {value}: ▲, ▼");
+    }
+}
+
+#[test]
+fn dropdown_wraps_both_ways_and_shows_the_wrapped_selection() {
+    let mut app = long_select_app("Ethiopia");
+    handle_key(&mut app, key(KeyCode::Enter));
+
+    handle_key(&mut app, key(KeyCode::Up));
+    assert_eq!(
+        app.form_state.as_ref().unwrap().field_values["origin"],
+        "Panama"
+    );
+    let (rows, up, down) = dropdown_rows(&app);
+    assert_eq!(rows, ["Burundi", "Guatemala", "Honduras", "▸ Panama"]);
+    assert_eq!((up, down), (true, false), "last option: ▲ only");
+
+    handle_key(&mut app, key(KeyCode::Down));
+    assert_eq!(
+        app.form_state.as_ref().unwrap().field_values["origin"],
+        "Ethiopia"
+    );
+    let (rows, up, down) = dropdown_rows(&app);
+    assert_eq!(rows, ["▸ Ethiopia", "Colombia", "Kenya", "Peru"]);
+    assert_eq!((up, down), (false, true), "first option: ▼ only");
+}
+
+#[test]
+fn filtered_dropdown_scrolls_within_its_matches() {
+    // "u" matches five of the ten beans; Bean's box has 3 option rows.
+    let mut app = long_select_app("");
+    app.form_state
+        .as_mut()
+        .unwrap()
+        .field_values
+        .insert("bean".to_string(), "Kenya AA".to_string());
+    focus(&mut app, 7, "bean");
+    handle_key(&mut app, key(KeyCode::Char('u')));
+    assert!(app.form_state.as_ref().unwrap().dropdown_open);
+
+    // The current value isn't a match, so the list draws from the first match.
+    let (rows, up, down) = dropdown_rows(&app);
+    assert_eq!(
+        rows,
+        ["Burundi Kayanza", "Colombia Huila", "Guatemala Antigua"]
+    );
+    assert_eq!((up, down), (false, true));
+
+    // The first Down picks the first match, and three more reach the fourth.
+    for _ in 0..4 {
+        handle_key(&mut app, key(KeyCode::Down));
+    }
+    assert_eq!(
+        app.form_state.as_ref().unwrap().field_values["bean"],
+        "Peru Cajamarca"
+    );
+    let (rows, up, down) = dropdown_rows(&app);
+    assert_eq!(
+        rows,
+        ["Colombia Huila", "Guatemala Antigua", "▸ Peru Cajamarca"]
+    );
+    assert_eq!((up, down), (true, true));
+
+    // Down on the last match wraps to the top of the matches.
+    handle_key(&mut app, key(KeyCode::Down));
+    handle_key(&mut app, key(KeyCode::Down));
+    let (rows, up, down) = dropdown_rows(&app);
+    assert_eq!(
+        rows,
+        ["▸ Burundi Kayanza", "Colombia Huila", "Guatemala Antigua"]
+    );
+    assert_eq!((up, down), (false, true));
 }
 
 #[test]

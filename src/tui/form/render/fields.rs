@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, Borders, Clear, List, ListItem, Paragraph},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
 };
 
 use crate::app::FormState;
@@ -663,8 +663,6 @@ fn render_select_options(
             .title(" Options ")
             .border_style(Style::default().fg(Color::Yellow)),
     );
-    frame.render_widget(Clear, options_area);
-    frame.render_widget(list, options_area);
     // Inner area excludes borders
     let inner = Rect {
         x: options_area.x + 1,
@@ -672,11 +670,16 @@ fn render_select_options(
         width: options_area.width.saturating_sub(2),
         height: options_area.height.saturating_sub(2),
     };
+    // Draw from the offset that keeps the selected option in the box, on its
+    // last row once past the first screenful; the ▲/▼ hints use the same one.
     let selected_idx = options
         .iter()
         .position(|o| o.as_str() == current_value)
         .unwrap_or(0);
     let scroll = selected_idx.saturating_sub(inner.height as usize - 1);
+    let mut list_state = ListState::default().with_offset(scroll);
+    frame.render_widget(Clear, options_area);
+    frame.render_stateful_widget(list, options_area, &mut list_state);
     crate::tui::render_overflow_hints(frame, inner, options.len(), scroll);
 }
 

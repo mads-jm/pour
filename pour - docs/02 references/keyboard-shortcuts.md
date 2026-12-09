@@ -124,7 +124,7 @@ Other characters are ignored on a toggle.
 | Key | Action |
 |-----|--------|
 | `Enter` | Toggle dropdown open/closed |
-| `Up` / `Down` | Cycle options while open. The highlighted option becomes the value right away |
+| `Up` / `Down` | Cycle options while open. The highlighted option becomes the value right away. The list scrolls to keep the highlighted option in view, with `▲`/`▼` at its right when options are hidden |
 | `Left` / `Right` | Cycle options inline when dropdown is closed |
 | `Esc` | Close dropdown |
 | Printable characters | Filter options and open the dropdown (`static_select` or `dynamic_select` with `allow_create = true`) |
@@ -159,7 +159,7 @@ On the table's row, editor closed:
 | `p` | Quick-cycle to the next saved per-field preset |
 | `Ctrl+S` / `Ctrl+P` | Form-level meaning, as on any row: save the form as a preset, open the `preset_axes` picker. `Ctrl+L` does nothing here |
 
-The row shows what a key did after its value: a status such as `nothing to save`, `no presets saved for this field`, `saved preset "<name>"`, `preset deleted` or `preset shape adjusted to current schema`, or `preset: <name>` once a preset is loaded. Any key clears a status message.
+The row shows what a key did after its value: a status such as `nothing to save`, `no presets saved for this field`, `saved preset "<name>"`, `preset deleted` or `preset shape adjusted to current schema`, or `from preset: <name>` once a preset is loaded. That names the preset the rows were loaded from or last saved as, and it stays after you edit the rows, so it doesn't mean they still match. Any key clears a status message.
 
 In the editor:
 
