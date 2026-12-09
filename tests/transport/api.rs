@@ -61,15 +61,18 @@ async fn patch_frontmatter_refuses_a_key_that_could_inject_a_header() {
     }
 }
 
+/// Autocreate checks a value against this listing before it creates a note,
+/// and over the API `create_file` is a PUT that replaces an existing note. If
+/// the listing dropped `.draft.md`, a submit of `.draft` would overwrite it.
+/// The priors walk skips dot names on its own (`tests/priors_transport.rs`).
 #[test]
-fn the_listing_skips_dot_names_as_the_filesystem_does() {
+fn the_listing_keeps_dot_names_so_autocreate_sees_them() {
     use pour::transport::VaultEntry;
     use pour::transport::api::entries_from_listing;
 
     // A `GET /vault/{dir}/` listing with hidden folders and a hidden note.
     let raw = [
         ".obsidian/",
-        ".trash/",
         "Journal/",
         "Journal/.trash/",
         ".draft.md",
@@ -83,5 +86,15 @@ fn the_listing_skips_dot_names_as_the_filesystem_does() {
         .iter()
         .map(|VaultEntry { name, is_dir }| (name.as_str(), *is_dir))
         .collect();
-    assert_eq!(names, vec![("Journal", true), ("note", false)]);
+    assert_eq!(
+        names,
+        vec![
+            (".obsidian", true),
+            (".trash", true),
+            ("Journal", true),
+            (".draft", false),
+            (".draft", false),
+            ("note", false),
+        ]
+    );
 }

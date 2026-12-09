@@ -633,6 +633,41 @@ async fn folders_a_token_cannot_produce_stay_out_of_the_corpus() {
     assert_eq!(paths, vec!["Coffee/2026/2026-12-01-Onyx.md"]);
 }
 
+/// The walk never takes a dot-named folder or note, even where the folder's
+/// token would match the name. The filesystem listing already drops dot
+/// names, so this drives `pick_entries` with the listing the API returns,
+/// which keeps them for autocreate's existing-note check (#57).
+#[test]
+fn the_walk_skips_dot_named_folders_and_notes() {
+    use pour::priors::folder::FolderTemplate;
+    use pour::priors::search::pick_entries;
+    use pour::transport::VaultEntry;
+
+    let entry = |name: &str, is_dir: bool| VaultEntry {
+        name: name.to_string(),
+        is_dir,
+    };
+    let listing = vec![
+        entry(".obsidian", true),
+        entry(".trash", true),
+        entry("grinder", true),
+        entry("kettle", true),
+        entry(".draft", false),
+        entry("Comandante", false),
+        entry("Fellow", false),
+    ];
+
+    // `{{category}}` matches any name, `.trash` included, so only the dot
+    // skip keeps the hidden folders out.
+    let template = FolderTemplate::parse("Brewers/{{category}}", None);
+    let category = template.segments.last();
+    assert!(category.is_some_and(|s| s.matches(".trash")));
+    assert_eq!(pick_entries(&listing, category), vec!["kettle", "grinder"]);
+
+    // At full depth the walk reads notes, and `.draft` stays out.
+    assert_eq!(pick_entries(&listing, None), vec!["Fellow", "Comandante"]);
+}
+
 /// The 500-note cap counts across every matched folder, not per folder.
 #[tokio::test]
 async fn the_corpus_cap_counts_notes_across_all_matched_folders() {

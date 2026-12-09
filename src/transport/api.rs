@@ -483,9 +483,14 @@ impl ApiClient {
 /// shape the filesystem listing returns.
 ///
 /// Entries ending in `/` are directories. Files keep only `.md` notes, named
-/// without the extension. A name starting with `.` (`.obsidian/`, `.trash/`,
-/// `.draft.md`) is skipped, as the filesystem listing skips it. Entries come
-/// back directories first, then by name within each group.
+/// without the extension. Entries come back directories first, then by name
+/// within each group.
+///
+/// Dot-named entries (`.obsidian/`, `.draft.md`) are kept. Autocreate checks a
+/// value against this list before it creates a note, and over the API
+/// `create_file` is a PUT that replaces whatever is there, so dropping
+/// `.draft` here would let a submit of `.draft` overwrite `.draft.md`. The
+/// priors walk skips dot names itself (`priors::search::pick_entries`).
 pub fn entries_from_listing(raw_paths: impl IntoIterator<Item = String>) -> Vec<VaultEntry> {
     let mut entries: Vec<VaultEntry> = raw_paths
         .into_iter()
@@ -499,7 +504,7 @@ pub fn entries_from_listing(raw_paths: impl IntoIterator<Item = String>) -> Vec<
                 let stem = raw.rsplit('/').next().unwrap_or(&raw);
                 (stem.strip_suffix(".md")?.to_string(), false)
             };
-            if name.is_empty() || name.starts_with('.') {
+            if name.is_empty() {
                 return None;
             }
             Some(VaultEntry { name, is_dir })
