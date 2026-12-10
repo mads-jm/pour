@@ -7,6 +7,7 @@ pub(crate) mod history_summary;
 pub mod json_store;
 pub mod preset_tree;
 pub mod presets;
+pub mod recent_options;
 pub mod shelf_order;
 pub mod wikilink;
 
@@ -14,6 +15,7 @@ use crate::autocreate::{is_existing_option, sanitize_filename};
 use crate::config::{ArchiveConfig, Config, FieldConfig};
 use crate::transport::{Transport, TransportReadError, VaultEntry};
 use cache::Cache;
+pub use recent_options::{RecentPick, record_recent};
 pub use shelf_order::{FieldOptions, MAX_SHELF_READS, ShelfDate, fetch_field_options};
 
 /// Which tier of the 3-tier fallback answered a [`fetch_options_with_tier`].
@@ -56,7 +58,8 @@ impl OptionsTier {
 ///
 /// This is the one listing-plus-cache path for the TUI dropdown, the options
 /// endpoint and server autocreate. The first two reach it through
-/// [`fetch_field_options`], which puts a field in shelf order after it.
+/// [`fetch_field_options`], which puts a field in shelf or recent order
+/// after it.
 pub async fn fetch_options_with_tier(
     transport: &Transport,
     source_path: &str,

@@ -545,8 +545,9 @@ impl App {
     /// Initialize form state for the given module key.
     ///
     /// Populates default values from field config and pre-fills options
-    /// for `static_select` fields. Returns `None` if the module key is
-    /// not found in config.
+    /// for `static_select` fields, sorted by `recent_options.json` for a
+    /// field in recent order. Returns `None` if the module key is not found
+    /// in config.
     pub fn init_form(&self, module_key: &str) -> Option<FormState> {
         let module = self.config.modules.get(module_key)?;
 
@@ -555,6 +556,8 @@ impl App {
         let mut composite_values = HashMap::new();
         let mut callout_overrides = HashMap::new();
         let mut callout_titles = HashMap::new();
+        // Read only when a `static_select` is in recent order.
+        let mut recent = None;
 
         for field in &module.fields {
             if field.field_type == FieldType::CompositeArray {
@@ -567,11 +570,18 @@ impl App {
             let default_val = field.default.clone().unwrap_or_default();
             field_values.insert(field.name.clone(), default_val);
 
-            // Pre-populate options for static_select fields
+            // Pre-populate options for static_select fields, in recent order
+            // when the field asks for it.
             if field.field_type == FieldType::StaticSelect
                 && let Some(opts) = &field.options
             {
-                field_options.insert(field.name.clone(), opts.clone());
+                let mut opts = opts.clone();
+                if self.config.field_order(field) == crate::config::FieldOrder::Recent {
+                    use crate::data::recent_options::{load_recent, recent_key, sort_recent};
+                    let recent = recent.get_or_insert_with(load_recent);
+                    sort_recent(&mut opts, recent.get(&recent_key(module_key, &field.name)));
+                }
+                field_options.insert(field.name.clone(), opts);
             }
 
             // Seed callout overrides from config defaults

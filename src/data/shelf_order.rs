@@ -4,7 +4,9 @@
 //! [`fetch_field_options`] is the listing-then-order path that the TUI
 //! dropdown and the options endpoint share. It lists through
 //! [`fetch_options_with_tier`], then, for a field in shelf order whose
-//! listing answered, reads each listed note's frontmatter and sorts.
+//! listing answered, reads each listed note's frontmatter and sorts. A field
+//! in recent order sorts by `recent_options.json` instead
+//! ([`super::recent_options`]).
 
 use std::collections::HashMap;
 
@@ -12,6 +14,7 @@ use chrono::NaiveDate;
 
 use super::cache::Cache;
 use super::frontmatter_read::{date_value, parse_frontmatter};
+use super::recent_options::{load_recent, recent_key, sort_recent};
 use super::{OptionsTier, fetch_options_with_tier};
 use crate::config::{Config, FieldConfig, FieldOrder};
 use crate::transport::{Transport, TransportReadError};
@@ -46,7 +49,13 @@ pub struct FieldOptions {
 /// them ([`Config::field_order`]).
 ///
 /// A field in `"listing"` order, and every option from the cache or empty
-/// tiers, comes back in the order it came, with no read beyond the listing.
+/// tiers, comes back in the order it came, with no read beyond the listing,
+/// except that a field in `"recent"` order is sorted on every tier.
+///
+/// A field in `"recent"` order sorts by its entries in
+/// `recent_options.json` under `module` ([`sort_recent`]): picked options
+/// newest first, then the rest in listing order. That reads the local file,
+/// never the vault, and fills no `dates`.
 ///
 /// A field in `"shelf"` order whose listing answered gets its options read
 /// and sorted: the first [`MAX_SHELF_READS`] notes, in listing order, are
@@ -61,11 +70,21 @@ pub struct FieldOptions {
 pub async fn fetch_field_options(
     transport: &Transport,
     config: &Config,
+    module: &str,
     field: &FieldConfig,
     source: &str,
     cache: &mut Cache,
 ) -> FieldOptions {
-    let (options, tier) = fetch_options_with_tier(transport, source, cache).await;
+    let (mut options, tier) = fetch_options_with_tier(transport, source, cache).await;
+    if config.field_order(field) == FieldOrder::Recent {
+        let recent = load_recent();
+        sort_recent(&mut options, recent.get(&recent_key(module, &field.name)));
+        return FieldOptions {
+            options,
+            tier,
+            dates: HashMap::new(),
+        };
+    }
     let archive = match config.field_archive(field) {
         Some(archive)
             if tier == OptionsTier::Transport && config.field_order(field) == FieldOrder::Shelf =>

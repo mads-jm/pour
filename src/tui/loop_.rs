@@ -627,6 +627,20 @@ pub async fn handle_submit(app: &mut App, cache: &mut Cache) {
         .map(|n| format!(" ({n})"))
         .collect();
 
+    // What `recent_options.json` gets if the write lands (spec §8.2). Worked
+    // out now, while the form's option tiers are still at hand.
+    let recent_picks = match &app.form_state {
+        Some(fs) => crate::tui::recent::picks(
+            &app.config,
+            &module_key,
+            &field_values,
+            &field_options,
+            &fs.options_tiers,
+            &auto_created,
+        ),
+        None => Vec::new(),
+    };
+
     // Execute write based on module mode.
     //
     // `update` alone produces more than a path: the echo lines are the whole
@@ -693,6 +707,10 @@ pub async fn handle_submit(app: &mut App, cache: &mut Cache) {
                     Ok(_id) => None,
                     Err(e) => Some(format!(" (Warning: history not recorded: {e})")),
                 };
+            // Best-effort, like history: the note is saved either way.
+            let recent_warning = crate::data::record_recent(&recent_picks, now_utc)
+                .err()
+                .map(|e| format!(" (Warning: recent options not recorded: {e})"));
 
             let mut summary_message = if update_lines.is_empty() {
                 "Entry saved successfully.".to_string()
@@ -700,6 +718,9 @@ pub async fn handle_submit(app: &mut App, cache: &mut Cache) {
                 update_lines.join("\n")
             };
             if let Some(w) = history_warning {
+                summary_message.push_str(&w);
+            }
+            if let Some(w) = recent_warning {
                 summary_message.push_str(&w);
             }
             summary_message.push_str(&notices);
@@ -1753,7 +1774,8 @@ pub async fn resolve_priors(app: &mut App, module_key: &str) {
 
 /// Fetch dynamic select options for all dynamic_select fields in a module,
 /// each in the order the field shows them (`data::fetch_field_options`). A
-/// field in shelf order also gets each option's age hint as of `today`.
+/// field in shelf order also gets each option's age hint as of `today`; one
+/// in recent order gets none.
 pub async fn fetch_dynamic_options(
     app: &mut App,
     module_key: &str,
@@ -1774,7 +1796,15 @@ pub async fn fetch_dynamic_options(
         .collect();
 
     for (field, source) in dynamic_fields {
-        let found = fetch_field_options(&app.transport, &app.config, &field, &source, cache).await;
+        let found = fetch_field_options(
+            &app.transport,
+            &app.config,
+            module_key,
+            &field,
+            &source,
+            cache,
+        )
+        .await;
         if let Some(ref mut fs) = app.form_state {
             let hints = found
                 .dates
