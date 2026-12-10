@@ -7,12 +7,14 @@ pub(crate) mod history_summary;
 pub mod json_store;
 pub mod preset_tree;
 pub mod presets;
+pub mod shelf_order;
 pub mod wikilink;
 
-use crate::autocreate::{is_existing_option, is_iso_date, sanitize_filename};
+use crate::autocreate::{is_existing_option, sanitize_filename};
 use crate::config::{ArchiveConfig, Config, FieldConfig};
 use crate::transport::{Transport, TransportReadError, VaultEntry};
 use cache::Cache;
+pub use shelf_order::{FieldOptions, MAX_SHELF_READS, ShelfDate, fetch_field_options};
 
 /// Which tier of the 3-tier fallback answered a [`fetch_options_with_tier`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +55,8 @@ impl OptionsTier {
 /// cached values match regardless of which backend fetched them.
 ///
 /// This is the one listing-plus-cache path for the TUI dropdown, the options
-/// endpoint and server autocreate.
+/// endpoint and server autocreate. The first two reach it through
+/// [`fetch_field_options`], which puts a field in shelf order after it.
 pub async fn fetch_options_with_tier(
     transport: &Transport,
     source_path: &str,
@@ -160,9 +163,10 @@ pub const MAX_ARCHIVED_READS: usize = 500;
 ///
 /// After the listing, the first [`MAX_ARCHIVED_READS`] notes in listing order
 /// are read one at a time, each with one [`Transport::read_file`], and their
-/// frontmatter parsed by Pour's own reader on both transports. A note past
-/// the cap, or one whose read fails, has no date. When a read finds the API
-/// unreachable, the notes after it are not read either, so an Obsidian that
+/// frontmatter parsed by Pour's own reader on both transports. The date is
+/// read by [`frontmatter_read::date_value`], so a trailing comment doesn't
+/// stop it counting. A note past the cap, or one whose read fails, has no
+/// date. When a read finds the API unreachable, the notes after it are not read either, so an Obsidian that
 /// went away costs one timeout rather than one per note. The `state.json`
 /// cache is never read or written.
 pub async fn list_archived(
@@ -187,7 +191,11 @@ pub async fn list_archived(
         let mut removed = None;
         if reachable && i < MAX_ARCHIVED_READS {
             match transport.read_file(&format!("{folder}/{name}.md")).await {
-                Ok(content) => removed = removed_date(&content, key),
+                Ok(content) => {
+                    let frontmatter = frontmatter_read::parse_frontmatter(&content);
+                    removed = frontmatter_read::date_value(&frontmatter, key)
+                        .map(|d| d.format("%Y-%m-%d").to_string());
+                }
                 Err(TransportReadError::Unreachable(_)) => reachable = false,
                 Err(_) => {}
             }
@@ -202,16 +210,6 @@ pub async fn list_archived(
 /// first, then those with no date, each group keeping the order it had.
 pub fn sort_archived(options: &mut [ArchivedOption]) {
     options.sort_by(|a, b| b.removed.cmp(&a.removed));
-}
-
-/// The value of `key` in `note`'s frontmatter, when it is a `YYYY-MM-DD` date.
-fn removed_date(note: &str, key: &str) -> Option<String> {
-    let value = frontmatter_read::parse_frontmatter(note)
-        .get(key)?
-        .as_scalar()?
-        .trim()
-        .to_string();
-    is_iso_date(&value).then_some(value)
 }
 
 /// `<source>/<archive.folder>`, the one archive folder a field's options

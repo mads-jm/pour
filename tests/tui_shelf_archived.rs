@@ -245,7 +245,8 @@ impl Fixture {
     async fn open_form(&mut self) {
         self.app.form_state = self.app.init_form("brew");
         self.app.screen = Screen::Form;
-        pour::tui::fetch_dynamic_options(&mut self.app, "brew", &mut self.cache).await;
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+        pour::tui::fetch_dynamic_options(&mut self.app, "brew", &mut self.cache, today).await;
     }
 
     fn form(&self) -> &pour::app::FormState {
@@ -412,6 +413,24 @@ impl Fixture {
         text
     }
 
+    /// The top and bottom borders of the box whose top border holds
+    /// `title`, corners included.
+    fn box_borders(&self, width: u16, height: u16, title: &str) -> (String, String) {
+        let screen = self.render(width, height);
+        let rows: Vec<Vec<char>> = screen.lines().map(|l| l.chars().collect()).collect();
+        let top = rows
+            .iter()
+            .position(|r| r.iter().collect::<String>().contains(title))
+            .unwrap_or_else(|| panic!("no box titled {title:?}:\n{screen}"));
+        let left = rows[top].iter().position(|&c| c == '┌').unwrap();
+        let right = rows[top].iter().rposition(|&c| c == '┐').unwrap();
+        let bottom = (top + 1..rows.len())
+            .find(|&y| rows[y][left] == '└')
+            .unwrap_or_else(|| panic!("box {title:?} has no bottom:\n{screen}"));
+        let border = |y: usize| rows[y][left..=right].iter().collect::<String>();
+        (border(top), border(bottom))
+    }
+
     /// The dropdown's rows, joined with ` | `.
     fn options_box(&self, width: u16, height: u16) -> String {
         self.box_rows(width, height, " Options ").join(" | ")
@@ -571,13 +590,15 @@ async fn archived_options_follow_the_on_shelf_ones_with_their_dates() {
     f.open_form().await;
     f.show(AMBER).await;
 
+    // The on-shelf rows carry their age hints (step 7a), in the column the
+    // archived dates use.
     let rows = f.box_rows(80, 24, " Options ");
     assert_eq!(
         rows,
         [
-            format!("▸ {AMBER}"),
-            BLUE.to_string(),
-            CEDAR.to_string(),
+            format!("▸ {AMBER} 282d"),
+            format!("{BLUE} 282d"),
+            format!("{CEDAR} 282d"),
             format!("{JUNIPER} 2026-05-12"),
             format!("{HARBOUR} 2026-04-01"),
             format!("{KESTREL} —"),
@@ -651,7 +672,7 @@ async fn an_empty_or_missing_archive_folder_says_there_are_no_archived_options()
     f.type_text("amb");
     f.show(AMBER).await;
     let shown = f.options_box(80, 24);
-    assert_eq!(shown, format!("▸ {AMBER} | {NO_ARCHIVED_MATCH}"));
+    assert_eq!(shown, format!("▸ {AMBER} 282d | {NO_ARCHIVED_MATCH}"));
 }
 
 #[tokio::test]
@@ -1336,11 +1357,27 @@ async fn a_narrow_dropdown_keeps_the_names_and_drops_the_dates_first() {
     f.press(key(KeyCode::Down));
 
     // 40 by 12: the box is 32 columns, and the list scrolls to the highlight.
+    // The `▲` and `▼` hints sit on the box's borders (#63), so both rows keep
+    // all 30 inner columns and both dates fit.
     let rows = f.box_rows(40, 12, " Options ");
-    // The `▲` and `▼` hints sit at the right of the rows.
-    assert!(rows.contains(&format!("▸ {HARBOUR} ▼")), "{rows:?}");
-    assert!(rows.contains(&format!("{JUNIPER} 2026-05-12▲")), "{rows:?}");
-    assert!(!rows.iter().any(|r| r.contains("2026-04-01")), "{rows:?}");
+    assert_eq!(
+        rows,
+        [
+            format!("{JUNIPER} 2026-05-12"),
+            format!("▸ {HARBOUR} 2026-04-01")
+        ]
+    );
+    let (top, bottom) = f.box_borders(40, 12, " Options ");
+    assert!(top.ends_with("▲┐"), "{top}");
+    assert!(bottom.ends_with("▼┘"), "{bottom}");
+
+    // 38 by 12: the box is 30 columns, too narrow for Harbour's name and
+    // date, so its date goes and its name stays whole.
+    let rows = f.box_rows(38, 12, " Options ");
+    assert_eq!(
+        rows,
+        [format!("{JUNIPER} 2026-05-12"), format!("▸ {HARBOUR}")]
+    );
 
     f.press(key(KeyCode::Down));
     let rows = f.box_rows(40, 12, " Options ");

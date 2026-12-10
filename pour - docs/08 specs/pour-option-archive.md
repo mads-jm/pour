@@ -6,7 +6,7 @@ aliases:
   - shelf
   - bag log
 date created: Tuesday, November 10th 2026, 4:29:24 pm
-status: draft — in progress (§12 steps 1 to 6 done)
+status: draft — in progress (§12 steps 1 to 6 and 7a done)
 date modified: Tuesday, November 10th 2026, 6:39:52 pm
 ---
 
@@ -145,7 +145,7 @@ field_type = "text"
 prompt = "Bought from"
 ```
 
-*[Deviation: `order` in this example waits for step 7, as do the field-level `order` key and the `archive.order` rules below. Until then Pour ignores `order` in the table like any unknown key. The keys comment is out of date too. No entry can be `""`, per the `keys` rule below.]*
+*[As built (step 7a): `archive.order` and the field-level `order` key load, with the rules noted below. The keys comment is out of date: no entry can be `""`, per the `keys` rule below.]*
 
 A `dynamic_select` gets archive behavior when its `create_template` names a template that has an `archive` table. No key goes on the field. Every field that shares the template agrees.
 
@@ -173,8 +173,8 @@ Absent, `order` is `"shelf"` on an archive-enabled field and `"listing"` everywh
 - `labels` keys must be `restock` names, `added` or `removed`. Rendered headers must be unique. *[Deviation: headers are compared after the trimming and escaping `rewrite_note` applies, so `"g"` and `"g "` collide. A label that is empty after trimming is rejected.]*
 - `keys` values must be unique and must not collide with a template field name or with `date`/`name`. *[Deviation: every entry must be non-empty and must not start or end with whitespace, so `""` and `"status "` fail load, and "set a key to `""` to stop writing it" is dropped. Steps 7 and 8 read these keys, and optional keys would need a fallback in each. Allowing `""` later can't break a config that loads. Padding is refused because the frontmatter patcher matches a line on its trimmed key, so `"status "` would slip past the exact-string uniqueness check and then write a second `status` key. Step 5a added the rest of that rule: the four key names, and every `restock` field name, can't hold a `:` or a line break or start with `#` or `-`, since the patcher couldn't find any of those again after writing it. The uniqueness and collision rules apply to the four key names: `status`, `count`, `last_added` and `last_removed`. `shelf` and `archived` are values written into the status key, so they are checked only against each other.]*
 - `format = "date"` is valid only on `text` fields. *[As built: template `text` fields only. A module field with `format` fails to load as template-only, because D11 applies the rule at create and restock, both template contexts. A `default` on the field must itself be a valid date, with no surrounding spaces.]*
-- `archive.order` is non-empty if present, with unique entries. Entries should be `format = "date"` fields, `date`, or the `last_added`/`last_removed` keys. Any other key warns, since Pour can only sort on values that parse as dates. *[Deviation: not yet checked. `archive.order` waits for step 7.]*
-- `order` is valid only on `static_select` and `dynamic_select`. `"recent"` works on both. `"shelf"` requires an archive-enabled `create_template`. *[Deviation: not yet checked. The field `order` key waits for step 7.]*
+- `archive.order` is non-empty if present, with unique entries. Entries should be `format = "date"` fields, `date`, or the `last_added`/`last_removed` keys. Any other key warns, since Pour can only sort on values that parse as dates. *[As built (step 7a): the two errors name the template and `archive.order`. The `last_added` and `last_removed` keys are the names `archive.keys` gives them, so with `last_added = "in_on"` the entry `last_added` warns. The warning names the template and the entry, and goes where the `source` mismatch warning goes: the dashboard's startup overlay and the configure screen's status line after a save (`Config::check_paths`). A value counts as a date when it reads `YYYY-MM-DD` after a trailing YAML comment and surrounding quotes are dropped, so `roast_date: 2026-04-02  # first bag` is 2026-04-02. 6b's archived `last_removed` reads through the same rule.]*
+- `order` is valid only on `static_select` and `dynamic_select`. `"recent"` works on both. `"shelf"` requires an archive-enabled `create_template`. *[Deviation (step 7a): until step 7b builds recent order, `order` is valid only on `dynamic_select`, as `"shelf"` or `"listing"`. `"recent"` fails load with a message saying it isn't available yet, and `order` on a `static_select` fails load too. Any other value, and `order` on any other field type, fails load. Each error names the module and the field. Step 7b loosens the refusals, so no config that loads today breaks. Neither key moved `config_version` off `0.5.0`: both are hand-written checks in config validation.]*
 - A field with a `create_template` that has `archive` must also have a `source`. Its source should be the template's folder (a mismatch warns but doesn't fail, since a templated path can route elsewhere). *[Deviation: the `source` requirement needed no new rule, since `create_template` is valid only on `dynamic_select`, which already requires `source`. The mismatch warning names the module, field, `source` and template folder. It shows only in the dashboard's startup overlay, and in the configure screen's status line after a save. `pour <module>` and `pour serve` print nothing new. Pour compares the two after trimming trailing slashes and reading `\` as `/`. It skips a template whose folder holds a `{{token}}` or a strftime `%`, as `check_paths` skips templated paths.]*
 
 ## 6. Operations
@@ -309,9 +309,13 @@ Typing an exact archived name into an `allow_create` select and confirming opens
 
 This reads frontmatter at form open, but only for on-shelf notes. Archived notes are never read for ordering. Over the API that's one `read_note_json` per on-shelf note, issued concurrently. On the filesystem it's one read per note through the [[ADR-007-Frontmatter-Reader]] parser. If any read fails, those options fall back to the end in listing order, and the form still opens. A shelf of 4 to 10 bags makes this a handful of reads. If it ever shows up in form-open latency, cache the parsed keys in `state.json` beside the listing, invalidated by mtime on disk and by the archive/restock operations themselves.
 
+*[As built (step 7a): on-shelf shelf order is built, in `data::fetch_field_options`, which the TUI dropdown and the options endpoint share. The order is worked out once, at form open, and stays for the rest of the form. A `Ctrl+D` archive removes the option and leaves the rest where they were. An option restocked in the open form goes to the end of the on-shelf list with no age hint until the next form open. The age is whole days from that date to today. An option with no usable date shows `—`, the marker archived rows use. A date after today sorts by its value and shows `0d` (or `0d~`), never a negative number. The hint shares the right-hand column with the archived dates, and a row too narrow for the name, a space and the hint drops the hint. Options from the cache or empty tier are never read, show no hint, and keep the cached order, which is the listing order of the last successful listing. The cache entry keeps holding names only, in listing order.]*
+
+*[Deviation (step 7a): the reads run one at a time with `read_file`, not concurrently with `read_note_json`, as 6b's archived-date reads do, so both transports parse with Pour's own reader. Over the API, N on-shelf notes cost 1 + min(N, 500) requests, one after another. At most 500 notes are read, the cap 6b and the priors corpus use; notes past it sort last, undated. When a read finds the API unreachable, the notes after it aren't read, so an Obsidian that went away costs one timeout rather than one per note.]*
+
 **Recent order (`order = "recent"`).** On-shelf options sort by the last time this field picked them, newest first. Options never picked follow in listing order.
 
-**Archived options**, when shown, always sort by `last_removed` descending, whatever `order` says. *[As built (step 6b): archived order is built. Options without a usable date follow in listing order. On-shelf order is still the listing order until step 7.]*
+**Archived options**, when shown, always sort by `last_removed` descending, whatever `order` says. *[As built (step 6b): archived order is built. Options without a usable date follow in listing order. Step 7a added on-shelf order and left this one as it was.]*
 
 Recent picks go in a new `~/.pour/cache/recent_options.json`, keyed `"<module>.<field>"` → `{ "<option>": "<RFC 3339 timestamp>" }`, and are written after a successful save. It's per machine. Captures submitted through `pour serve` record on the server host. Entries for options that no longer exist are pruned on write.
 
@@ -361,7 +365,7 @@ Cost: one listing per folder plus one read per note, capped at 500 like priors. 
 
 The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it must not undo the TUI's work:
 
-- `GET /api/v1/options/:module/:field` already excludes archived notes (non-recursive listing). It applies the same `order` as the TUI, through the same helper. The per-option age hint is v2, since the response is a list of strings today.
+- `GET /api/v1/options/:module/:field` already excludes archived notes (non-recursive listing). It applies the same `order` as the TUI, through the same helper. The per-option age hint is v2, since the response is a list of strings today. *[As built (step 7a): the handler calls `data::fetch_field_options`, so a field in shelf order comes back oldest first, with the same reads the TUI sends. The response shape is unchanged, with no ages. Server autocreate only checks membership, so it lists and sends no ordering reads.]*
 - Submit autocreate checks the archive folder before treating a value as novel. An archived match links `[[<name>]]` and creates nothing. It's recorded as a use once and reported in the response's warnings (`code: "option_archived"`) so the PWA can say so later.
 - The listing and the archived-match check live in one helper, which the TUI, the options handler and the autocreate step all call. The #40 fix goes in the same place.
 
@@ -409,7 +413,9 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 6. Split in two:
    - 6a. ~~`Ctrl+D` and its date prompt, the D7 prompt for a typed archived name, the restock overlay, and a bounded retry on a 404 after restock's move.~~ Done, with the changes noted in §6.2, §6.3, §6.4, §8.1 and §10.
    - 6b. ~~`Ctrl+O` to show archived options, `Enter` on one opening the D7 prompt, and the `last_removed` hint and sort.~~ Done, on `Ctrl+E`, with the changes noted in §6.3, §8.1, §8.2 and §10.
-7. Shelf order (`archive.order`, the age hint, the `order` key), then `order = "recent"` and `recent_options.json`.
+7. Split in two:
+   - 7a. ~~Shelf order (`archive.order`, the age hint, the `order` key with `"shelf"` and `"listing"`), with #63's overflow-hint fix.~~ Done, with the changes noted in §5, §8.2 and §9.
+   - 7b. `order = "recent"` on `static_select` and `dynamic_select`, and `recent_options.json`.
 8. Shelf screen.
 9. Docs: [[field-types]], [[Inline-Note-Creation]], [[The-3-Tier-Data-Fallback]], [[System-Architecture-Overview]], README, and the bean Templater template note in §6.4.
 

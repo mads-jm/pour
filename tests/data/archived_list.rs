@@ -348,3 +348,16 @@ fn sorting_keeps_listing_order_within_a_date_and_among_the_undated() {
     let names: Vec<_> = options.iter().map(|o| o.name.as_str()).collect();
     assert_eq!(names, ["D", "B", "E", "A", "C"]);
 }
+
+#[tokio::test]
+async fn a_last_removed_with_a_trailing_comment_still_counts() {
+    let root = vault(&[(
+        "Beans/archive/Amber Hill.md",
+        note("last_removed: 2026-02-10  # finished early\n"),
+    )]);
+    let config = config();
+    let found = list_archived(&fs(root.path()), &config, field(&config, "bean"))
+        .await
+        .unwrap();
+    assert_eq!(found, [option("Amber Hill", Some("2026-02-10"))]);
+}

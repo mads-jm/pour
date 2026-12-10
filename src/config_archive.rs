@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::config::{Config, FieldConfig, TemplateConfig};
+use crate::config::{Config, FieldConfig, FieldFormat, FieldType, TemplateConfig};
 use crate::output::note_edit::{escape_cell, heading_level};
 
 /// Frontmatter keys every template note already has, which the archive keys
@@ -34,6 +34,7 @@ pub struct ArchiveConfig {
     labels: BTreeMap<String, String>,
     #[serde(default)]
     keys: ArchiveKeys,
+    order: Option<Vec<String>>,
 }
 
 /// `[templates.<n>.archive.keys]`: the frontmatter keys archive writes, and the
@@ -75,6 +76,15 @@ impl ArchiveConfig {
     /// The frontmatter keys and status values, with defaults filled in.
     pub fn keys(&self) -> &ArchiveKeys {
         &self.keys
+    }
+
+    /// The shelf order's date keys, first choice first. Default: the
+    /// `last_added` key, then `date`.
+    pub fn order(&self) -> Vec<&str> {
+        match &self.order {
+            Some(order) => order.iter().map(String::as_str).collect(),
+            None => vec![self.keys.last_added(), "date"],
+        }
     }
 
     /// The log's header row, as `rewrite_note` matches it: `added`, each
@@ -166,6 +176,90 @@ impl Config {
             .as_ref()?
             .get(field.create_template.as_deref()?)?;
         template.archive.is_some().then_some(template)
+    }
+
+    /// The order `field` lists its options in. `"shelf"` on an
+    /// archive-enabled field unless it says `order = "listing"`, and
+    /// `"listing"` on every other field.
+    pub fn field_order(&self, field: &FieldConfig) -> FieldOrder {
+        match field.order.as_deref() {
+            Some("listing") => FieldOrder::Listing,
+            // Load refuses `"shelf"` on a field without an archive table.
+            _ if self.field_archive(field).is_some() => FieldOrder::Shelf,
+            _ => FieldOrder::Listing,
+        }
+    }
+
+    /// Why `field`'s `order` key can't load, or `None` when it can (or
+    /// isn't there). `"recent"` and `order` on a `static_select` are refused
+    /// until recent order exists (spec §12, step 7b).
+    pub(crate) fn field_order_error(&self, module: &str, field: &FieldConfig) -> Option<String> {
+        let order = field.order.as_deref()?;
+        let at = format!("module '{module}', field '{}'", field.name);
+        match field.field_type {
+            FieldType::DynamicSelect => {}
+            FieldType::StaticSelect => {
+                return Some(format!(
+                    "{at}: 'order' on a static_select isn't available yet (it comes with order = \"recent\")"
+                ));
+            }
+            _ => {
+                return Some(format!(
+                    "{at}: 'order' is only valid on dynamic_select fields"
+                ));
+            }
+        }
+        match order {
+            "listing" => None,
+            "shelf" if self.field_archive(field).is_some() => None,
+            "shelf" => Some(format!(
+                "{at}: order = \"shelf\" needs a create_template whose template has an archive table"
+            )),
+            "recent" => Some(format!(
+                "{at}: order = \"recent\" isn't available yet; use \"shelf\" or \"listing\""
+            )),
+            other => Some(format!(
+                "{at}: order '{other}' is not \"shelf\" or \"listing\""
+            )),
+        }
+    }
+
+    /// One warning per `archive.order` entry Pour can't expect a date in:
+    /// anything but `date`, the `last_added` and `last_removed` keys as
+    /// `archive.keys` names them, and the template's `format = "date"`
+    /// fields. Notes would never sort by such a key, unless it happened to
+    /// hold a `YYYY-MM-DD` value. Templates are taken in name order.
+    pub fn archive_order_warnings(&self) -> Vec<String> {
+        let Some(templates) = &self.templates else {
+            return Vec::new();
+        };
+        let mut names: Vec<&String> = templates.keys().collect();
+        names.sort();
+
+        let mut warnings = Vec::new();
+        for name in names {
+            let template = &templates[name];
+            let Some(archive) = &template.archive else {
+                continue;
+            };
+            let keys = archive.keys();
+            for entry in archive.order.iter().flatten() {
+                let is_date_field = template
+                    .fields
+                    .iter()
+                    .any(|f| f.name == *entry && f.format == Some(FieldFormat::Date));
+                let sortable = entry == "date"
+                    || entry == keys.last_added()
+                    || entry == keys.last_removed()
+                    || is_date_field;
+                if !sortable {
+                    warnings.push(format!(
+                        "template '{name}', archive.order: '{entry}' is not 'date', archive.keys.last_added, archive.keys.last_removed or a format = \"date\" field of this template; Pour only sorts by YYYY-MM-DD dates"
+                    ));
+                }
+            }
+        }
+        warnings
     }
 
     /// One warning per archive-enabled field whose `source` isn't the folder
@@ -341,7 +435,32 @@ impl ArchiveConfig {
                 keys.archived()
             ));
         }
+
+        if let Some(order) = &self.order {
+            if order.is_empty() {
+                errors.push(format!(
+                    "{}: must not be empty (leave it out for the default, [\"{}\", \"date\"])",
+                    at("order"),
+                    keys.last_added()
+                ));
+            }
+            for (i, entry) in order.iter().enumerate() {
+                if order[..i].contains(entry) {
+                    errors.push(format!("{}: '{entry}' is listed twice", at("order")));
+                }
+            }
+        }
     }
+}
+
+/// The order a `dynamic_select` lists its options in (option-archive spec
+/// §8.2), from [`Config::field_order`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldOrder {
+    /// On-shelf options oldest first, by the dates `archive.order` names.
+    Shelf,
+    /// The order the source folder lists them in.
+    Listing,
 }
 
 const PADDED: &str = "must not start or end with whitespace";

@@ -157,6 +157,7 @@ fn dynamic_field(name: &str, source: &str, allow_create: bool) -> FieldConfig {
         unit: None,
         goal: None,
         format: None,
+        order: None,
     }
 }
 
@@ -373,6 +374,7 @@ async fn transport_error_does_not_block_and_returns_empty() {
         unit: None,
         goal: None,
         format: None,
+        order: None,
     };
     let module = make_module_with_field(field);
 

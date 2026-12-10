@@ -266,13 +266,18 @@ fn drop_archived(
 /// After a restock that left the note on the shelf: the field takes `name`,
 /// its search text clears, the dropdown and the overlay close, and the name
 /// joins the field's options and the cache entry for `source`. It leaves the
-/// field's archived options, if they're listed.
+/// field's archived options, if they're listed. Shelf order isn't worked out
+/// again, so the name stays at the end of the list, with no age hint until
+/// the next form open.
 fn take_restocked(app: &mut App, cache: &mut Cache, field_name: &str, source: &str, name: &str) {
     if let Some(fs) = app.form_state.as_mut() {
         fs.shelf_prompt = None;
         archived::picked(fs, field_name);
         if let Some(list) = fs.archived.lists.get_mut(field_name) {
             list.retain(|o| o.name != name);
+        }
+        if let Some(hints) = fs.shelf_hints.get_mut(field_name) {
+            hints.remove(name);
         }
         fs.field_values
             .insert(field_name.to_string(), name.to_string());

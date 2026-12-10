@@ -12,9 +12,10 @@ use crate::config_updates::{
     validate_vault_settings,
 };
 use crate::data::cache::Cache;
-use crate::data::fetch_options_with_tier;
+use crate::data::fetch_field_options;
 use crate::output;
 use crate::tui;
+use crate::tui::form::render::select::age_hint;
 use crate::visibility::visible_field_indices;
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 
@@ -97,7 +98,8 @@ pub async fn run_loop(
                     // Screen transition already happened inside handle_event.
                     // Fetch dynamic select options for the newly opened form.
                     if let Some(key) = app.module_keys.get(app.selected_module).cloned() {
-                        fetch_dynamic_options(app, &key, cache).await;
+                        let today = chrono::Local::now().date_naive();
+                        fetch_dynamic_options(app, &key, cache, today).await;
                         fetch_current_values(app, &key).await;
                         // Resolve the read-only priors panel at form-open.
                         resolve_priors(app, &key).await;
@@ -1163,6 +1165,7 @@ fn handle_add_field(app: &mut App) {
         unit: None,
         goal: None,
         format: None,
+        order: None,
     };
 
     match Config::add_field_on_disk(&module_key, &new_field) {
@@ -1483,6 +1486,7 @@ fn handle_save_new_module(app: &mut App) {
             unit: None,
             goal: None,
             format: None,
+            order: None,
         }],
     };
 
@@ -1747,26 +1751,39 @@ pub async fn resolve_priors(app: &mut App, module_key: &str) {
     }
 }
 
-/// Fetch dynamic select options for all dynamic_select fields in a module.
-pub async fn fetch_dynamic_options(app: &mut App, module_key: &str, cache: &mut Cache) {
+/// Fetch dynamic select options for all dynamic_select fields in a module,
+/// each in the order the field shows them (`data::fetch_field_options`). A
+/// field in shelf order also gets each option's age hint as of `today`.
+pub async fn fetch_dynamic_options(
+    app: &mut App,
+    module_key: &str,
+    cache: &mut Cache,
+    today: chrono::NaiveDate,
+) {
     let module = match app.config.modules.get(module_key) {
         Some(m) => m,
         None => return,
     };
 
-    // Collect (field_name, source) pairs for dynamic_select fields
-    let dynamic_fields: Vec<(String, String)> = module
+    // The dynamic_select fields that have a source, with their source.
+    let dynamic_fields: Vec<(FieldConfig, String)> = module
         .fields
         .iter()
         .filter(|f| f.field_type == FieldType::DynamicSelect)
-        .filter_map(|f| f.source.as_ref().map(|s| (f.name.clone(), s.clone())))
+        .filter_map(|f| f.source.clone().map(|s| (f.clone(), s)))
         .collect();
 
-    for (field_name, source) in dynamic_fields {
-        let (options, tier) = fetch_options_with_tier(&app.transport, &source, cache).await;
+    for (field, source) in dynamic_fields {
+        let found = fetch_field_options(&app.transport, &app.config, &field, &source, cache).await;
         if let Some(ref mut fs) = app.form_state {
-            fs.options_tiers.insert(field_name.clone(), tier);
-            fs.field_options.insert(field_name, options);
+            let hints = found
+                .dates
+                .iter()
+                .map(|(name, date)| (name.clone(), age_hint(*date, today)))
+                .collect();
+            fs.options_tiers.insert(field.name.clone(), found.tier);
+            fs.shelf_hints.insert(field.name.clone(), hints);
+            fs.field_options.insert(field.name, found.options);
         }
     }
 }

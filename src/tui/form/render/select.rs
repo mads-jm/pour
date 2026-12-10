@@ -1,5 +1,6 @@
-//! The select dropdown: its options box, the archived options `Ctrl+E` shows
-//! under the on-shelf ones, and the "+ Create" box.
+//! The select dropdown: its options box, the on-shelf options' age hints,
+//! the archived options `Ctrl+E` shows under the on-shelf ones, and the
+//! "+ Create" box.
 
 use ratatui::{
     Frame,
@@ -9,9 +10,11 @@ use ratatui::{
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
 };
 
+use chrono::NaiveDate;
+
 use crate::app::FormState;
 use crate::config::FieldConfig;
-use crate::data::ArchivedOption;
+use crate::data::{ArchivedOption, ShelfDate};
 use crate::tui::form::cells::str_cells;
 use crate::tui::form::shelf::archived;
 
@@ -19,6 +22,22 @@ use crate::tui::form::shelf::archived;
 pub const NO_ARCHIVED: &str = "no archived options";
 /// The same, when there are archived options but the search hides them all.
 pub const NO_ARCHIVED_MATCH: &str = "no archived options match";
+/// The right-hand hint of a row with no usable date, on-shelf or archived.
+pub const NO_DATE: &str = "—";
+
+/// An on-shelf option's age hint as of `today`: the whole days since the
+/// date shelf order sorted it by, then `d`, or `d~` when that date came from
+/// a later `archive.order` key than the first. A date after today shows `0d`.
+/// No date shows [`NO_DATE`].
+pub fn age_hint(date: Option<ShelfDate>, today: NaiveDate) -> String {
+    match date {
+        Some(d) => {
+            let days = (today - d.date).num_days().max(0);
+            format!("{days}d{}", if d.fallback { "~" } else { "" })
+        }
+        None => NO_DATE.to_string(),
+    }
+}
 
 /// Render a scrollable options list for select fields.
 ///
@@ -28,10 +47,13 @@ pub const NO_ARCHIVED_MATCH: &str = "no archived options match";
 /// options matching the search (case-insensitive substring) are shown. An
 /// empty `search` means show all options (the standard closed-list behaviour).
 ///
-/// When the dropdown shows its archived options, they follow the on-shelf
-/// ones, dimmed, each with its `last_removed` date on the right, or `—`. A row
-/// too narrow for both keeps the name and drops the date. With no archived
-/// option to show, one dimmed row says so.
+/// On a field in shelf order, each on-shelf row has its age hint on the
+/// right, dimmed (`FormState::shelf_hints`). When the dropdown shows its
+/// archived options, they follow the on-shelf ones, dimmed, each with its
+/// `last_removed` date or `—` in the same right-hand column. A row too narrow
+/// for its name, a space and its hint keeps the name and drops the hint.
+/// With no archived option to show, one dimmed row says so. The `▲`/`▼`
+/// scroll hints go on the box's top and bottom borders, clear of every row.
 pub(super) fn render_select_options(
     frame: &mut Frame,
     area: Rect,
@@ -102,6 +124,8 @@ pub(super) fn render_select_options(
         height: options_area.height.saturating_sub(2),
     };
 
+    let room = usize::from(inner.width);
+    let hints = form_state.shelf_hints.get(&field.name);
     let mut items: Vec<ListItem> = options
         .iter()
         .map(|opt| {
@@ -123,23 +147,21 @@ pub(super) fn render_select_options(
                     .add_modifier(Modifier::BOLD)
             };
             let marker = if is_selected { "▸ " } else { "  " };
-            ListItem::new(Line::from(name_spans(
-                marker,
-                opt,
-                search,
-                base_style,
-                highlight_style,
-            )))
+            let mut spans = name_spans(marker, opt, search, base_style, highlight_style);
+            if let Some(hint) = hints.and_then(|h| h.get(opt.as_str())) {
+                let used = str_cells(marker) + str_cells(opt);
+                push_hint(
+                    &mut spans,
+                    used,
+                    hint,
+                    Style::default().fg(Color::DarkGray),
+                    room,
+                );
+            }
+            ListItem::new(Line::from(spans))
         })
         .collect();
 
-    // The ▼ overflow hint sits two cells in from the right edge, so a date
-    // stops short of it when the list scrolls.
-    let room = usize::from(inner.width).saturating_sub(if total > usize::from(inner.height) {
-        2
-    } else {
-        0
-    });
     if archived_shown {
         if archived.is_empty() {
             let text = if archived_all.is_empty() {
@@ -181,7 +203,7 @@ pub(super) fn render_select_options(
     let mut list_state = ListState::default().with_offset(scroll);
     frame.render_widget(Clear, options_area);
     frame.render_stateful_widget(list, options_area, &mut list_state);
-    crate::tui::render_overflow_hints(frame, inner, total, scroll);
+    crate::tui::render_border_overflow_hints(frame, inner, total, scroll);
 }
 
 /// The "+ Create" box, for a search that matches no option.
@@ -226,9 +248,9 @@ fn render_create_hint(
 }
 
 /// An archived option's row: dimmed, or cyan when highlighted, with its date
-/// or `—` against the right of `room` cells. When the row is too narrow for
-/// the name, a space and the date, the date is left off and the name keeps
-/// the row.
+/// or [`NO_DATE`] against the right of `room` cells. When the row is too
+/// narrow for the name, a space and the date, the date is left off and the
+/// name keeps the row.
 fn archived_item<'a>(
     option: &'a ArchivedOption,
     is_selected: bool,
@@ -248,14 +270,20 @@ fn archived_item<'a>(
         style,
         style.add_modifier(Modifier::UNDERLINED),
     );
-    let date = option.removed.as_deref().unwrap_or("—");
+    let date = option.removed.as_deref().unwrap_or(NO_DATE);
     let used = str_cells(marker) + str_cells(&option.name);
-    let date_cells = str_cells(date);
-    if used + 1 + date_cells <= room {
-        let pad = " ".repeat(room - used - date_cells);
-        spans.push(Span::styled(format!("{pad}{date}"), style));
-    }
+    push_hint(&mut spans, used, date, style, room);
     ListItem::new(Line::from(spans))
+}
+
+/// Push `hint` onto a row whose text takes `used` cells, right-aligned to
+/// `room`, or nothing when the row has no room for a space and the hint.
+fn push_hint(spans: &mut Vec<Span<'_>>, used: usize, hint: &str, style: Style, room: usize) {
+    let hint_cells = str_cells(hint);
+    if used + 1 + hint_cells <= room {
+        let pad = " ".repeat(room - used - hint_cells);
+        spans.push(Span::styled(format!("{pad}{hint}"), style));
+    }
 }
 
 /// `marker` then `opt`, with the first run matching `search` (ignoring

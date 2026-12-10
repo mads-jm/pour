@@ -108,6 +108,10 @@ pub(super) fn render_fields(
     // Column of the terminal cursor on an active single-line input, set while
     // that row is built.
     let mut cursor_x: Option<usize> = None;
+    // The active single-line input's row before its value: the label spans,
+    // the value text, the prefix width and the value style. Kept so the row
+    // can be rebuilt narrower if it lands under the `▼` hint.
+    let mut active_input: Option<(Vec<Span<'static>>, String, usize, Style)> = None;
 
     // --- Real fields (offset: visible index vi maps to active_field vi+1) ---
     items.extend(visible_indices.iter().enumerate().map(|(vi, &ci)| {
@@ -338,11 +342,14 @@ pub(super) fn render_fields(
                 // cursor is a char index into the value, which leads
                 // `value_display` (a counter appends `   now …` after it).
                 let room = (area.width as usize).saturating_sub(prefix);
-                let cursor = form_state.cursor_position;
-                let skip = single_line_skip(&value_display, cursor, room);
-                let (value_spans, cell) =
-                    clip_line(&value_display, skip, room, cursor, value_style);
+                let (value_spans, cell) = input_spans(
+                    &value_display,
+                    form_state.cursor_position,
+                    room,
+                    value_style,
+                );
                 cursor_x = Some(prefix + cell);
+                active_input = Some((spans.clone(), value_display.clone(), prefix, value_style));
                 spans.extend(value_spans);
             } else {
                 spans.push(Span::styled(value_display, value_style));
@@ -382,6 +389,20 @@ pub(super) fn render_fields(
         + items
             .get(form_state.active_field)
             .map_or(1, ListItem::height);
+    // `render_overflow_hints` puts `▼` on the bottom row's last two cells.
+    // When the input being edited is that row, scroll its value inside two
+    // fewer cells, so the hint never covers the text or the cursor.
+    let visible = usize::from(area.height);
+    if item_count > visible
+        && active_top + 1 == visible
+        && let Some((mut spans, value, prefix, style)) = active_input
+    {
+        let room = (area.width as usize).saturating_sub(prefix + 2);
+        let (value_spans, cell) = input_spans(&value, form_state.cursor_position, room, style);
+        cursor_x = Some(prefix + cell);
+        spans.extend(value_spans);
+        items[form_state.active_field] = ListItem::new(Line::from(spans));
+    }
     let list = List::new(items).block(Block::default().borders(Borders::NONE));
     frame.render_widget(list, area);
     crate::tui::render_overflow_hints(frame, area, item_count, 0);
@@ -613,4 +634,16 @@ fn render_textarea_editor(
     if cx < editor_area.right() as usize - 1 && cy < editor_area.bottom() as usize - 1 {
         frame.set_cursor_position(Position::new(cx as u16, cy as u16));
     }
+}
+
+/// An editable value scrolled sideways to keep the cursor in `room` cells,
+/// and the cell, from the value's left edge, where the cursor sits.
+fn input_spans(
+    value: &str,
+    cursor: usize,
+    room: usize,
+    style: Style,
+) -> (Vec<Span<'static>>, usize) {
+    let skip = single_line_skip(value, cursor, room);
+    clip_line(value, skip, room, cursor, style)
 }

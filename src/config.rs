@@ -6,7 +6,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
 
-pub use crate::config_archive::{ArchiveConfig, ArchiveKeys};
+pub use crate::config_archive::{ArchiveConfig, ArchiveKeys, FieldOrder};
 
 /// Top-level configuration, deserialized from `config.toml`.
 #[derive(Debug, Clone, Deserialize)]
@@ -453,6 +453,12 @@ pub struct FieldConfig {
     /// it (there is no `deny_unknown_fields`).
     #[serde(default)]
     pub format: Option<FieldFormat>,
+    /// The order a `dynamic_select` lists its options in: `"shelf"` or
+    /// `"listing"`. Absent, it is `"shelf"` on an archive-enabled field and
+    /// `"listing"` elsewhere ([`Config::field_order`]). Kept as text so load
+    /// can name the field and say why a value is refused.
+    #[serde(default)]
+    pub order: Option<String>,
 }
 
 impl FieldConfig {
@@ -1950,6 +1956,8 @@ impl Config {
     /// - For `dynamic_select` fields with a `source`: the source directory must exist.
     /// - For archive-enabled fields: `source` must be the template's folder
     ///   ([`Config::archive_source_warnings`], which reads no files).
+    /// - For archive tables: every `archive.order` entry must be a key Pour
+    ///   expects a date in ([`Config::archive_order_warnings`]).
     ///
     /// Paths containing `{{` (template variables) are skipped entirely — they
     /// cannot be resolved at config-load time.
@@ -2004,6 +2012,7 @@ impl Config {
         }
 
         warnings.extend(self.archive_source_warnings());
+        warnings.extend(self.archive_order_warnings());
         warnings
     }
 
@@ -3109,6 +3118,8 @@ impl Config {
                         field.name
                     ));
                 }
+
+                errors.extend(self.field_order_error(name, field));
 
                 // `unit` and `goal` are counter vocabulary. On any other type
                 // they would be silently inert.

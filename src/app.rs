@@ -119,6 +119,11 @@ pub struct FormState {
     /// Which tier of the fallback each `dynamic_select`'s options came from,
     /// keyed by field name. `Ctrl+D` archives only from a vault listing.
     pub options_tiers: HashMap<String, crate::data::OptionsTier>,
+    /// Each on-shelf option's age hint (`60d`, `154d~`, `—`), keyed by field
+    /// name, then option name, worked out at form open for a field in shelf
+    /// order. An option with no entry, such as one restocked in this form,
+    /// shows none.
+    pub shelf_hints: HashMap<String, HashMap<String, String>>,
     /// Index of the currently active (focused) field within the **visible** field set.
     /// Ranges from 0..visible_count (inclusive); `visible_count` means the submit button.
     pub active_field: usize,
@@ -628,6 +633,7 @@ impl App {
             current_values: HashMap::new(),
             field_options,
             options_tiers: HashMap::new(),
+            shelf_hints: HashMap::new(),
             active_field: start_field,
             active_config_idx: initial_config_idx,
             validation_errors: Vec::new(),
