@@ -6,7 +6,8 @@
 /// tier that served the result so the PWA can show "live" vs "cached" badges.
 /// An empty source folder is a `transport` answer with no options. A field
 /// in shelf order gets its notes read to sort them; the age hints the TUI
-/// draws aren't sent.
+/// draws aren't sent. A field in recent order sorts by this host's
+/// `recent_options.json`, as the TUI on this host does.
 ///
 /// Cache strategy: per-request load+save rather than a global Mutex. This
 /// works correctly for low-traffic LAN use but races on concurrent requests
@@ -91,6 +92,7 @@ pub async fn handler(
     let found = crate::data::fetch_field_options(
         &state.transport,
         &state.config,
+        &module_key,
         field,
         source_path,
         &mut cache,

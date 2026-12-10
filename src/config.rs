@@ -453,7 +453,7 @@ pub struct FieldConfig {
     /// it (there is no `deny_unknown_fields`).
     #[serde(default)]
     pub format: Option<FieldFormat>,
-    /// The order a `dynamic_select` lists its options in: `"shelf"` or
+    /// The order a select lists its options in: `"shelf"`, `"recent"` or
     /// `"listing"`. Absent, it is `"shelf"` on an archive-enabled field and
     /// `"listing"` elsewhere ([`Config::field_order`]). Kept as text so load
     /// can name the field and say why a value is refused.

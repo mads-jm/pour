@@ -203,7 +203,7 @@ async fn fetch(
 ) -> FieldOptions {
     let field = field(config, name);
     let source = field.source.clone().unwrap();
-    fetch_field_options(transport, config, field, &source, cache).await
+    fetch_field_options(transport, config, "brew", field, &source, cache).await
 }
 
 #[tokio::test]

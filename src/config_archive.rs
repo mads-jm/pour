@@ -178,12 +178,13 @@ impl Config {
         template.archive.is_some().then_some(template)
     }
 
-    /// The order `field` lists its options in. `"shelf"` on an
-    /// archive-enabled field unless it says `order = "listing"`, and
-    /// `"listing"` on every other field.
+    /// The order `field` lists its options in. `"recent"` where it says so,
+    /// `"shelf"` on an archive-enabled field unless it says `"listing"` or
+    /// `"recent"`, and `"listing"` on every other field.
     pub fn field_order(&self, field: &FieldConfig) -> FieldOrder {
         match field.order.as_deref() {
             Some("listing") => FieldOrder::Listing,
+            Some("recent") => FieldOrder::Recent,
             // Load refuses `"shelf"` on a field without an archive table.
             _ if self.field_archive(field).is_some() => FieldOrder::Shelf,
             _ => FieldOrder::Listing,
@@ -191,35 +192,28 @@ impl Config {
     }
 
     /// Why `field`'s `order` key can't load, or `None` when it can (or
-    /// isn't there). `"recent"` and `order` on a `static_select` are refused
-    /// until recent order exists (spec §12, step 7b).
+    /// isn't there). `"listing"` and `"recent"` load on both select types,
+    /// `"shelf"` only on a field whose `create_template` has an archive
+    /// table, which a `static_select` never has.
     pub(crate) fn field_order_error(&self, module: &str, field: &FieldConfig) -> Option<String> {
         let order = field.order.as_deref()?;
         let at = format!("module '{module}', field '{}'", field.name);
-        match field.field_type {
-            FieldType::DynamicSelect => {}
-            FieldType::StaticSelect => {
-                return Some(format!(
-                    "{at}: 'order' on a static_select isn't available yet (it comes with order = \"recent\")"
-                ));
-            }
-            _ => {
-                return Some(format!(
-                    "{at}: 'order' is only valid on dynamic_select fields"
-                ));
-            }
+        if !matches!(
+            field.field_type,
+            FieldType::DynamicSelect | FieldType::StaticSelect
+        ) {
+            return Some(format!(
+                "{at}: 'order' is only valid on static_select and dynamic_select fields"
+            ));
         }
         match order {
-            "listing" => None,
+            "listing" | "recent" => None,
             "shelf" if self.field_archive(field).is_some() => None,
             "shelf" => Some(format!(
                 "{at}: order = \"shelf\" needs a create_template whose template has an archive table"
             )),
-            "recent" => Some(format!(
-                "{at}: order = \"recent\" isn't available yet; use \"shelf\" or \"listing\""
-            )),
             other => Some(format!(
-                "{at}: order '{other}' is not \"shelf\" or \"listing\""
+                "{at}: order '{other}' is not \"shelf\", \"recent\" or \"listing\""
             )),
         }
     }
@@ -453,14 +447,18 @@ impl ArchiveConfig {
     }
 }
 
-/// The order a `dynamic_select` lists its options in (option-archive spec
-/// §8.2), from [`Config::field_order`].
+/// The order a select lists its options in (option-archive spec §8.2),
+/// from [`Config::field_order`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldOrder {
     /// On-shelf options oldest first, by the dates `archive.order` names.
     Shelf,
-    /// The order the source folder lists them in.
+    /// The order the source folder lists them in, or for a `static_select`
+    /// the order of its `options` in config.
     Listing,
+    /// The options this field last picked first, newest first, by
+    /// `recent_options.json` ([`crate::data::recent_options`]).
+    Recent,
 }
 
 const PADDED: &str = "must not start or end with whitespace";

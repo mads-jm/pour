@@ -2,6 +2,7 @@ pub mod configure;
 pub mod dashboard;
 pub mod form;
 pub(crate) mod loop_; // main TUI event loop — re-export the two binary entry points below
+pub mod recent;
 mod shelf;
 pub mod summary;
 
