@@ -69,7 +69,10 @@ pub(in crate::tui::form) fn handle_composite_key(
         }
 
         KeyCode::Delete => {
-            let rows = form_state.composite_values.entry(field_name).or_default();
+            let rows = form_state
+                .composite_values
+                .entry(field_name.clone())
+                .or_default();
             if !rows.is_empty() {
                 let idx = row.min(rows.len() - 1);
                 rows.remove(idx);
@@ -78,7 +81,8 @@ pub(in crate::tui::form) fn handle_composite_key(
                 } else {
                     form_state.composite_row = row.min(rows.len() - 1);
                 }
-                form_state.cursor_position = 0;
+                form_state.cursor_position =
+                    composite_landing_cursor(form_state, &field_name, sub_fields);
             }
         }
 
@@ -410,6 +414,21 @@ pub(super) fn composite_cell_len(form_state: &FormState, field_name: &str) -> us
         .and_then(|row| row.get(form_state.composite_col))
         .map(|v| v.chars().count())
         .unwrap_or(0)
+}
+
+/// Cursor for a cell the editor lands on without a key that places it:
+/// the cell's char count, so typing appends (#64), or 0 on a `static_select`
+/// column. Backspace doesn't check the column type, and at 0 it can't cut a
+/// char off the selected option.
+pub(super) fn composite_landing_cursor(
+    form_state: &FormState,
+    field_name: &str,
+    sub_fields: &[SubFieldConfig],
+) -> usize {
+    match sub_fields.get(form_state.composite_col) {
+        Some(sub) if sub.field_type == SubFieldType::StaticSelect => 0,
+        _ => composite_cell_len(form_state, field_name),
+    }
 }
 
 pub(super) fn insert_composite_char_in(
