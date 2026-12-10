@@ -1,6 +1,7 @@
-//! The TUI and archived options before step 6: a typed name that is in the
-//! field's archive folder is a use once on every path that could otherwise
-//! create a note (option-archive spec §6.3, §6.4).
+//! The TUI and archived options: a typed name that is in the field's archive
+//! folder opens the D7 prompt from the dropdown, and is a use once at submit
+//! (option-archive spec §3 D7, §6.3, §6.4). The prompt's keys are tested in
+//! `tests/tui_shelf.rs`.
 //!
 //! Over the filesystem, or the stand-in Obsidian where a test needs to see
 //! requests or provoke a 500. Names are invented.
@@ -22,6 +23,7 @@ use pour::data::history::History;
 use pour::data::presets::Presets;
 use pour::transport::Transport;
 use pour::transport::fs::FsWriter;
+use pour::tui::form::shelf::ShelfPrompt;
 use pour::tui::form::{FormAction, handle_key};
 
 use common::StateHome;
@@ -207,7 +209,7 @@ impl Fixture {
 // ── The sub-form path ────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn enter_on_an_archived_name_links_it_and_opens_no_sub_form() {
+async fn enter_on_an_archived_name_opens_the_d7_prompt_and_no_sub_form() {
     let _home = StateHome::new().await;
     let mut f = Fixture::fs(&[SHELF, ARCHIVED]);
     f.open_form().await;
@@ -227,18 +229,23 @@ async fn enter_on_an_archived_name_links_it_and_opens_no_sub_form() {
 
     pour::tui::handle_check_archived(&mut f.app, "bean", TYPED, true).await;
     assert_eq!(
-        f.value("bean"),
-        Some(LISTED),
+        d7(&f),
+        Some((LISTED, true)),
         "the name as the folder lists it"
     );
     assert!(!f.sub_form_open());
-    assert_eq!(f.search("bean"), None);
-    assert_eq!(f.status(), Some(use_once_message(LISTED).as_str()));
-    assert_eq!(
-        f.status(),
-        Some("'Harbour - El Faro' is archived; linked without restocking")
-    );
+    assert_eq!(f.value("bean"), Some(""), "nothing is linked yet");
+    assert_eq!(f.search("bean"), Some(TYPED), "the typed text stays");
+    assert_eq!(f.status(), None);
     assert_eq!(snapshot(f.vault.path()), before);
+}
+
+/// The open D7 prompt's name and whether the restock overlay fits.
+fn d7(f: &Fixture) -> Option<(&str, bool)> {
+    match f.app.form_state.as_ref()?.shelf_prompt.as_ref()? {
+        ShelfPrompt::Archived(p) => Some((p.name.as_str(), p.fits)),
+        _ => None,
+    }
 }
 
 #[tokio::test]
@@ -263,7 +270,7 @@ async fn enter_on_a_name_that_is_not_archived_opens_the_sub_form() {
 // ── The small-terminal fallback ──────────────────────────────────────────────
 
 #[tokio::test]
-async fn the_small_terminal_fallback_links_an_archived_name() {
+async fn the_small_terminal_fallback_opens_the_d7_prompt_too() {
     let _home = StateHome::new().await;
     let mut f = Fixture::fs(&[SHELF, ARCHIVED]);
     f.open_form().await;
@@ -271,15 +278,18 @@ async fn the_small_terminal_fallback_links_an_archived_name() {
 
     // `sub_form: false` is what Enter sends when the terminal is too small.
     pour::tui::handle_check_archived(&mut f.app, "bean", TYPED, false).await;
-    assert_eq!(f.value("bean"), Some(LISTED));
+    assert_eq!(d7(&f), Some((LISTED, false)));
     assert!(!f.sub_form_open());
-    assert_eq!(f.status(), Some(use_once_message(LISTED).as_str()));
+    assert_eq!(f.value("bean"), Some(""));
+    assert_eq!(f.status(), None);
     assert_eq!(snapshot(f.vault.path()), before);
 
     // With no match it takes the typed text, as before.
+    f.app.form_state.as_mut().unwrap().shelf_prompt = None;
     pour::tui::handle_check_archived(&mut f.app, "bean", "Dusk Washed", false).await;
     assert_eq!(f.value("bean"), Some("Dusk Washed"));
     assert!(!f.sub_form_open());
+    assert_eq!(d7(&f), None);
 }
 
 // ── Submit ───────────────────────────────────────────────────────────────────

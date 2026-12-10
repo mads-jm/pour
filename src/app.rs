@@ -116,6 +116,9 @@ pub struct FormState {
     pub current_values: HashMap<String, String>,
     /// Available options for select fields, keyed by field name.
     pub field_options: HashMap<String, Vec<String>>,
+    /// Which tier of the fallback each `dynamic_select`'s options came from,
+    /// keyed by field name. `Ctrl+D` archives only from a vault listing.
+    pub options_tiers: HashMap<String, crate::data::OptionsTier>,
     /// Index of the currently active (focused) field within the **visible** field set.
     /// Ranges from 0..visible_count (inclusive); `visible_count` means the submit button.
     pub active_field: usize,
@@ -164,6 +167,8 @@ pub struct FormState {
     pub search_buffers: HashMap<String, String>,
     /// Active sub-form overlay for template-driven inline note creation.
     pub sub_form: Option<SubFormState>,
+    /// The open archive date prompt, D7 prompt or restock overlay, if any.
+    pub shelf_prompt: Option<crate::tui::form::shelf::ShelfPrompt>,
     /// Ordered list of preset names for the current module.
     pub preset_names: Vec<String>,
     /// Parallel to `preset_names`: optional description per preset.
@@ -619,6 +624,7 @@ impl App {
             field_values,
             current_values: HashMap::new(),
             field_options,
+            options_tiers: HashMap::new(),
             active_field: start_field,
             active_config_idx: initial_config_idx,
             validation_errors: Vec::new(),
@@ -636,6 +642,7 @@ impl App {
             composite_col: 0,
             search_buffers: HashMap::new(),
             sub_form: None,
+            shelf_prompt: None,
             preset_names,
             preset_descriptions,
             selected_preset_name: None,

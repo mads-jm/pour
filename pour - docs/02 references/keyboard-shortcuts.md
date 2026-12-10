@@ -129,7 +129,44 @@ Other characters are ignored on a toggle.
 | `Esc` | Close dropdown |
 | Printable characters | Filter options and open the dropdown (`static_select` or `dynamic_select` with `allow_create = true`) |
 | `Backspace` | Trim search buffer (`allow_create = true`) |
-| `Enter` (with search text) | Pick the highlighted match. With no match, use the typed text as a new value: `static_select` appends it to the field's `options` in `config.toml`, and a field with `create_template` opens the sub-form overlay instead (`allow_create = true`) |
+| `Enter` (with search text) | Pick the highlighted match. With no match, use the typed text as a new value: `static_select` appends it to the field's `options` in `config.toml`, and a field with `create_template` opens the sub-form overlay instead (`allow_create = true`). On a field whose template has an archive table, a name in the archive folder opens the archived-option prompt instead |
+| `Ctrl+D` | Archive the highlighted option: opens the archive date prompt. Only while the dropdown is open, on a `dynamic_select` whose `create_template` has an archive table (footer hint: `^D archive`). On other fields and the preset row it does nothing and types no `d`. When the options came from the cache, the status line says the vault is unavailable |
+
+### Archive Date Prompt
+
+Opens on `Ctrl+D`. It names the option and holds today's date as `YYYY-MM-DD`, under the log's `removed` header. It takes every key while open, so it is drawn at any terminal size: in a terminal too small for the whole box, the box shrinks to fit and keeps its key hints, and a long refusal is cut short first. The archived-option prompt below works the same way.
+
+| Key | Action |
+|-----|--------|
+| Printable characters | Type into the date |
+| `Backspace` | Delete character before cursor |
+| `Left` / `Right`, `Home` / `End` | Move cursor |
+| `Enter` | Archive the option with this date. A date the log refuses keeps the prompt open with the reason |
+| `Esc` | Cancel; nothing is written |
+
+### Archived-option Prompt
+
+Opens when `Enter` confirms a typed name that is in the field's archive folder. It takes every key while open.
+
+| Key | Action |
+|-----|--------|
+| `r` | Restock: open the restock overlay. In a terminal smaller than 30 by 10 the prompt says so and nothing opens |
+| `o` | Use once: link the archived note in this capture. Nothing in the vault changes |
+| `Esc` | Cancel; the field and the typed text are as they were |
+
+### Restock Overlay
+
+Opens on `r` in the archived-option prompt. The first row is `added`, holding today, then one row per restock field, under its template prompt. Rows take input as they do in the sub-form overlay, except that a `Ctrl` letter types nothing. `Ctrl` with `Alt` still types, since Windows reports AltGr characters such as `@` that way. A new value typed into an `allow_create` `static_select` row joins that template field's `options` in `config.toml` once the restock writes its row, as it does after the sub-form's create.
+
+| Key | Action |
+|-----|--------|
+| `Down` / `Tab` | Next row (wraps) |
+| `Up` / `Shift+Tab` | Previous row (wraps) |
+| Printable characters | Type into the row (`number` accepts only digits, `.` and `-`) |
+| `Backspace` | Delete character before cursor |
+| `Left` / `Right` | Move cursor; on a `static_select` row, cycle options |
+| `Enter` | Advance to next row; on `[ restock ]`, restock the option and link it. A refused date or value keeps the overlay open with the reason |
+| `Esc` | Cancel; nothing is written |
 
 ### Sub-form Overlay (create_template)
 

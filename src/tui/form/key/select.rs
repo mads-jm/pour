@@ -139,8 +139,7 @@ fn opens_sub_form(app: &App, module_key: &str, field_name: &str) -> bool {
         .and_then(|m| m.fields.iter().find(|f| f.name == field_name))
         .and_then(|f| f.create_template.as_deref())
         .and_then(|name| app.config.templates.as_ref()?.get(name));
-    let term_size = crossterm::terminal::size().unwrap_or((80, 24));
-    template.is_some() && term_size.1 >= 10 && term_size.0 >= 30
+    template.is_some() && crate::tui::form::overlays::sub_form::terminal_fits()
 }
 
 /// Take `search` as a novel value: open the sub-form when `sub_form` is set,

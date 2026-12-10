@@ -309,10 +309,10 @@ The new entry is appended to the in-memory cache so the next dropdown opens with
 
 A bare stub never replaces a note, over the API or the filesystem. The options list can be stale: the TUI checks the options it loaded when the form opened, and `pour serve` can answer from the cache. So Pour checks the vault for `{source}/{sanitized_value}.md` right before it writes. If a note is already there, no stub is written and the failure is reported like any other: the capture still saves, the TUI summary lists no auto-created note, and `pour: auto-create failed for '<path>': a note already exists at <path>` prints to stderr after the TUI exits. On `pour serve` the 201 carries an `autocreate_failed` warning with that message, and the PWA shows "Saved, but note creation for '<field>' failed".
 
-__Archived names.__ When the field's `create_template` has an [[#Archive Table|archive table]], a value missing from the listing is checked against the archive folder before Pour creates anything. The folder is `{source}/{archive.folder}/`, read through the active transport, and the match follows the same rule as the listing: case and surrounding spaces don't count, and the sanitized filename counts too. A match is linked as a use once. Nothing is created, nothing in the vault changes, and no bag is added:
+__Archived names.__ When the field's `create_template` has an [[#Archive Table|archive table]], a value missing from the listing is checked against the archive folder before Pour creates anything. The folder is `{source}/{archive.folder}/`, read through the active transport, and the match follows the same rule as the listing: case and surrounding spaces don't count, and the sanitized filename counts too. Nothing is created for a match:
 
-- In the TUI, pressing `Enter` on the typed value fills the field with the archived note's name as the folder lists it, and the status line reads `'<name>' is archived; linked without restocking`. No sub-form opens. The same holds in a terminal too small for the sub-form. A value that reaches submit without the dropdown, from a preset for instance, is checked there, and the summary says the same thing.
-- On `pour serve`, the capture saves with the value as submitted, `auto_created` has no entry for the field, and the 201 carries a warning with code `option_archived` and the field's name. This is decided before `auto_create_inputs` are required, so a submit without them still links. Inputs that are sent are still validated.
+- In the TUI, pressing `Enter` on the typed value opens a prompt instead of the sub-form, in a terminal of any size: `r` restock, `o` use once, `Esc` cancel. `o` fills the field with the archived note's name as the folder lists it and changes nothing in the vault. `r` opens the restock form and moves the note back to the shelf (see [[#Archive Table]]). `Esc` leaves the field and the typed text as they were. A value that reaches submit without the dropdown, from a preset for instance, is checked there and linked as a use once without asking, and the summary reads `'<name>' is archived; linked without restocking`.
+- On `pour serve`, a match is linked as a use once. The capture saves with the value as submitted, `auto_created` has no entry for the field, and the 201 carries a warning with code `option_archived` and the field's name. This is decided before `auto_create_inputs` are required, so a submit without them still links. Inputs that are sent are still validated.
 
 A missing archive folder, or a 404 over the API, means nothing is archived. Any other failure to read it, such as a network error, a 5xx or a permission error, means Pour can't rule out a duplicate, so it creates nothing. In the TUI the error shows on the status line and the typed text stays in the field's search, or at submit the summary shows it and the capture still saves. On `pour serve` the capture saves with an `autocreate_failed` warning. The archive folder is never read when a form opens, only when a value would otherwise be novel, and a field without an archive table sends no extra request.
 
@@ -345,7 +345,7 @@ When `create_template` references a `[templates.<name>]` section, novel values t
 5. If `post_create_command` is set and the API is connected, the Obsidian command fires (e.g. Templater processes the new file to add body content).
 6. The parent form field is populated with the new value.
 
-`Esc` cancels the sub-form without creating anything. If the terminal is too small for the overlay (< 10 rows or < 30 cols), Pour falls back to bare stub creation.
+`Esc` cancels the sub-form without creating anything. If the terminal is too small for the overlay (< 10 rows or < 30 cols), Pour falls back to bare stub creation. If the terminal shrinks below that while the overlay is open, the overlay shrinks with it rather than disappearing: the rows scroll to keep the active one on screen, and the key hints shorten to `Esc cancel  Enter submit`.
 
 #### Combined Example (Template + Command Hook)
 
@@ -530,7 +530,7 @@ The PWA sub-form overlay (shipped in Phase 2, closed 2026-04-27) renders templat
 
 ### Template Fields and `allow_create`
 
-Template fields (`[[templates.<name>.fields]]`) support `allow_create = true` on `static_select` fields only. When set, typing a novel value in the sub-form is accepted; after the templated note is written successfully, the new value is appended to the template field's `options` array in `config.toml` so it appears next session. Without `allow_create`, the sub-form static_select remains locked to the configured cycle of options.
+Template fields (`[[templates.<name>.fields]]`) support `allow_create = true` on `static_select` fields only. When set, typing a novel value in the sub-form is accepted; after the templated note is written successfully, the new value is appended to the template field's `options` array in `config.toml` so it appears next session. The restock overlay (see [[#Archive Table]]) does the same once a restock writes its new row. A restock that is refused, that moves the note without writing the row, or that can't tell whether the row was written, adds nothing. Without `allow_create`, the sub-form static_select remains locked to the configured cycle of options.
 
 ### Sub-field Types
 
@@ -797,7 +797,15 @@ Templates define the note structure created when a `dynamic_select` field with `
 
 `[templates.<name>.archive]` sets up option archiving for every `dynamic_select` whose `create_template` names this template. Nothing goes on the field itself. See [[pour-option-archive]].
 
-What the table changes today is autocreate. A note created through the template starts with its log and summary keys (see [[#Template-Driven Creation]]), and a typed value that names a note in the archive folder is linked instead of created (see [[#Auto-create Behavior]]). The archive and restock operations exist (`src/shelf/`), but nothing you can run calls them until the dropdown keys land. A config that uses the table should declare `config_version = "0.5.0"`, so an older Pour refuses it instead of ignoring the table.
+A note created through the template starts with its log and summary keys (see [[#Template-Driven Creation]]), and a typed value that names a note in the archive folder is never created again (see [[#Auto-create Behavior]]).
+
+In the TUI, the field's dropdown archives and restocks (see [[keyboard-shortcuts#Select Fields]]):
+
+- **Archive.** `Ctrl+D` on the highlighted option opens a date prompt holding today. `Enter` closes the open log row on that date, sets the status, count and `last_removed` keys, and moves the note into the archive folder. The option leaves the dropdown and the cached listing. A date in the future, not written `YYYY-MM-DD`, or before the open row's `added` keeps the prompt open with the reason. When the dropdown's options came from the cache rather than the vault, `Ctrl+D` says the vault is unavailable and does nothing.
+- **Restock.** Typing an archived name and pressing `Enter`, then `r`, opens a form with `added`, holding today, and each `restock` field under its template prompt, holding the note's current value. A `format = "date"` field starts empty. Confirming moves the note back to the shelf, appends a row, sets each restock field's key, and links the name in the capture. A cleared field writes its key empty and its cell blank.
+- **When part of it fails.** If Obsidian doesn't confirm the rewrite, or the move fails after the rewrite, the note stays on the shelf and stays in the dropdown, and the status line says it may be, or is, marked archived. If a restock's move works and its rewrite doesn't, the note is back on the shelf without a new row, the name is linked anyway, and the status line says so. Over the API, a 404 right after restock's move is retried for up to 400 ms while Obsidian catches up.
+
+A config that uses the table should declare `config_version = "0.5.0"`, so an older Pour refuses it instead of ignoring the table.
 
 Archive and restock write the frontmatter keys below and each `restock` field as a top-level key, so all of those names have to be keys Pour can write and then find again. See the `archive.keys` and `archive.restock` rules under Validation Rules.
 

@@ -482,3 +482,128 @@ async fn on_the_shelf_a_failed_rewrite_changes_nothing() {
     );
     assert_eq!(after, files(&[(SHELF, LOGGED)]));
 }
+
+// ─── The retry after the move ────────────────────────────────────────────────
+
+/// Restock [`closed`] from the archive over the API, with `get` answering
+/// each GET of the note's shelf path, given the vault root and how many such
+/// GETs came after the move before this one. Returns the result, the vault,
+/// the number of GETs of the shelf path after the move, and how long the
+/// `restock` call took.
+async fn restock_when_moved_note_get(
+    get: impl Fn(usize) -> Option<Reply> + Send + 'static,
+) -> (Result<(), RestockError>, Files, usize, std::time::Duration) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let template = template();
+    let bag = new_bag();
+    let after_move = Arc::new(AtomicUsize::new(0));
+    let counted = after_move.clone();
+    let ((result, elapsed), after, _) = on_api(
+        &files(&[(ARCHIVED, &closed())]),
+        |root| {
+            let moved = root.join(SHELF);
+            move |request: &Request| {
+                let path = crate::obsidian::percent_decode(&request.path);
+                // Before the move the shelf path is empty and 404s anyway.
+                if request.method != "GET" || path != format!("/vault/{SHELF}") || !moved.exists() {
+                    return None;
+                }
+                get(counted.fetch_add(1, Ordering::SeqCst))
+            }
+        },
+        // The clock starts once the stand-in is up, so it times the restock
+        // alone.
+        async |t| {
+            let started = std::time::Instant::now();
+            let result = restock(t, &template, DIR, NAME, "2026-12-01", &bag, today()).await;
+            (result, started.elapsed())
+        },
+    )
+    .await;
+    (result, after, after_move.load(Ordering::SeqCst), elapsed)
+}
+
+#[tokio::test]
+async fn over_the_api_a_404_right_after_the_move_is_retried() {
+    // Obsidian hasn't seen the rename yet, then has.
+    let (result, after, gets, _) =
+        restock_when_moved_note_get(|n| (n == 0).then_some(Reply::Status(404))).await;
+    assert!(result.is_ok(), "got {result:?}");
+    assert_eq!(gets, 2, "one 404, then the GET that read it");
+    assert!(
+        after[SHELF].contains(&format!("{NEW_ROW}\n")),
+        "{}",
+        after[SHELF]
+    );
+    assert!(after[SHELF].contains("bags: 3\n"), "{}", after[SHELF]);
+}
+
+#[tokio::test]
+async fn over_the_api_a_note_that_stays_404_gives_no_row_after_five_attempts() {
+    let (result, after, gets, elapsed) =
+        restock_when_moved_note_get(|_| Some(Reply::Status(404))).await;
+    assert!(
+        matches!(&result, Err(RestockError::NoRow { note, error: RewriteError::NotFound(_) }) if note == SHELF),
+        "got {result:?}"
+    );
+    assert_eq!(gets, 5, "the first attempt and four retries");
+    assert!(elapsed < std::time::Duration::from_secs(1), "{elapsed:?}");
+    assert_eq!(
+        after,
+        files(&[(SHELF, &closed()), ("Beans/archive", "<folder>")])
+    );
+}
+
+#[tokio::test]
+async fn over_the_api_no_other_error_after_the_move_is_retried() {
+    let (result, _, gets, _) = restock_when_moved_note_get(|_| Some(Reply::Status(500))).await;
+    assert!(
+        matches!(
+            &result,
+            Err(RestockError::NoRow {
+                error: RewriteError::Other(_),
+                ..
+            })
+        ),
+        "got {result:?}"
+    );
+    assert_eq!(gets, 1);
+}
+
+#[tokio::test]
+async fn on_the_shelf_a_404_is_not_retried() {
+    // No move came first, so a 404 means the note is gone.
+    let template = template();
+    let bag = new_bag();
+    let (result, _, requests) = on_api(
+        &files(&[(SHELF, LOGGED)]),
+        |_| {
+            let reads = std::sync::atomic::AtomicUsize::new(0);
+            // `find` reads the note once, then the rewrite's GET 404s.
+            move |request: &Request| {
+                let path = crate::obsidian::percent_decode(&request.path);
+                if request.method == "GET" && path == format!("/vault/{SHELF}") {
+                    let n = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    return (n > 0).then_some(Reply::Status(404));
+                }
+                None
+            }
+        },
+        async |t| restock(t, &template, DIR, NAME, "2026-12-01", &bag, today()).await,
+    )
+    .await;
+    assert!(
+        matches!(&result, Err(RestockError::Refused(r)) if matches!(r.reason, Refusal::Rewrite(RewriteError::NotFound(_)))),
+        "got {result:?}"
+    );
+    let shelf_gets = requests
+        .iter()
+        .filter(|r| {
+            r.method == "GET"
+                && crate::obsidian::percent_decode(&r.path) == format!("/vault/{SHELF}")
+        })
+        .count();
+    assert_eq!(shelf_gets, 2);
+}

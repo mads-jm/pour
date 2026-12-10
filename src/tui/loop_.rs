@@ -12,7 +12,7 @@ use crate::config_updates::{
     validate_vault_settings,
 };
 use crate::data::cache::Cache;
-use crate::data::fetch_options;
+use crate::data::fetch_options_with_tier;
 use crate::output;
 use crate::tui;
 use crate::visibility::visible_field_indices;
@@ -323,6 +323,10 @@ pub async fn run_loop(
                     sub_form,
                 } => {
                     handle_check_archived(app, &field_name, &value, sub_form).await;
+                }
+
+                tui::Action::Shelf(action) => {
+                    tui::handle_shelf_action(app, cache, action).await;
                 }
 
                 tui::Action::CreateFromTemplate {
@@ -753,9 +757,10 @@ pub async fn handle_submit(app: &mut App, cache: &mut Cache) {
 /// into an archive-enabled select, which the dropdown would otherwise treat as
 /// novel.
 ///
-/// - A match is a use once (option-archive spec §6.3): the field takes the
-///   archived note's name as the folder lists it, nothing is created, and a
-///   status message says it was linked without restocking.
+/// - A match opens the D7 prompt (option-archive spec §3 D7, §8.1) for the
+///   archived note's name as the folder lists it, and changes nothing else.
+///   The prompt offers a restock or a use once. `sub_form` says whether the
+///   terminal fits the restock overlay.
 /// - No match carries on as before: the sub-form opens when `sub_form` is set,
 ///   or else the typed text is taken.
 /// - A failed read opens nothing and leaves the field and the typed text as
@@ -776,11 +781,15 @@ pub async fn handle_check_archived(app: &mut App, field_name: &str, value: &str,
     match crate::data::find_archived(&app.transport, &app.config, field, value).await {
         Ok(Some(name)) => {
             if let Some(ref mut fs) = app.form_state {
-                fs.field_values.insert(field_name.to_string(), name.clone());
-                fs.search_buffers.remove(field_name);
-                fs.dropdown_open = false;
+                fs.shelf_prompt = Some(tui::form::shelf::ShelfPrompt::Archived(
+                    tui::form::shelf::ArchivedPrompt {
+                        field_name: field_name.to_string(),
+                        name,
+                        fits: sub_form,
+                        error: None,
+                    },
+                ));
             }
-            app.set_status_warning(crate::autocreate::use_once_message(&name));
         }
         Ok(None) => {
             if app.form_state.is_some() {
@@ -798,6 +807,42 @@ pub async fn handle_check_archived(app: &mut App, field_name: &str, value: &str,
         Err(e) => {
             app.set_status_warning(crate::autocreate::archive_check_failed_message(value, &e));
         }
+    }
+}
+
+/// After a note from `template_name` is written: each `allow_create`
+/// `static_select` value in `values` that isn't yet one of its field's
+/// `options` joins them, in memory and in `config.toml`. The disk write is
+/// best-effort. The sub-form and the restock overlay both call this.
+pub(super) fn persist_new_template_options(
+    app: &mut App,
+    template_name: &str,
+    values: &std::collections::HashMap<String, String>,
+) {
+    let Some(template) = app
+        .config
+        .templates
+        .as_mut()
+        .and_then(|t| t.get_mut(template_name))
+    else {
+        return;
+    };
+    for (idx, tf) in template.fields.iter_mut().enumerate() {
+        if tf.field_type != crate::config::TemplateFieldType::StaticSelect
+            || !tf.allow_create.unwrap_or(false)
+        {
+            continue;
+        }
+        let Some(value) = values.get(&tf.name).map(|v| v.trim()) else {
+            continue;
+        };
+        if value.is_empty() || tf.options.iter().flatten().any(|o| o == value) {
+            continue;
+        }
+        tf.options
+            .get_or_insert_with(Vec::new)
+            .push(value.to_string());
+        let _ = Config::append_option_to_template_field_on_disk(template_name, idx, value);
     }
 }
 
@@ -874,33 +919,6 @@ pub async fn handle_create_from_template(
             .and_then(|f| f.post_create_command.clone())
     };
 
-    // Collect template-field option appends that need to persist to disk.
-    // This is safe to compute now because `template` borrows from `app.config`
-    // which we'll release before the mutable operations below.
-    let template_option_appends: Vec<(usize, String)> = template
-        .fields
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, tf)| {
-            if tf.field_type != crate::config::TemplateFieldType::StaticSelect
-                || !tf.allow_create.unwrap_or(false)
-            {
-                return None;
-            }
-            let value = sub_form_values.get(&tf.name)?.trim().to_string();
-            if value.is_empty() {
-                return None;
-            }
-            let already = tf
-                .options
-                .as_ref()
-                .map(|opts| opts.iter().any(|o| o == &value))
-                .unwrap_or(false);
-            if already { None } else { Some((idx, value)) }
-        })
-        .collect();
-    let template_name_owned = template_name.to_string();
-
     // Write via transport (best-effort)
     match crate::autocreate::create_new_note(&app.transport, &vault_path, &content).await {
         Ok(()) => {
@@ -910,20 +928,7 @@ pub async fn handle_create_from_template(
                 let _ = app.transport.execute_command(cmd).await;
             }
 
-            // Persist novel template-field options (both in-memory and on-disk).
-            for (field_idx, value) in &template_option_appends {
-                if let Some(templates) = app.config.templates.as_mut()
-                    && let Some(tpl) = templates.get_mut(&template_name_owned)
-                    && let Some(tf) = tpl.fields.get_mut(*field_idx)
-                {
-                    tf.options.get_or_insert_with(Vec::new).push(value.clone());
-                }
-                let _ = crate::config::Config::append_option_to_template_field_on_disk(
-                    &template_name_owned,
-                    *field_idx,
-                    value,
-                );
-            }
+            persist_new_template_options(app, template_name, sub_form_values);
 
             // Update cache: derive source from the field config
             let module_key = app.module_keys.get(app.selected_module).cloned();
@@ -1754,8 +1759,9 @@ pub async fn fetch_dynamic_options(app: &mut App, module_key: &str, cache: &mut 
         .collect();
 
     for (field_name, source) in dynamic_fields {
-        let options = fetch_options(&app.transport, &source, cache).await;
+        let (options, tier) = fetch_options_with_tier(&app.transport, &source, cache).await;
         if let Some(ref mut fs) = app.form_state {
+            fs.options_tiers.insert(field_name.clone(), tier);
             fs.field_options.insert(field_name, options);
         }
     }

@@ -2,6 +2,7 @@ mod cells;
 mod key;
 pub(super) mod overlays;
 pub mod render;
+pub mod shelf;
 
 pub(crate) use key::select::take_novel_value;
 
@@ -109,6 +110,13 @@ pub(super) fn active_field_config_fields<'a>(
 /// Returns a `FormAction` signalling what the wiring layer should do next.
 pub fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> FormAction {
     use crossterm::event::{KeyCode, KeyModifiers};
+
+    // An archive or restock prompt takes every key while it's open.
+    if let Some(form_state) = app.form_state.as_mut()
+        && form_state.shelf_prompt.is_some()
+    {
+        return shelf::key::handle_prompt_key(form_state, key);
+    }
 
     // Ctrl+R toggles the read-only priors panel collapse/expand. Intercepted
     // before any field handling so it works regardless of the focused field.
@@ -359,6 +367,13 @@ pub fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> FormAction 
         form_state.composite_status = None;
     }
 
+    // `Ctrl+D` archives the highlighted option of an archive-enabled select's
+    // open dropdown, and does nothing anywhere else: it never reaches the
+    // `d` hotkey, a field or a search buffer.
+    if shelf::key::is_ctrl_d(&key) {
+        return shelf::key::handle_ctrl_d(app, &module_key, active_field_name.as_deref());
+    }
+
     // ── Hotkey triggers ───────────────────────────────────────────────────────
 
     // `t` / `T`: open callout-title editor
@@ -519,6 +534,9 @@ pub enum FormAction {
         value: String,
         sub_form: bool,
     },
+    /// A shelf prompt was confirmed. The event loop archives, finds or
+    /// restocks the option through the app's transport.
+    Shelf(shelf::ShelfAction),
     /// User submitted the sub-form overlay for template-driven note creation.
     CreateFromTemplate {
         field_name: String,

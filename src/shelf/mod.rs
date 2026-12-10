@@ -7,10 +7,10 @@
 //! note back. Each is at most one [`Transport::rewrite_note`] and one
 //! [`Transport::move_note`].
 //!
-//! Nothing in the app calls these yet. They take today's date as an argument
-//! and use no TUI or server types, so the TUI and, later, the server can share
-//! them. Every heading, column and key comes from the template's
-//! [`ArchiveConfig`].
+//! The TUI dropdown's archive and restock prompts call them (`tui::shelf`).
+//! They take today's date as an argument and use no TUI or server types, so
+//! the server can share them later. Every heading, column and key comes from
+//! the template's [`ArchiveConfig`].
 //!
 //! [`seed_new_note`] is the one piece autocreate calls: it gives a note created
 //! through an archive-enabled template its log from the start (§6.4).
@@ -42,8 +42,8 @@ pub enum Location {
 
 /// An option's note, found and read.
 ///
-/// Both operations start by finding the note, and step 6's prompts are drawn
-/// from the same value, so a prompt can't offer a date the operation refuses.
+/// Both operations start by finding the note, and the TUI's restock overlay
+/// is drawn from the same value, so a prompt can't offer a date the operation refuses.
 #[derive(Debug, Clone)]
 pub struct OptionNote<'a> {
     pub location: Location,

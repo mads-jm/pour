@@ -2,6 +2,7 @@
 //! note back to the shelf first.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use chrono::NaiveDate;
 
@@ -10,7 +11,19 @@ use crate::autocreate::{format_hint, invalid_template_fields};
 use crate::config::TemplateConfig;
 use crate::output::frontmatter::FrontmatterValue;
 use crate::output::note_edit::{NoteEdits, TableEdit, apply_edits};
-use crate::transport::{RewriteError, Transport};
+use crate::transport::{RewriteError, Transport, TransportMode};
+
+/// The waits before each retry of the rewrite right after restock's move,
+/// over the API, while Obsidian answers its GET with a 404. Obsidian learns of
+/// the rename from its file watcher, and until it has, it doesn't serve the
+/// note at its new path. Five attempts in all, with 400 ms of waiting between
+/// them.
+const AFTER_MOVE_WAITS: [Duration; 4] = [
+    Duration::from_millis(40),
+    Duration::from_millis(80),
+    Duration::from_millis(120),
+    Duration::from_millis(160),
+];
 
 /// How a restock went wrong. Only `Refused` means nothing changed.
 #[derive(Debug)]
@@ -63,8 +76,10 @@ impl std::error::Error for RestockError {}
 /// - With no log heading, row 1 is seeded from the note's current keys, its
 ///   `removed` blank, before the new row.
 /// - From the archive, the note moves back to the shelf first, and no row is
-///   closed. An open last row, from a move by hand, keeps its blank `removed`,
-///   and so does a seeded row 1.
+///   closed. An open last row, from a move by hand, keeps its blank
+///   `removed`, and so does a seeded row 1. Over the API, a 404 on the
+///   rewrite's GET right after the move is retried while Obsidian catches up
+///   with the rename: up to five attempts, with 400 ms of waiting in all.
 /// - On the shelf, the open row, or the seeded row 1, is closed with `added`
 ///   as its `removed`, and `last_removed` is set to `added`. With no open row,
 ///   nothing is closed.
@@ -127,7 +142,7 @@ pub async fn restock(
         .await
         .map_err(|e| refuse(Refusal::Move(e)))?;
     let note = note.shelf_path;
-    match transport.rewrite_note(&note, &edits).await {
+    match rewrite_after_move(transport, &note, &edits).await {
         Ok(()) => Ok(()),
         Err(error @ RewriteError::MaybeWritten(_)) => Err(RestockError::MaybeWritten {
             note,
@@ -136,6 +151,30 @@ pub async fn restock(
         }),
         Err(error) => Err(RestockError::NoRow { note, error }),
     }
+}
+
+/// [`Transport::rewrite_note`] on a note the move just put at `path`. Over the
+/// API, a [`RewriteError::NotFound`], which only the rewrite's GET gives, is
+/// retried after each of [`AFTER_MOVE_WAITS`]. The last attempt's result is
+/// returned. Nothing else is retried: no other error, and nothing over the
+/// filesystem, where the rename is already visible.
+async fn rewrite_after_move(
+    transport: &Transport,
+    path: &str,
+    edits: &NoteEdits,
+) -> Result<(), RewriteError> {
+    let mut result = transport.rewrite_note(path, edits).await;
+    if transport.mode() != TransportMode::Api {
+        return result;
+    }
+    for wait in AFTER_MOVE_WAITS {
+        if !matches!(result, Err(RewriteError::NotFound(_))) {
+            break;
+        }
+        tokio::time::sleep(wait).await;
+        result = transport.rewrite_note(path, edits).await;
+    }
+    result
 }
 
 /// Each restock field's new value, in column order, or the first field with

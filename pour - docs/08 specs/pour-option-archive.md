@@ -6,7 +6,7 @@ aliases:
   - shelf
   - bag log
 date created: Tuesday, November 10th 2026, 4:29:24 pm
-status: draft — in progress (§12 steps 1 to 5 done)
+status: draft — in progress (§12 steps 1 to 5 and 6a done)
 date modified: Tuesday, November 10th 2026, 6:39:52 pm
 ---
 
@@ -181,7 +181,7 @@ Absent, `order` is `"shelf"` on an archive-enabled field and `"listing"` everywh
 
 All of these are shared code in `src/data/` (or a new `src/shelf/`), called the same way by the TUI and, in v2, the server. Each one is at most **one note rewrite plus one move**.
 
-*[As built: `src/shelf/`. `archive` and `restock` take today's date as an argument and use no TUI or server types. Nothing in the app calls them yet; step 6 gives them keys. `shelf::find` reads a note's log and returns the earliest date each operation accepts and restock's prompt defaults, so step 6 only draws the prompts. Both operations refuse, writing nothing, when the folder the option is listed in is itself named `archive.folder` (§4.1), and when the name is in both folders (§10).]*
+*[As built: `src/shelf/`. `archive` and `restock` take today's date as an argument and use no TUI or server types. The TUI dropdown calls them (step 6a, §8.1), from `src/tui/shelf.rs`. `shelf::find` reads a note's log and returns the earliest date each operation accepts and restock's prompt defaults, so the TUI only draws the prompts. Both operations refuse, writing nothing, when the folder the option is listed in is itself named `archive.folder` (§4.1), and when the name is in both folders (§10).]*
 
 ### 6.1 Archive
 
@@ -219,6 +219,8 @@ The move goes first because it's what the user asked for. If the rewrite fails, 
 
 *[As built: before the move, restock applies its edits to the note in memory, so a note the rewrite would refuse stays in the archive. If the rewrite fails with nothing written, `RestockError::NoRow` says the note is back on the shelf without a new row. If Obsidian doesn't confirm it, `RestockError::MaybeWritten` says the row may have been written. The seeded row 1 copies each restock cell from its top-level key, as archive's seed does. A trailing YAML comment on that key (`bag_weight_g: 340  # this bag`) isn't copied, in either operation's seed or in restock's prompt defaults, and a commented `date` still bounds the date.]*
 
+*[As built: over the API, Obsidian learns of the move from its file watcher, and until it has, a GET of the note at its new path can 404. Restock retries its rewrite on that 404 only, and only right after its own move: up to five attempts in all, after waits of 40, 80, 120 and 160 ms, so 400 ms of waiting at most. After the last 404 the result is `RestockError::NoRow`. No other error is retried, nothing is retried over the filesystem, and restock on the shelf has no move to wait for. Archive needs no retry, since it rewrites the note before it moves it and doesn't read it afterwards.]*
+
 *[Deviation: restocking an archived note whose last row is still open, as a hand move into `archive/` leaves it, appends the new row and leaves the old row's `removed` blank. Pour doesn't know when that one ran out, so it writes no date and refuses nothing. It's the same blank `removed` above the last row that the seed produces.]*
 
 Restocking an option that's already on the shelf is allowed from the shelf screen, for buying the next bag before the last one runs out. It closes the open row with `removed = added` of the new row, then appends. No move.
@@ -231,7 +233,7 @@ Restocking an option that's already on the shelf is allowed from the shelf scree
 
 Pick an archived option for this capture only. Nothing in the vault changes. The capture writes `[[<name>]]` as usual, and it resolves because the name is unique (§4.1). This covers backfilling a brew from a finished bag.
 
-*[As built: until step 6 there is no way to pick an archived option from the dropdown. A typed name that matches one is the only way in, and it is a use once (§6.4).]*
+*[As built: in the TUI, a typed name that matches an archived option opens the D7 prompt, and `o` there is a use once. The field takes the archived note's name as the folder lists it, the dropdown closes, and no status message appears, since the user chose it. A use once without asking happens only at submit, for a value that never went through the dropdown, such as one a preset filled in, and the summary says so (§6.4). Picking an archived option from a list waits for `Ctrl+O` in step 6b.]*
 
 ### 6.4 Create (bag 1)
 
@@ -241,7 +243,7 @@ When autocreate runs through an archive-enabled template, it builds the note as 
 
 Before autocreate decides a value is novel, it also checks the archive folder. A match there isn't novel. In the TUI that triggers the D7 prompt. On the server it links the existing note (§9).
 
-*[Deviation: until step 6 builds the D7 prompt, the TUI treats an archived match as a use once (§6.3). The field takes the archived note's name as the folder lists it, nothing is created, and the status line reads `'<name>' is archived; linked without restocking`. That holds on the sub-form path, in a terminal too small for the sub-form, and at submit for a value that never went through the dropdown, where the summary says it. A name the dropdown already linked is checked again at submit, so the summary repeats the message.]*
+*[As built: in the TUI, `Enter` on a typed archived name opens the D7 prompt (§8.1) on the sub-form path and in a terminal too small for the sub-form alike. In the small terminal, `r` says the terminal is too small and writes nothing, and `o` and `Esc` still work. At submit, a value that never went through the dropdown is still linked as a use once without asking, and the summary reads `'<name>' is archived; linked without restocking`. A name linked with `o` is checked again at submit, so the summary says the same thing for it.]*
 
 *[Deviation: the check reads `<source>/<archive.folder>/` only, the folder `shelf::find` reads when given the listing folder. The TUI decides novelty before the sub-form collects the path's values, so the folder the template's `path` would resolve to isn't known yet, and the server follows the same rule so the two agree. A template that routes into subfolders keeps one archive per subfolder (§4.1), such as `Brewers/Pour Over/archive/`, and the check doesn't see those. Retyping a name archived there still creates a new note.]*
 
@@ -293,7 +295,11 @@ On any `dynamic_select` backed by an archive-enabled template. The keys below ar
 
 Typing an exact archived name into an `allow_create` select and confirming opens the same prompt instead of the inline create flow.
 
-*[Deviation: until step 6, confirming a typed archived name links it as a use once and says so on the status line, instead of opening the prompt. See §6.4. The match ignores case and surrounding spaces, and also matches on the sanitized filename, as the on-shelf check does.]*
+*[As built (step 6a): `Ctrl+D` works only while an archive-enabled select's dropdown is open. "Highlighted" means the field's value, when the list on screen holds it, since `Up` and `Down` write the option into the field. With nothing highlighted or an empty list it does nothing, and on any other field, or a select whose template has no archive table, it does nothing either. It never types a `d` into a field or a search buffer. The footer shows `^D archive` only where it acts. The date prompt names the option, holds today, and takes every key. `Enter` calls archive once, and `Esc` writes nothing. A refused date keeps the prompt open with the reason. Success removes the option from the list and from the `state.json` cache entry for `source`, and highlights the option below it, or above it if it was last. Any other refusal, or a partial outcome, closes the prompt, leaves the list as it was, and shows the operation's message on the status line.]*
+
+*[As built (step 6a): confirming a typed archived name opens the D7 prompt as described. The match ignores case and surrounding spaces, and also matches on the sanitized filename, as the on-shelf check does. `r` reads the note with `shelf::find` and opens the restock overlay: `added` first, holding today, then each restock field labelled with its template prompt and holding its `restock_defaults` value. Each row takes input as the sub-form takes that field type, except that a `Ctrl` letter types nothing. `Enter` on `[ restock ]` calls restock once with every restock field, a cleared one as `""`. After a restock that writes its row, a new value in an `allow_create` `static_select` row joins the template field's `options` in `config.toml`, through the step the sub-form runs after a create. A refused date or value keeps the overlay open. Success, `NoRow` and `MaybeWritten` all leave the note on the shelf, so the field takes the name and the name joins the options and the cache; the last two also put the message on the status line. Any other refusal closes the overlay and leaves the field alone. `Esc` on the prompt or the overlay leaves the field and the typed search text as they were before `Enter`. The date prompt, the D7 prompt and the overlay each take every key, so each is drawn at any terminal size, shrunk to fit with its key hints kept.]*
+
+*[Deviation: `Ctrl+O` and `Enter` on an archived option wait for step 6b, which reuses the D7 prompt built here.]*
 
 ### 8.2 Ordering
 
@@ -368,12 +374,14 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 - **Hand moves in Obsidian.** Moving a note into or out of `archive/` by hand works. Pour trusts the folder, and the shelf screen flags the stale `status` and the missing log entry.
 - **Same name in both folders.** From a hand copy or a sync conflict. The dropdown shows the on-shelf copy. Archive and restock refuse to act on that name and point at the shelf screen. *[As built: the refusal says the name is in both folders and to keep one of the two notes. There's no shelf screen to point at yet.]*
 - **Empty shelf.** Archiving the last on-shelf option leaves an empty list. That is a valid answer, not a cue to serve the cache. Depends on #40.
-- **Offline / cache tier.** The cache stores the on-shelf listing only. Archive and restock need a live transport. With none, the keys show "vault unavailable".
+- **Offline / cache tier.** The cache stores the on-shelf listing only. Archive and restock need a live transport. With none, the keys show "vault unavailable". *[As built: when a field's options came from the cache tier or from nothing, `Ctrl+D` opens no prompt, writes nothing, and the status line says the vault is unavailable. The D7 prompt only opens after the archive folder was read, so it always has a live transport.]*
+- **Listing lag after a move.** *[Known limit: over the API, a form opened right after an archive or restock may still list the note where it was, until Obsidian's index catches up with the rename. The dropdown open at the time is updated from the operation's result, not from a new listing.]*
 - **No `date` key.** Lazy seed leaves `added` blank.
 - **Legacy `roast_date` values.** Anything that isn't `YYYY-MM-DD` counts as missing for shelf order, so the option sorts by its fallback key and shows `~`. The next restock writes a valid date. Pour never rewrites the old value on its own.
 - **Restock fields missing at top level** (old notes). The seed row leaves those cells blank, and restock defaults are empty.
 - **Removal before added.** Rejected at the date prompt.
 - **Template without `archive`.** Dropdown behavior is unchanged, and the archive keys do nothing (hidden from the help line).
+- **The status line.** *[As built: the TUI has one status style, a yellow `⚠` toast. Archive and restock show nothing there on success, so the toast means something went wrong or only part of the operation happened. A use once chosen with `o` shows nothing either.]*
 - **Comments on rewritten keys.** Archive and restock drop a trailing YAML comment from every frontmatter key they rewrite: the status key, the count key, the date key each operation sets, and every restock field. Comments on other lines survive. Update mode has always done the same, since the patcher writes the whole `key: value` line. The comments in §4.2's example on `status`, `roast_date`, `bag_weight_g`, `price`, `source` and `bags` won't survive the first archive or restock.
 - **Priors and lookups.** Unaffected. Priors match on capture frontmatter, not on the option's folder. Lookups (not built) must resolve `[[name]]` across a source and its archive, which [[pour-lookup-fields]] should note.
 - **Multiple machines.** Archive state lives in the vault, so it syncs with the vault. Recent order is per machine by design. Shelf order comes from the vault, so it matches everywhere.
@@ -396,14 +404,16 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 5. Split in two:
    - 5a. ~~§6 operations, including the lazy seed.~~ Done in `src/shelf/`, with the changes noted in §6, and a config rule that the archive key names and `restock` fields are keys Pour can write and find again (§5). Nothing calls them yet.
    - 5b. ~~§6.4's bag-1 seed in autocreate (TUI and server), the archived-match check sharing one helper with the listing (§9), the server's `option_archived` warning, and the `config_version` question. The CHANGELOG entry for the archive table goes here, where the table first changes what Pour writes.~~ Done, with the changes noted in §5, §6.4, §8.1 and §9. The TUI's use once stands in for the D7 prompt until step 6, and the schema is at `config_version` `0.5.0`.
-6. Dropdown keys, the D7 prompt and the restock overlay.
+6. Split in two:
+   - 6a. ~~`Ctrl+D` and its date prompt, the D7 prompt for a typed archived name, the restock overlay, and a bounded retry on a 404 after restock's move.~~ Done, with the changes noted in §6.2, §6.3, §6.4, §8.1 and §10.
+   - 6b. `Ctrl+O` to show archived options, `Enter` on one opening the D7 prompt, and the `last_removed` hint and sort.
 7. Shelf order (`archive.order`, the age hint, the `order` key), then `order = "recent"` and `recent_options.json`.
 8. Shelf screen.
 9. Docs: [[field-types]], [[Inline-Note-Creation]], [[The-3-Tier-Data-Fallback]], [[System-Architecture-Overview]], README, and the bean Templater template note in §6.4.
 
 ## 13. Open questions
 
-1. Final key choices for §8.1 and the dashboard shelf entry, checked against the keymap.
+1. Final key choices for §8.1 and the dashboard shelf entry, checked against the keymap. *[Answered for `Ctrl+D` in step 6a. It had no binding of its own in the form. Before, it reached the `d` delete-preset key on the preset row and typed a `d` into fields and search buffers. Now the form catches it first, so it does neither. `Ctrl+O` and the shelf entry are still open.]*
 2. Should `labels` default to something shorter than field names, or is naming them in config enough?
 3. Does archiving want an optional undo toast, given that restock already reverses it but adds a row? Current answer: no, fix it in the shelf screen.
 

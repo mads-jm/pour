@@ -2,6 +2,7 @@ pub mod configure;
 pub mod dashboard;
 pub mod form;
 pub(crate) mod loop_; // main TUI event loop — re-export the two binary entry points below
+mod shelf;
 pub mod summary;
 
 // Binary entry points from loop_ — exposed so main.rs can call them without
@@ -9,11 +10,13 @@ pub mod summary;
 // exposed for tests/tui_submit.rs, `handle_save` for
 // tests/tui_vault_settings.rs, `handle_check_archived` for
 // tests/tui_archived.rs, and `handle_create_from_template` for
-// tests/server_archived.rs.
+// tests/server_archived.rs. `handle_shelf_action` is exposed for
+// tests/tui_shelf.rs.
 pub use loop_::{
     fetch_current_values, fetch_dynamic_options, handle_check_archived,
     handle_create_from_template, handle_save, handle_submit, resolve_priors, run_loop,
 };
+pub use shelf::handle_shelf_action;
 
 use crate::app::{App, Screen};
 use ratatui::Frame;
@@ -114,6 +117,8 @@ pub enum Action {
         value: String,
         sub_form: bool,
     },
+    /// Archive, find or restock an option. See [`form::FormAction::Shelf`].
+    Shelf(form::shelf::ShelfAction),
     /// Create a note from the sub-form template overlay.
     CreateFromTemplate {
         field_name: String,
@@ -267,6 +272,7 @@ pub fn handle_event(app: &mut App, key: crossterm::event::KeyEvent) -> Action {
                 value,
                 sub_form,
             },
+            form::FormAction::Shelf(action) => Action::Shelf(action),
             form::FormAction::CreateFromTemplate {
                 field_name,
                 template_name,
