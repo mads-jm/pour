@@ -7,10 +7,42 @@ use pour::data::field_presets::FieldPresets;
 use pour::data::history::History;
 use pour::data::presets::Presets;
 
+/// The `pour --help` text, and the one place the command forms are listed. A
+/// new subcommand adds its line here and its arm to the dispatch in `main`.
+const USAGE: &str = "\
+Usage:
+  pour                           Open the dashboard
+  pour <module>                  Open a module's form
+  pour <module> <field> [value]  Write one field of an update module, no form
+  pour init                      Write a config (--force, --template <file>)
+  pour serve                     Serve the phone app on the LAN (--port <port>)
+  pour -h, --help                Print this help
+  pour -V, --version             Print the version
+";
+
 #[tokio::main]
 async fn main() {
     // Parse CLI args: `pour` = dashboard, `pour <module>` = fast path
     let args: Vec<String> = std::env::args().collect();
+
+    // Top-level flags, before anything reads config or state. Only the first
+    // argument counts: later ones belong to the module or subcommand, and
+    // `pour habit water -8` is a counter decrement, not a flag.
+    match args.get(1).map(String::as_str) {
+        Some("-V" | "--version") => {
+            println!("pour {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Some("-h" | "--help") => {
+            print!("{USAGE}");
+            return;
+        }
+        Some(flag) if flag.starts_with('-') => {
+            eprintln!("pour: unknown flag '{flag}'\nrun 'pour --help' for usage");
+            process::exit(1);
+        }
+        _ => {}
+    }
 
     // Handle `pour init` before config loading
     if args.get(1).map(|s| s.as_str()) == Some("init") {
@@ -106,7 +138,7 @@ async fn main() {
         // Precedence: POUR_MOBILE_TOKEN env var > secrets.toml > generate new.
         let token = pour::server::startup::resolve_token();
 
-        // Print the styled startup banner (QR, URL, transport, footer hint).
+        // Print the styled startup banner (QR, URL, transport, HTTPS hint, footer hint).
         pour::server::startup::print_banner(&pour::server::startup::StartupContext {
             port,
             token: token.clone(),

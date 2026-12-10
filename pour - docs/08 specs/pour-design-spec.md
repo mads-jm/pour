@@ -41,6 +41,8 @@ Bypasses the dashboard and launches directly into a specific data-entry view.
 - `pour me` — Opens the journal appending view.
 - `pour coffee` — Opens the coffee logging form.
 
+*[Deviation: not in the original vision. A first argument starting with `-` is a flag, not a module. `pour --version` (`-V`) prints `pour <version>`, and `pour --help` (`-h`) prints the usage text, both without loading the config or touching `~/.pour/`. Any other `-` first argument exits 1 before the config loads, so a module whose key starts with `-` opens only from the dashboard. Arguments after a module name are never treated as flags, so `pour habit water -8` still subtracts 8. The usage text is the `USAGE` constant in `src/main.rs` (#70).]*
+
 *[Deviation: not in the original vision. The capture form shows a read-only priors panel to its right, one column per similar earlier capture from the same module, each row on the same line as its form field. A narrower terminal drops columns, and below 74 columns the panel shrinks to a one-line hint. It resolves when the form opens and again when a match or `show_when` gate field changes, never on submit. Ctrl+R collapses it. A `create` or `update` module with no `[modules.<name>.priors]` block gets a zero-config panel when it has a frontmatter field to show; an `append` module gets a panel only with the block. TUI only. See [[pour-review-priors]].]*
 
 ### __2.3 Post-Execution Summary__
@@ -260,6 +262,8 @@ pour serve --port 9000
 
 On startup: binds `0.0.0.0:<port>` (LAN-accessible, not loopback), generates a `mobile_token` if absent, writes it to `~/.pour/secrets.toml`, and prints a QR code + raw URL to stdout. The URL carries `?token=<token>` for the bootstrap first-visit. Off-LAN access is the user's responsibility (Tailscale / ZeroTier are orthogonal to Pour's scope).
 
+*[Deviation: the banner box also says the plain `http://` address has no offline queue, that the queue needs HTTPS, and prints the URL of the published phone guide, `https://pour.madigan.app/03-guides/guide-phone-capture.html`, whose HTTPS section covers `tailscale serve` and Caddy. The text is static. Pour doesn't detect a proxy or print an `https://` address for the user's host. The dashboard's `s` handoff prints the same box (#69).]*
+
 ### __7.2 Auth__
 
 Bearer token stored as `mobile_token` in `~/.pour/secrets.toml`. Two acceptance paths, with explicit precedence:
@@ -314,7 +318,7 @@ Phase 1 ships two correctness primitives:
 
 Phase 2 (closed 2026-04-27): offline queue via IndexedDB, service worker app-shell cache, background sync on reconnect via `pour-queue-drain` with `window.online` fallback for iOS Safari. Synthetic 202 returned for offline submits; FIFO drain on reconnect with idempotency-key reuse for safe retries. See `[[v1.0.0-phase2-closeout]]`.
 
-*[Deviation: the queue and its background sync run in the service worker, and browsers register one only on a page served over HTTPS or from `localhost`. `pour serve` serves plain HTTP, so a phone on the LAN address it prints has no queue. A failed submit there shows an error and keeps the form, and nothing resends until the user taps Pour again (#69). TLS is still deferred, per [[pour-pwa-roadmap]] §4.1.]*
+*[Deviation: the queue and its background sync run in the service worker, and browsers register one only on a page served over HTTPS or from `localhost`. `pour serve` serves plain HTTP, so a phone on the LAN address it prints has no queue. A failed submit there shows an error and keeps the form, and nothing resends until the user taps Pour again. TLS in `pour serve` is still deferred, per [[pour-pwa-roadmap]] §4.1. The route that works today is an HTTPS reverse proxy in front of `pour serve`, such as `tailscale serve` or Caddy, described in [[Guide-Phone-Capture#Offline Capture Over HTTPS]] (#69).]*
 
 ### __7.6 Module Visibility (`mobile_visible`)__
 

@@ -97,6 +97,8 @@ pour init
 
 `pour init` walks you through creating `~/.pour/` with a `config.toml`, a `secrets.toml`, and a few example modules. Everything pour keeps lives in that folder. Set `POUR_HOME` to move it.
 
+`pour --version` prints the installed version and `pour --help` lists every command. Neither one reads the config, so both work while it's broken.
+
 Or write the config by hand. Point it at your vault:
 
 ```toml
@@ -197,7 +199,7 @@ pour serve            # port 8421
 pour serve --port 9000
 ```
 
-It prints a QR code. Scan it, add the page to your home screen, and every module is a tile you can tap. The phone writes exactly the same Markdown the terminal does. It also queues captures while you're offline, shows a 90-day history heatmap, and lets you manage presets. The offline queue needs the page served over HTTPS or from `localhost`, the only places browsers run its service worker. On the plain `http://` LAN address `pour serve` prints, it doesn't run yet (#69). From the dashboard, press `s` to start the server in place, and `Ctrl+C` to drop back into the TUI.
+It prints a QR code. Scan it, add the page to your home screen, and every module is a tile you can tap. The phone writes exactly the same Markdown the terminal does. It also queues captures while you're offline, shows a 90-day history heatmap, and lets you manage presets. The offline queue needs the page served over HTTPS or from `localhost`, the only places browsers run its service worker. The plain `http://` LAN address `pour serve` prints has no queue. To get it, put an HTTPS proxy such as `tailscale serve` or Caddy in front, as [Offline Capture Over HTTPS](pour%20-%20docs/03%20guides/Guide-Phone-Capture.md#offline-capture-over-https) describes. From the dashboard, press `s` to start the server in place, and `Ctrl+C` to drop back into the TUI.
 
 It's LAN-only, guarded by a token pour generates and keeps in `secrets.toml`. For access away from home, Tailscale or ZeroTier work well. Add `mobile_visible = false` to keep a module off the phone entirely. Token rotation, logging, and home-screen icons are covered in [Capturing From Your Phone](pour%20-%20docs/03%20guides/Guide-Phone-Capture.md).
 
