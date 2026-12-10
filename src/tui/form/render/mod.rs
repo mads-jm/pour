@@ -119,6 +119,7 @@ pub fn render(app: &App, frame: &mut Frame) {
         || form_state.preset_overlay.is_some()
         || form_state.callout_title_edit.is_some()
         || form_state.sub_form.is_some()
+        || form_state.shelf_prompt.is_some()
         || form_state.composite_open
         || form_state.field_preset_picker.is_some()
         || form_state.textarea_open
@@ -274,6 +275,12 @@ pub fn render(app: &App, frame: &mut Frame) {
             spans.push(Span::styled("t", Style::default().fg(Color::Yellow)));
             spans.push(Span::raw(" title  "));
         }
+        if form_state.dropdown_open
+            && active_field_cfg.is_some_and(|f| super::shelf::archive_enabled(&app.config, f))
+        {
+            spans.push(Span::styled("^D", Style::default().fg(Color::Yellow)));
+            spans.push(Span::raw(" archive  "));
+        }
         spans.push(Span::styled("Esc", Style::default().fg(Color::Yellow)));
         spans.push(Span::raw(" clear/back"));
         Line::from(spans)
@@ -339,5 +346,11 @@ pub fn render(app: &App, frame: &mut Frame) {
         && let Some(template) = templates.get(&sub_form.template_name)
     {
         super::overlays::sub_form::render(frame, area, sub_form, template);
+    }
+
+    // An archive or restock prompt opens from the dropdown or after the
+    // sub-form path's Enter, so it paints over everything.
+    if let Some(prompt) = &form_state.shelf_prompt {
+        super::shelf::render::render(frame, area, prompt);
     }
 }

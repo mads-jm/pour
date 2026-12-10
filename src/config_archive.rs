@@ -1,8 +1,8 @@
 //! The `[templates.<n>.archive]` table: what it holds, its defaults, and the
 //! rules config load checks it against.
 //!
-//! The archive and restock operations in [`crate::shelf`] read it, and nothing
-//! in the app calls them yet. This is the contract they build on: a table that
+//! The archive and restock operations in [`crate::shelf`] read it, and the
+//! TUI dropdown runs them. This is the contract they build on: a table that
 //! loads is one those operations can act on.
 
 use std::collections::BTreeMap;
