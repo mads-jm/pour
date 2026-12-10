@@ -65,17 +65,18 @@ Made 2026-12-09.
 | Archive steps 1–5b | #39 | | | merged |
 | Archive step 6a: dropdown keys, D7 prompt, restock overlay | #39 | `src/tui/form/` | M | merged `b3d15d6` |
 | Archive step 6b: archived options in the dropdown | #39, #73 | `src/tui/form/`, `src/data/` | M | merged `fe43290` |
-| Archive step 7: shelf order + #63 | #39, #63 | `src/data/`, `src/config_archive.rs`, `src/tui/mod.rs`, `src/tui/form/render/` | M | scoping |
+| Archive step 7a: shelf order, age hint + #63 | #39, #63 | `src/data/`, `src/config_archive.rs`, `src/tui/mod.rs`, `src/tui/form/render/` | M | merged `2331038` |
+| Archive step 7b: `order = "recent"` | #39 | `src/data/`, new state file, `src/tui/`, `src/server/` | M | open |
 | A. CLI flags and serve banner | #70, #69 | `src/main.rs`, `src/server/startup.rs`, `Guide-Phone-Capture.md` | S | open |
 | B. Create collisions | #59, #67, #68 | `src/transport/`, `src/output/mod.rs`, `src/server/handlers/submit/write_step.rs`, `src/server/dto/`, `web/sw.js`, `web/app.js`, API contract, OpenAPI | M | open |
 | C. Table editor cursor | #64 | `src/tui/form/key/mod.rs`, `src/app.rs` | S | open |
 | D. Names and values | #61, #71, #72 | `src/autocreate.rs`, `src/output/template.rs`, `src/output/update.rs`, `src/tui/loop_.rs` | S | open |
-| Archive step 8: shelf screen | #39 | new screen, `src/main.rs` | L | after step 7 and A |
+| Archive step 8: shelf screen | #39 | new screen, `src/main.rs` | L | after step 7a and A |
 | Archive step 9: docs | #39 | `pour - docs/`, `README.md` | M | after step 8 |
 | Docs pass | none | `pour - docs/`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md` | M | after every cycle above |
 | Release | none | docs, `Cargo.toml` | S | after the docs pass and the manual test |
 
-A, B, C and D can run beside step 7. A and B don't touch `src/tui/`. D shares `data/mod.rs` with step 7, so watch for conflicts there.
+A, B, C, D and step 7b can run beside each other. A and B don't touch `src/tui/`. D shares `data/mod.rs` with step 7, so watch for conflicts there.
 
 Cycle notes:
 
@@ -87,7 +88,7 @@ Cycle notes:
 
 **Code**
 
-- [ ] Archive steps 7 to 9 merged, and every in-scope cycle merged
+- [ ] Archive steps 7b to 9 merged, and every in-scope cycle merged
 - [ ] CI green on #50: fmt, clippy and test on ubuntu and windows, doc, file-size. The shelf screen has to fit the 800-line limit
 - [ ] `Cargo.toml` and `Cargo.lock` go from `1.2.0` to `1.3.0` (MINOR: the archive and `pour shelf` are new)
 
