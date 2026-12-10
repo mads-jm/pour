@@ -1828,7 +1828,8 @@ pub async fn fetch_current_values(app: &mut App, module_key: &str) {
     let Ok(content) = transport.read_file(&vault_path).await else {
         return;
     };
-    let Some(frontmatter) = crate::output::frontmatter::read_frontmatter(&content) else {
+    let Some(frontmatter) = crate::output::frontmatter::read_frontmatter_uncommented(&content)
+    else {
         return;
     };
 

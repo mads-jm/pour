@@ -35,12 +35,16 @@ When the dropdown is empty, `allow_create` fields accept freetext input. That ha
 User-typed values are sanitized before becoming filenames:
 
 - Characters invalid in cross-platform filenames (`: ? * < > | " \ /`) are replaced with `-`
+- Control characters (anything below U+0020, such as a tab or a pasted newline) are replaced with `-`
 - Consecutive dashes are collapsed
-- Leading/trailing dashes and whitespace are trimmed
-- Windows reserved device names (`CON`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`) are rejected
+- Surrounding whitespace and leading dashes are trimmed
+- Any trailing run of `.`, spaces and dashes is trimmed, so `Ethiopia.` and `Foo -.` become `Ethiopia` and `Foo`
+- Windows reserved device names (`CON`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`) are rejected with or without an extension, judged on the text before the first `.` and ignoring case: `CON.txt` and `nul.tar.gz` are refused, `Console.txt` and `COM10` are not
 - Empty results after sanitization are skipped
 
-Duplicate detection is __case-insensitive__ and checks both the raw typed value and its sanitized form against existing options.
+Duplicate detection is __case-insensitive__ and checks the raw typed value against existing options first, then its sanitized form. A value listed as typed matches before it is sanitized, so selecting an existing `CON.txt` (a note made on Linux) creates nothing and prints nothing. Matching never tries the stem an older Pour would have made: with `Foo-..md` on the shelf, typing `Foo:.` creates `Foo.md`.
+
+A module `path` gets the same filename rules for its last segment. There a device name fails the write instead of being skipped; see `path` in [[field-types#Module Config Keys]].
 
 ## Archived Options
 

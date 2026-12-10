@@ -508,7 +508,7 @@ fn folder_problem(folder: &str) -> Option<&'static str> {
         // The rule a `{{field}}` path value goes through: one config serves
         // every OS, so a name Windows can't hold fails everywhere.
         Some(
-            "is not a folder name every OS accepts (device names like CON, characters like ':', surrounding spaces or '-', and '--' are refused)",
+            "is not a folder name every OS accepts (device names like CON, with or without an extension like con.old, characters like ':', control characters such as a tab, surrounding spaces or '-', a trailing '.', and '--' are refused)",
         )
     } else {
         None
