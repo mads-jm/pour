@@ -789,6 +789,31 @@ function showToast(msg, durationMs = 4000) {
 }
 
 // ---------------------------------------------------------------------------
+// Notices: like a toast, but each stays until tapped, and several stack
+// ---------------------------------------------------------------------------
+
+// Rendered with textContent only: `detail` is the server's message.
+function showNotice(title, detail) {
+  const box = document.getElementById("notices");
+  if (!box) return;
+  const el = document.createElement("button");
+  el.type = "button";
+  el.className = "notice";
+  const titleEl = document.createElement("span");
+  titleEl.className = "notice-title";
+  titleEl.textContent = title;
+  const detailEl = document.createElement("span");
+  detailEl.className = "notice-detail";
+  detailEl.textContent = detail;
+  const hintEl = document.createElement("span");
+  hintEl.className = "notice-hint";
+  hintEl.textContent = "Tap to dismiss";
+  el.append(titleEl, detailEl, hintEl);
+  el.addEventListener("click", () => el.remove());
+  box.appendChild(el);
+}
+
+// ---------------------------------------------------------------------------
 // Health check
 // ---------------------------------------------------------------------------
 
@@ -2717,6 +2742,20 @@ function handleSwMessage(event) {
       _queueCount = Math.max(0, _queueCount - 1);
       updateQueueBadge();
       if (_queuePanelOpen) refreshQueuePanel();
+      break;
+
+    case 'DRAIN_NOTE_EXISTS':
+      // #67: the drain dropped a record the server answered with 409
+      // note_exists. Unlike a toast, the notice stays until tapped: the
+      // capture is gone from the queue, and this is the only place left that
+      // names the path to check.
+      _queueCount = Math.max(0, _queueCount - 1);
+      updateQueueBadge();
+      if (_queuePanelOpen) refreshQueuePanel();
+      showNotice(
+        event.data.module_key + ": not saved, removed from the queue",
+        event.data.message || "A note already exists at its path."
+      );
       break;
 
     case 'DRAIN_STARTED':

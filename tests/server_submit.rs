@@ -888,7 +888,7 @@ async fn submit_bare_stub_never_replaces_a_note_the_option_list_missed() {
 }
 
 /// A `create` module whose path already holds a note fails the write with
-/// 500 and leaves the note alone (#66).
+/// 409 `note_exists` and leaves the note alone (#66, #67).
 #[tokio::test]
 async fn submit_create_mode_never_replaces_the_note_at_its_path() {
     let _home = StateHome::new().await;
@@ -907,11 +907,11 @@ async fn submit_create_mode_never_replaces_the_note_at_its_path() {
     let status = resp.status();
     let json = body_json(resp.into_body()).await;
 
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
-    assert_eq!(json["error"]["code"], "write_error", "{json}");
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["error"]["code"], "note_exists", "{json}");
     assert_eq!(
-        json["error"]["details"]["engine_error"],
-        "a note already exists at Coffee/note.md"
+        json["error"]["message"],
+        "A note already exists at Coffee/note.md."
     );
     assert_eq!(std::fs::read_to_string(&existing).unwrap(), "mine");
 }

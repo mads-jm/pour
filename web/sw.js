@@ -22,8 +22,10 @@
 //   'v5'  2026-12-08  app.js: a late response can't delete a queued capture
 //   'v6'  2026-12-08  sw.js, app.js: a queued edit replaces its original, keeps rows and time
 //                     (also app.js: Back leaves the form before the config fetch)
+//   'v7'  2026-12-10  sw.js: a drain that gets 409 note_exists drops the record (#67)
+//                     app.js, index.html, styles.css: a notice naming its module and path
 // ─────────────────────────────────────────────────────────────────────────────
-const CACHE_VERSION = 'v6';
+const CACHE_VERSION = 'v7';
 
 // Shell assets pre-cached on install.
 // Listed explicitly because web/ has no build manifest — any new file added
@@ -533,10 +535,25 @@ async function drainQueue() {
       // 4xx: client-fixable error (validation_failed, not_found, etc.).
       // Keep the record, increment attempt_count, store error code only (§14).
       let errorCode = 'unknown';
+      let errorMessage = '';
       try {
         const errBody = await response.json();
         errorCode = (errBody.error && errBody.error.code) || 'unknown';
+        errorMessage = (errBody.error && errBody.error.message) || '';
       } catch (_e) {}
+
+      // 409 note_exists is final (contract §6.4, round 12): a note is already at
+      // the create's path, so every resend would get it again (#67). Drop the
+      // record. Told apart from 409 idempotency_replay_in_flight, which stays
+      // queued below, by its code. The message names the vault path and goes to
+      // the page only: never into IDB, never logged (§14). As with a late 2xx,
+      // a record an edit replaced while this was out is left alone.
+      if (status === 409 && errorCode === 'note_exists') {
+        if (!(await swRemoveRecord(id))) continue;
+        notifyClients({ type: 'DRAIN_NOTE_EXISTS', queue_id: id, module_key, message: errorMessage });
+        continue;
+      }
+
       await swUpdateRecord(id, {
         attempt_count: attempt_count + 1,
         last_error: errorCode, // CODE only — no user content, no message (§14)

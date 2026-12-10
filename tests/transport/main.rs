@@ -1,4 +1,5 @@
 mod api;
+mod create_atomic;
 mod dispatcher;
 mod fs;
 mod move_note;
