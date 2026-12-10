@@ -130,7 +130,9 @@ Other characters are ignored on a toggle.
 | Printable characters | Filter options and open the dropdown (`static_select` or `dynamic_select` with `allow_create = true`) |
 | `Backspace` | Trim search buffer (`allow_create = true`) |
 | `Enter` (with search text) | Pick the highlighted match. With no match, use the typed text as a new value: `static_select` appends it to the field's `options` in `config.toml`, and a field with `create_template` opens the sub-form overlay instead (`allow_create = true`). On a field whose template has an archive table, a name in the archive folder opens the archived-option prompt instead |
-| `Ctrl+D` | Archive the highlighted option: opens the archive date prompt. Only while the dropdown is open, on a `dynamic_select` whose `create_template` has an archive table (footer hint: `^D archive`). On other fields and the preset row it does nothing and types no `d`. When the options came from the cache, the status line says the vault is unavailable |
+| `Ctrl+D` | Archive the highlighted option: opens the archive date prompt. Only while the dropdown is open, on a `dynamic_select` whose `create_template` has an archive table (footer hint: `^D archive`). On other fields and the preset row it does nothing and types no `d`. On an archived option it does nothing either, and its hint hides. When the options came from the cache, the status line says the vault is unavailable |
+| `Ctrl+E` | Show or hide the field's archived options, after the on-shelf ones, dimmed, each with its `last_removed` date on the right (`—` when unknown), newest first. Same fields as `Ctrl+D` (footer hint: `^E show archived` / `^E hide archived`). The first press in a form lists the archive folder and reads each archived note's date (up to 500 notes), and the UI waits for it. Later presses reuse that list. Closing the dropdown hides them again. With an empty or missing archive folder the dropdown says `no archived options`. On other fields, the preset row, text fields, open textareas and search buffers it does nothing and types no `e`. When the options came from the cache, the status line says the vault is unavailable |
+| `Enter` on an archived option | Opens the archived-option prompt for it. This is the only way to pick an archived option from the list: leaving the dropdown any other way while one is highlighted puts back the value the field held before. That covers `Esc`, `Tab`, `Shift+Tab`, `Ctrl+E`, a preset that skips the field, and a cancelled sub-form. `Ctrl+S` saves that earlier value into a preset. With search text, `Enter` opens the prompt when the option it would take is archived |
 
 ### Archive Date Prompt
 
@@ -146,13 +148,13 @@ Opens on `Ctrl+D`. It names the option and holds today's date as `YYYY-MM-DD`, u
 
 ### Archived-option Prompt
 
-Opens when `Enter` confirms a typed name that is in the field's archive folder. It takes every key while open.
+Opens when `Enter` confirms a typed name that is in the field's archive folder, or on an archived option the dropdown shows after `Ctrl+E`. It takes every key while open.
 
 | Key | Action |
 |-----|--------|
 | `r` | Restock: open the restock overlay. In a terminal smaller than 30 by 10 the prompt says so and nothing opens |
 | `o` | Use once: link the archived note in this capture. Nothing in the vault changes |
-| `Esc` | Cancel; the field and the typed text are as they were |
+| `Esc` | Cancel; the field, the typed text and the dropdown are as they were |
 
 ### Restock Overlay
 

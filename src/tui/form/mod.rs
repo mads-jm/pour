@@ -109,6 +109,21 @@ pub(super) fn active_field_config_fields<'a>(
 ///
 /// Returns a `FormAction` signalling what the wiring layer should do next.
 pub fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> FormAction {
+    // A dropdown that closed without a pick stops showing its archived
+    // options and puts back the value an archived highlight replaced. Before
+    // the key, for a close the event loop made; after it, for a close this
+    // key made, so the next frame draws the value put back.
+    if let Some(form_state) = app.form_state.as_mut() {
+        shelf::archived::forget_if_closed(form_state);
+    }
+    let action = dispatch_key(app, key);
+    if let Some(form_state) = app.form_state.as_mut() {
+        shelf::archived::forget_if_closed(form_state);
+    }
+    action
+}
+
+fn dispatch_key(app: &mut App, key: crossterm::event::KeyEvent) -> FormAction {
     use crossterm::event::{KeyCode, KeyModifiers};
 
     // An archive or restock prompt takes every key while it's open.
@@ -374,6 +389,12 @@ pub fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> FormAction 
         return shelf::key::handle_ctrl_d(app, &module_key, active_field_name.as_deref());
     }
 
+    // `Ctrl+E` shows or hides an archive-enabled select's archived options
+    // the same way, and likewise does nothing anywhere else.
+    if shelf::archived::is_ctrl_e(&key) {
+        return shelf::archived::handle_ctrl_e(app, &module_key, active_field_name.as_deref());
+    }
+
     // ── Hotkey triggers ───────────────────────────────────────────────────────
 
     // `t` / `T`: open callout-title editor
@@ -413,7 +434,7 @@ pub fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> FormAction 
             } else {
                 let suggested = if !preset_axes_empty {
                     crate::data::preset_tree::suggest_preset_name(
-                        &form_state.field_values,
+                        &shelf::archived::chosen_values(form_state),
                         &module.preset_axes,
                     )
                 } else {
@@ -534,8 +555,9 @@ pub enum FormAction {
         value: String,
         sub_form: bool,
     },
-    /// A shelf prompt was confirmed. The event loop archives, finds or
-    /// restocks the option through the app's transport.
+    /// A shelf prompt was confirmed, or `Ctrl+E` needs the archive folder.
+    /// The event loop archives, finds or restocks the option, or lists the
+    /// archived ones, through the app's transport.
     Shelf(shelf::ShelfAction),
     /// User submitted the sub-form overlay for template-driven note creation.
     CreateFromTemplate {

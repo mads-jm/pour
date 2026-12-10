@@ -1,7 +1,8 @@
 //! The event loop's side of the shelf prompts: each [`ShelfAction`] runs one
-//! [`crate::shelf`] call over `app.transport`, the transport that listed the
-//! dropdown, then updates the form, the field's options and the `state.json`
-//! cache from the result. The form repeats none of the operation's checks.
+//! [`crate::shelf`] call, or for `Ctrl+E` one [`crate::data::list_archived`],
+//! over `app.transport`, the transport that listed the dropdown, then updates
+//! the form, the field's options and the `state.json` cache from the result.
+//! The form repeats none of the operation's checks.
 
 use chrono::NaiveDate;
 
@@ -9,7 +10,9 @@ use crate::app::App;
 use crate::autocreate::is_existing_option;
 use crate::config::{FieldConfig, TemplateConfig};
 use crate::data::cache::Cache;
+use crate::data::{ArchivedOption, sort_archived};
 use crate::shelf::{ArchiveError, Refusal, Refused, RestockError};
+use crate::tui::form::shelf::archived::{self, Shown};
 use crate::tui::form::shelf::{RestockOverlay, ShelfAction, ShelfPrompt, listed};
 
 /// Run a confirmed shelf prompt.
@@ -30,7 +33,14 @@ use crate::tui::form::shelf::{RestockOverlay, ShelfAction, ShelfPrompt, listed};
 ///   shelf, so they do the same as success and add the message. Any other
 ///   refusal closes the overlay and leaves the field alone.
 ///
-/// Success shows no status message.
+/// - **List archived.** The field's archive folder is listed and its notes'
+///   dates read. The list is kept for the rest of the form and shown under
+///   the open dropdown. A failure shows nothing and goes on the status line.
+///
+/// With archived options listed, an archive adds the option to them, dated
+/// with the removal date just confirmed, and a restock that leaves the note
+/// on the shelf takes it out. Neither touches the `state.json` cache beyond
+/// the on-shelf entry. Success shows no status message.
 pub async fn handle_shelf_action(app: &mut App, cache: &mut Cache, action: ShelfAction) {
     let today = chrono::Local::now().date_naive();
     match action {
@@ -42,6 +52,7 @@ pub async fn handle_shelf_action(app: &mut App, cache: &mut Cache, action: Shelf
         ShelfAction::OpenRestock { field_name, name } => {
             open_restock(app, &field_name, &name, today).await
         }
+        ShelfAction::ListArchived { field_name } => list_archived(app, &field_name).await,
         ShelfAction::Restock {
             field_name,
             name,
@@ -109,7 +120,7 @@ async fn archive(
     match result {
         Ok(()) => {
             close(app);
-            drop_archived(app, cache, &field, &source, name);
+            drop_archived(app, cache, &field, &source, name, removed);
         }
         Err(ArchiveError::Refused(Refused {
             reason: Refusal::Date(why),
@@ -157,6 +168,28 @@ async fn open_restock(app: &mut App, field_name: &str, name: &str, today: NaiveD
     }
 }
 
+async fn list_archived(app: &mut App, field_name: &str) {
+    let Some((field, _)) = target(app, field_name) else {
+        return;
+    };
+    match crate::data::list_archived(&app.transport, &app.config, &field).await {
+        Ok(list) => {
+            if let Some(fs) = app.form_state.as_mut() {
+                fs.archived.lists.insert(field_name.to_string(), list);
+                if fs.dropdown_open {
+                    fs.archived.shown = Some(Shown::new(field_name));
+                }
+            }
+        }
+        Err(e) => app.set_status_warning(list_archived_failed_message(field_name, &e)),
+    }
+}
+
+/// The status line when `Ctrl+E` couldn't list a field's archive folder.
+fn list_archived_failed_message(field_name: &str, error: &anyhow::Error) -> String {
+    format!("couldn't list the archived options for {field_name}: {error:#}")
+}
+
 /// The field named `field_name` in the open module, and its archive-enabled
 /// template, cloned so the operation can borrow the transport.
 fn target(app: &App, field_name: &str) -> Option<(FieldConfig, TemplateConfig)> {
@@ -193,11 +226,27 @@ fn close(app: &mut App) {
 }
 
 /// After an archive: `name` leaves the field's options and the cache entry
-/// for `source`. The highlight moves to the option the dropdown showed below
-/// it, or above it if it was last, and the field is emptied when the dropdown
-/// now shows nothing.
-fn drop_archived(app: &mut App, cache: &mut Cache, field: &FieldConfig, source: &str, name: &str) {
+/// for `source`. The highlight moves to the on-shelf option the dropdown
+/// showed below it, or above it if it was last, and the field is emptied when
+/// the dropdown now shows no on-shelf option. When the field's archived
+/// options are listed, `name` joins them, dated `removed`.
+fn drop_archived(
+    app: &mut App,
+    cache: &mut Cache,
+    field: &FieldConfig,
+    source: &str,
+    name: &str,
+    removed: &str,
+) {
     if let Some(fs) = app.form_state.as_mut() {
+        if let Some(list) = fs.archived.lists.get_mut(&field.name) {
+            list.retain(|o| o.name != name);
+            list.push(ArchivedOption {
+                name: name.to_string(),
+                removed: Some(removed.to_string()),
+            });
+            sort_archived(list);
+        }
         let at = listed(fs, field).iter().position(|o| o == name);
         if let Some(options) = fs.field_options.get_mut(&field.name) {
             options.retain(|o| o != name);
@@ -216,10 +265,15 @@ fn drop_archived(app: &mut App, cache: &mut Cache, field: &FieldConfig, source: 
 
 /// After a restock that left the note on the shelf: the field takes `name`,
 /// its search text clears, the dropdown and the overlay close, and the name
-/// joins the field's options and the cache entry for `source`.
+/// joins the field's options and the cache entry for `source`. It leaves the
+/// field's archived options, if they're listed.
 fn take_restocked(app: &mut App, cache: &mut Cache, field_name: &str, source: &str, name: &str) {
     if let Some(fs) = app.form_state.as_mut() {
         fs.shelf_prompt = None;
+        archived::picked(fs, field_name);
+        if let Some(list) = fs.archived.lists.get_mut(field_name) {
+            list.retain(|o| o.name != name);
+        }
         fs.field_values
             .insert(field_name.to_string(), name.to_string());
         fs.search_buffers.remove(field_name);

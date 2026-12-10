@@ -1291,18 +1291,11 @@ fn panics(f: &Fixture, width: u16, height: u16) -> bool {
 }
 
 /// Draw the form with its open prompt at every size up to 50 by 14, and
-/// fail where the prompt panics and the form without it doesn't. The form's
-/// open dropdown can panic on its own in a terminal a few columns wide.
+/// fail on any panic.
 fn sweep(f: &mut Fixture) {
     for width in 1..=50 {
         for height in 1..=14 {
-            if !panics(f, width, height) {
-                continue;
-            }
-            let prompt = f.form_mut().shelf_prompt.take();
-            let without = panics(f, width, height);
-            f.form_mut().shelf_prompt = prompt;
-            assert!(without, "the prompt panics at {width}x{height}");
+            assert!(!panics(f, width, height), "a panic at {width}x{height}");
         }
     }
 }

@@ -60,7 +60,7 @@ pub(crate) fn render_overflow_hints(
     }
 
     // Bottom hint: there are rows below the viewport
-    if scroll_offset + visible < total_rows && area.height > 0 {
+    if scroll_offset + visible < total_rows && area.width > 0 && area.height > 0 {
         let hint_area = Rect {
             x: area.x + area.width.saturating_sub(2),
             y: area.y + area.height - 1,

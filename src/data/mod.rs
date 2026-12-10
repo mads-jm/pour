@@ -9,9 +9,9 @@ pub mod preset_tree;
 pub mod presets;
 pub mod wikilink;
 
-use crate::autocreate::{is_existing_option, sanitize_filename};
-use crate::config::{Config, FieldConfig};
-use crate::transport::{Transport, VaultEntry};
+use crate::autocreate::{is_existing_option, is_iso_date, sanitize_filename};
+use crate::config::{ArchiveConfig, Config, FieldConfig};
+use crate::transport::{Transport, TransportReadError, VaultEntry};
 use cache::Cache;
 
 /// Which tier of the 3-tier fallback answered a [`fetch_options_with_tier`].
@@ -118,15 +118,8 @@ pub async fn find_archived(
     let Some(archive) = config.field_archive(field) else {
         return Ok(None);
     };
-    let Some(source) = field.source.as_deref().filter(|s| !s.is_empty()) else {
+    let Some(folder) = archive_folder(field, archive) else {
         return Ok(None);
-    };
-    let source = source.replace('\\', "/");
-    let source = source.trim_end_matches('/');
-    let folder = if source.is_empty() {
-        archive.folder().to_string()
-    } else {
-        format!("{source}/{}", archive.folder())
     };
 
     let Some(entries) = transport.list_directory_entries_if_present(&folder).await? else {
@@ -140,6 +133,98 @@ pub async fn find_archived(
                 .as_deref()
                 .is_some_and(|s| is_existing_option(s, listed))
     }))
+}
+
+/// An archived option as `Ctrl+E` lists it under the dropdown's on-shelf
+/// options (option-archive spec §8.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchivedOption {
+    /// The note's name, as its folder lists it.
+    pub name: String,
+    /// The note's `last_removed` value, under the key `archive.keys` names
+    /// for it, when that value is a `YYYY-MM-DD` date.
+    pub removed: Option<String>,
+}
+
+/// How many archived notes [`list_archived`] reads dates from. The same
+/// bound the priors corpus puts on its reads.
+pub const MAX_ARCHIVED_READS: usize = 500;
+
+/// Every note in `field`'s archive folder, with its `last_removed` date,
+/// newest first ([`sort_archived`]).
+///
+/// The folder is the one [`find_archived`] reads, and a missing folder, or a
+/// 404 over the API, is an empty list. Any other listing failure is an error.
+/// Only a field whose `create_template` has an archive table has a folder;
+/// any other field gets an empty list without a request.
+///
+/// After the listing, the first [`MAX_ARCHIVED_READS`] notes in listing order
+/// are read one at a time, each with one [`Transport::read_file`], and their
+/// frontmatter parsed by Pour's own reader on both transports. A note past
+/// the cap, or one whose read fails, has no date. When a read finds the API
+/// unreachable, the notes after it are not read either, so an Obsidian that
+/// went away costs one timeout rather than one per note. The `state.json`
+/// cache is never read or written.
+pub async fn list_archived(
+    transport: &Transport,
+    config: &Config,
+    field: &FieldConfig,
+) -> anyhow::Result<Vec<ArchivedOption>> {
+    let Some(archive) = config.field_archive(field) else {
+        return Ok(Vec::new());
+    };
+    let Some(folder) = archive_folder(field, archive) else {
+        return Ok(Vec::new());
+    };
+    let Some(entries) = transport.list_directory_entries_if_present(&folder).await? else {
+        return Ok(Vec::new());
+    };
+
+    let key = archive.keys().last_removed();
+    let mut reachable = true;
+    let mut options = Vec::new();
+    for (i, name) in note_stems(entries).into_iter().enumerate() {
+        let mut removed = None;
+        if reachable && i < MAX_ARCHIVED_READS {
+            match transport.read_file(&format!("{folder}/{name}.md")).await {
+                Ok(content) => removed = removed_date(&content, key),
+                Err(TransportReadError::Unreachable(_)) => reachable = false,
+                Err(_) => {}
+            }
+        }
+        options.push(ArchivedOption { name, removed });
+    }
+    sort_archived(&mut options);
+    Ok(options)
+}
+
+/// Archived options in the order `Ctrl+E` shows them: by `removed`, newest
+/// first, then those with no date, each group keeping the order it had.
+pub fn sort_archived(options: &mut [ArchivedOption]) {
+    options.sort_by(|a, b| b.removed.cmp(&a.removed));
+}
+
+/// The value of `key` in `note`'s frontmatter, when it is a `YYYY-MM-DD` date.
+fn removed_date(note: &str, key: &str) -> Option<String> {
+    let value = frontmatter_read::parse_frontmatter(note)
+        .get(key)?
+        .as_scalar()?
+        .trim()
+        .to_string();
+    is_iso_date(&value).then_some(value)
+}
+
+/// `<source>/<archive.folder>`, the one archive folder a field's options
+/// have. `None` for a field without a `source`.
+fn archive_folder(field: &FieldConfig, archive: &ArchiveConfig) -> Option<String> {
+    let source = field.source.as_deref().filter(|s| !s.is_empty())?;
+    let source = source.replace('\\', "/");
+    let source = source.trim_end_matches('/');
+    Some(if source.is_empty() {
+        archive.folder().to_string()
+    } else {
+        format!("{source}/{}", archive.folder())
+    })
 }
 
 /// Keep the notes from a directory listing, as stems. Subfolders (such as

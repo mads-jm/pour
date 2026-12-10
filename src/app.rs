@@ -169,6 +169,9 @@ pub struct FormState {
     pub sub_form: Option<SubFormState>,
     /// The open archive date prompt, D7 prompt or restock overlay, if any.
     pub shelf_prompt: Option<crate::tui::form::shelf::ShelfPrompt>,
+    /// Each archive-enabled field's archived options, listed on its first
+    /// `Ctrl+E`, and the open dropdown showing them, if any.
+    pub archived: crate::tui::form::shelf::archived::Archived,
     /// Ordered list of preset names for the current module.
     pub preset_names: Vec<String>,
     /// Parallel to `preset_names`: optional description per preset.
@@ -643,6 +646,7 @@ impl App {
             search_buffers: HashMap::new(),
             sub_form: None,
             shelf_prompt: None,
+            archived: Default::default(),
             preset_names,
             preset_descriptions,
             selected_preset_name: None,
@@ -864,6 +868,9 @@ impl App {
                 None => field.default.clone().unwrap_or_default(),
             };
             form_state.field_values.insert(field.name.clone(), new_val);
+            // The preset's value is the pick. An excluded field it skipped
+            // gets back what an archived highlight replaced.
+            crate::tui::form::shelf::archived::picked(form_state, &field.name);
         }
 
         // Reset UI state to avoid stale cursor/overlay positions.
