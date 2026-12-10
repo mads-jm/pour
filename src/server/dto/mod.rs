@@ -48,6 +48,9 @@ pub mod error_codes {
     pub const PAYLOAD_TOO_LARGE: &str = "payload_too_large";
     pub const TRANSPORT_ERROR: &str = "transport_error";
     pub const WRITE_ERROR: &str = "write_error";
+    /// 409 on a `create` submit whose path already holds a note. Final:
+    /// resending the same capture gets it again.
+    pub const NOTE_EXISTS: &str = "note_exists";
     pub const INTERNAL_ERROR: &str = "internal_error";
 }
 

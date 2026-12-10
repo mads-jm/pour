@@ -41,6 +41,27 @@ impl std::fmt::Display for TransportReadError {
 
 impl std::error::Error for TransportReadError {}
 
+/// A create found something already at its vault path, and wrote nothing.
+///
+/// Every create refusal gives this, on either backend: the read before the
+/// write in [`crate::autocreate::create_new_note`], and both checks in
+/// [`FsWriter::create_file`]. Callers find it with `downcast_ref` on the
+/// `anyhow::Error`, not by its text. It holds the vault-relative path, never a
+/// path on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteExists {
+    /// Where the create would have written, relative to the vault root.
+    pub vault_path: String,
+}
+
+impl std::fmt::Display for NoteExists {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a note already exists at {}", self.vault_path)
+    }
+}
+
+impl std::error::Error for NoteExists {}
+
 /// Typed error for [`Transport::patch_frontmatter`].
 ///
 /// The variant that matters most is `Unsupported`: it is the signal that the
@@ -171,7 +192,11 @@ impl Transport {
         }
     }
 
-    /// Create (or overwrite) a file at the given vault-relative path.
+    /// Create a file at the given vault-relative path.
+    ///
+    /// Over the API this is a plain PUT, which replaces a note already at the
+    /// path. The filesystem backend refuses with [`NoteExists`]. Call
+    /// [`crate::autocreate::create_new_note`] to refuse on both.
     pub async fn create_file(&self, vault_path: &str, content: &str) -> Result<()> {
         match self {
             Transport::Api(client, _) => client.create_file(vault_path, content).await,
