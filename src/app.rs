@@ -975,11 +975,18 @@ impl App {
         let (rows, adjusted) =
             crate::data::field_presets::reconcile_rows(entry.rows.clone(), sub_field_count);
 
+        // Char count of the cell the editor lands on, so typing appends (#64).
+        let first_cell_len = rows
+            .first()
+            .and_then(|row| row.first())
+            .map(|v| v.chars().count())
+            .unwrap_or(0);
+
         if let Some(ref mut fs) = self.form_state {
             fs.composite_values.insert(field_name.to_string(), rows);
             fs.composite_row = 0;
             fs.composite_col = 0;
-            fs.cursor_position = 0;
+            fs.cursor_position = first_cell_len;
             fs.last_applied_field_preset
                 .insert(field_name.to_string(), preset_name.to_string());
             fs.composite_status = if adjusted {

@@ -347,6 +347,12 @@ pub(super) fn dispatch(
                 form_state.composite_open = true;
                 form_state.composite_row = 0;
                 form_state.composite_col = 0;
+                // The form shares one cursor; point it past the end of the
+                // first cell so typing appends rather than prepends (#64).
+                form_state.cursor_position = composite::composite_cell_len(
+                    form_state,
+                    active_field_name.as_deref().unwrap_or(""),
+                );
                 return FormAction::None;
             }
             if is_textarea {

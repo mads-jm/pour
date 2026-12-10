@@ -69,7 +69,10 @@ pub(in crate::tui::form) fn handle_composite_key(
         }
 
         KeyCode::Delete => {
-            let rows = form_state.composite_values.entry(field_name).or_default();
+            let rows = form_state
+                .composite_values
+                .entry(field_name.clone())
+                .or_default();
             if !rows.is_empty() {
                 let idx = row.min(rows.len() - 1);
                 rows.remove(idx);
@@ -78,7 +81,7 @@ pub(in crate::tui::form) fn handle_composite_key(
                 } else {
                     form_state.composite_row = row.min(rows.len() - 1);
                 }
-                form_state.cursor_position = 0;
+                form_state.cursor_position = composite_cell_len(form_state, &field_name);
             }
         }
 
