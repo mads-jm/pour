@@ -319,9 +319,43 @@ fn folder_that_is_not_one_child_folder_is_rejected() {
     }
 }
 
+/// #71: the sanitizer the folder check uses now also refuses a trailing dot,
+/// a control character and a device name with an extension, and the error
+/// says so.
+#[test]
+fn folder_with_a_trailing_dot_control_character_or_device_extension_is_rejected() {
+    // `"a\\tb"` puts `a\tb` in the TOML, which TOML reads as a tab.
+    for folder in [
+        "archive.",
+        "archive .",
+        "con.old",
+        "Nul.tar",
+        "a\\tb",
+        "archive\\u0001",
+    ] {
+        let err = load_err(&format!(
+            "[templates.stock.archive]\nfolder = \"{folder}\"\nrestock = []\n"
+        ));
+        assert!(
+            err.contains("template 'stock', archive.folder:"),
+            "folder {folder:?} should be rejected, got: {err}"
+        );
+        for named in ["con.old", "control characters", "trailing '.'"] {
+            assert!(err.contains(named), "{folder:?}: {err} should name {named}");
+        }
+    }
+}
+
 #[test]
 fn folder_with_inner_spaces_and_dashes_loads() {
-    for folder in ["archive", "Old Stock", "old-stock", "Archiv é"] {
+    for folder in [
+        "archive",
+        "Old Stock",
+        "old-stock",
+        "Archiv é",
+        "Console.old",
+        "v1.2",
+    ] {
         let config = load(&format!(
             "[templates.stock.archive]\nfolder = \"{folder}\"\nrestock = []\n"
         ));

@@ -227,3 +227,27 @@ async fn run_on_a_missing_note_reports_rather_than_creating_it() {
     assert!(err.to_string().contains("doesn't exist yet"), "{err}");
     assert!(!dir.path().join("daily").exists());
 }
+
+#[tokio::test]
+async fn run_adds_to_a_commented_counter_and_echoes_the_new_number() {
+    // #72. A dateless path, so the test doesn't depend on the clock.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("daily")).unwrap();
+    let note = DAILY_NOTE.replace("water: null", "water: 3  # glasses");
+    std::fs::write(dir.path().join("daily/today.md"), note).unwrap();
+    let base = dir.path().to_string_lossy().replace('\\', "\\\\");
+    let toml = TOML
+        .replace("/replaced/at/runtime", &base)
+        .replace("daily/%Y%m%d.md", "daily/today.md");
+    let config = Config::from_toml(&toml).expect("fixture config must validate");
+    let transport = Transport::Fs(FsWriter::new(dir.path().to_path_buf()));
+
+    let shot = parse(&args(&["habit", "water", "1"]), &config)
+        .unwrap()
+        .unwrap();
+    let line = run(&config, &transport, &shot).await.unwrap();
+
+    assert_eq!(line, "water: 4/96 oz · ✓ today.md");
+    let after = std::fs::read_to_string(dir.path().join("daily/today.md")).unwrap();
+    assert!(after.contains("water: 4\n"), "{after}");
+}

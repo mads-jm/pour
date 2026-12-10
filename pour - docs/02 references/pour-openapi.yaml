@@ -488,15 +488,29 @@ paths:
                   code: not_found
                   message: "Unknown module."
         "409":
-          description: Same `Idempotency-Key` is currently being processed.
+          description: >
+            Two codes, told apart by `error.code`, not by status.
+            `idempotency_replay_in_flight`: the same `Idempotency-Key` is
+            currently being processed; worth retrying after a short delay.
+            `note_exists`: a `create` module's rendered path already holds a
+            note, on either transport. Nothing is written, `message` names the
+            vault-relative path, and there are no `details`. Final: the same
+            capture gets it again, so don't retry it (contract §6.4, round 12).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-              example:
-                error:
-                  code: idempotency_replay_in_flight
-                  message: "This Idempotency-Key is currently being processed."
+              examples:
+                idempotency_replay_in_flight:
+                  value:
+                    error:
+                      code: idempotency_replay_in_flight
+                      message: "This Idempotency-Key is currently being processed."
+                note_exists:
+                  value:
+                    error:
+                      code: note_exists
+                      message: "A note already exists at Coffee/20260425.md."
         "413":
           description: Request body exceeds the 1 MiB limit.
           content:
@@ -520,11 +534,10 @@ paths:
         "500":
           description: >
             `write_error` when the engine write fails, including transport
-            failures, a missing target note in `update` mode, and a `create`
-            capture whose path already holds a note (`engine_error` reads
-            `a note already exists at <vault path>`, on both transports). This
-            endpoint never returns 502. `internal_error` when the request body cannot be
-            read.
+            failures and a missing target note in `update` mode. A `create`
+            capture whose path already holds a note gets `409 note_exists`
+            instead. This endpoint never returns 502. `internal_error` when
+            the request body cannot be read.
           content:
             application/json:
               schema:
@@ -534,7 +547,7 @@ paths:
                   code: write_error
                   message: "Engine write failed."
                   details:
-                    engine_error: "a note already exists at Coffee/20260425.md"
+                    engine_error: "Daily/20260425.md doesn't exist yet — open Obsidian or create the note first. Pour never creates it: your daily-note template owns its shape."
 
   /history:
     get:
@@ -2005,6 +2018,7 @@ components:
             - write_error
             - internal_error
             - idempotency_replay_in_flight
+            - note_exists
             - read_error
           description: >
             Machine-readable error slug. Sub-codes of `validation_failed`

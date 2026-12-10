@@ -261,3 +261,46 @@ async fn a_name_archived_in_a_routed_subfolder_counts_as_novel() {
     let (found, _) = on_both(&["Brewers/archive/Copper Cone.md"], "brewer", "Copper Cone").await;
     assert_eq!(found.as_deref(), Some("Copper Cone"));
 }
+
+// ── Names that exist today, under the #71 sanitizer ──────────────────────────
+
+/// `find_archived` for `bean` over the stand-in, whose `Beans/archive/`
+/// listing is `files`. The listing is invented, so no name here touches disk.
+async fn over_listing(files: &[&str], value: &str) -> Option<String> {
+    let root = tempfile::tempdir().unwrap();
+    let body = serde_json::json!({ "files": files })
+        .to_string()
+        .into_bytes();
+    let obsidian = Obsidian::over(root.path(), move |r| {
+        (r.path == "/vault/Beans/archive/").then(|| Reply::Ok(body.clone()))
+    });
+    let config = config();
+    find_archived(
+        &obsidian.transport(root.path()),
+        &config,
+        field(&config, "bean"),
+        value,
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn an_archived_name_with_a_trailing_dot_still_matches_as_typed() {
+    // `Foo..md`, which the old sanitizer created for `Foo.`.
+    let found = over_listing(&["Foo..md", "Harbour - El Faro.md"], "Foo.").await;
+    assert_eq!(found.as_deref(), Some("Foo."));
+}
+
+#[tokio::test]
+async fn a_trailing_dot_matches_the_archived_plain_name() {
+    let found = over_listing(&["Foo.md"], "foo.").await;
+    assert_eq!(found.as_deref(), Some("Foo"));
+}
+
+#[tokio::test]
+async fn an_archived_name_found_only_through_the_old_stem_no_longer_matches() {
+    // The old sanitizer turned `Foo:.` into `Foo-.`. The new one gives `Foo`,
+    // and matching never tries the old stem.
+    assert_eq!(over_listing(&["Foo-..md"], "Foo:.").await, None);
+}

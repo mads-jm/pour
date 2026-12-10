@@ -1,6 +1,7 @@
 //! Step 7a's two config keys (option-archive spec §5): `archive.order` on a
 //! template's archive table, its warning for keys Pour can't sort by, and
-//! the field `order` key with its defaults and refusals.
+//! the field `order` key with its defaults and refusals, as step 7b left
+//! them. `tests/config_recent_order.rs` covers `"recent"` itself.
 
 use pour::config::{Config, FieldOrder};
 
@@ -253,12 +254,9 @@ fn field_order_shelf_without_an_archive_table_fails_load() {
 }
 
 #[test]
-fn field_order_recent_fails_load_as_not_available_yet() {
-    let err = load_err(&table(""), "order = \"recent\"");
-    assert!(
-        err.contains("module 'pantry', field 'item': order = \"recent\" isn't available yet"),
-        "{err}"
-    );
+fn field_order_recent_loads_and_replaces_the_shelf_default() {
+    let config = load(&table(""), "order = \"recent\"");
+    assert_eq!(field_order(&config, "item"), FieldOrder::Recent);
 }
 
 #[test]
@@ -266,23 +264,21 @@ fn an_unknown_field_order_fails_load() {
     let err = load_err(&table(""), "order = \"newest\"");
     assert!(
         err.contains(
-            "module 'pantry', field 'item': order 'newest' is not \"shelf\" or \"listing\""
+            "module 'pantry', field 'item': order 'newest' is not \"shelf\", \"recent\" or \"listing\""
         ),
         "{err}"
     );
 }
 
 #[test]
-fn field_order_on_a_static_select_fails_load() {
-    for value in ["shelf", "listing", "recent"] {
-        let err = order_on("size", value);
-        assert!(
-            err.contains(
-                "module 'pantry', field 'size': 'order' on a static_select isn't available yet"
-            ),
-            "{err}"
-        );
-    }
+fn field_order_shelf_on_a_static_select_fails_load() {
+    let err = order_on("size", "shelf");
+    assert!(
+        err.contains(
+            "module 'pantry', field 'size': order = \"shelf\" needs a create_template whose template has an archive table"
+        ),
+        "{err}"
+    );
 }
 
 #[test]
@@ -290,7 +286,7 @@ fn field_order_on_any_other_type_fails_load() {
     let err = order_on("note", "listing");
     assert!(
         err.contains(
-            "module 'pantry', field 'note': 'order' is only valid on dynamic_select fields"
+            "module 'pantry', field 'note': 'order' is only valid on static_select and dynamic_select fields"
         ),
         "{err}"
     );

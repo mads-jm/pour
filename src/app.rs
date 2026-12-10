@@ -545,8 +545,9 @@ impl App {
     /// Initialize form state for the given module key.
     ///
     /// Populates default values from field config and pre-fills options
-    /// for `static_select` fields. Returns `None` if the module key is
-    /// not found in config.
+    /// for `static_select` fields, sorted by `recent_options.json` for a
+    /// field in recent order. Returns `None` if the module key is not found
+    /// in config.
     pub fn init_form(&self, module_key: &str) -> Option<FormState> {
         let module = self.config.modules.get(module_key)?;
 
@@ -555,6 +556,8 @@ impl App {
         let mut composite_values = HashMap::new();
         let mut callout_overrides = HashMap::new();
         let mut callout_titles = HashMap::new();
+        // Read only when a `static_select` is in recent order.
+        let mut recent = None;
 
         for field in &module.fields {
             if field.field_type == FieldType::CompositeArray {
@@ -567,11 +570,18 @@ impl App {
             let default_val = field.default.clone().unwrap_or_default();
             field_values.insert(field.name.clone(), default_val);
 
-            // Pre-populate options for static_select fields
+            // Pre-populate options for static_select fields, in recent order
+            // when the field asks for it.
             if field.field_type == FieldType::StaticSelect
                 && let Some(opts) = &field.options
             {
-                field_options.insert(field.name.clone(), opts.clone());
+                let mut opts = opts.clone();
+                if self.config.field_order(field) == crate::config::FieldOrder::Recent {
+                    use crate::data::recent_options::{load_recent, recent_key, sort_recent};
+                    let recent = recent.get_or_insert_with(load_recent);
+                    sort_recent(&mut opts, recent.get(&recent_key(module_key, &field.name)));
+                }
+                field_options.insert(field.name.clone(), opts);
             }
 
             // Seed callout overrides from config defaults
@@ -963,23 +973,33 @@ impl App {
             None => return,
         };
 
-        let sub_field_count = self
+        let sub_fields = self
             .config
             .modules
             .get(&module_key)
             .and_then(|m| m.fields.iter().find(|f| f.name == field_name))
-            .and_then(|f| f.sub_fields.as_ref())
-            .map(|s| s.len())
-            .unwrap_or(0);
+            .and_then(|f| f.sub_fields.as_deref())
+            .unwrap_or_default();
 
         let (rows, adjusted) =
-            crate::data::field_presets::reconcile_rows(entry.rows.clone(), sub_field_count);
+            crate::data::field_presets::reconcile_rows(entry.rows.clone(), sub_fields.len());
+
+        // Char count of the cell the editor lands on, so typing appends (#64).
+        // 0 on a `static_select` column, where Backspace would cut the option.
+        let first_cell_len = match sub_fields.first() {
+            Some(sub) if sub.field_type == SubFieldType::StaticSelect => 0,
+            _ => rows
+                .first()
+                .and_then(|row| row.first())
+                .map(|v| v.chars().count())
+                .unwrap_or(0),
+        };
 
         if let Some(ref mut fs) = self.form_state {
             fs.composite_values.insert(field_name.to_string(), rows);
             fs.composite_row = 0;
             fs.composite_col = 0;
-            fs.cursor_position = 0;
+            fs.cursor_position = first_cell_len;
             fs.last_applied_field_preset
                 .insert(field_name.to_string(), preset_name.to_string());
             fs.composite_status = if adjusted {

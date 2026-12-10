@@ -9,10 +9,10 @@ use crate::config::{
 };
 use crate::data::cache::Cache;
 use crate::output::frontmatter::format_value;
-use crate::transport::{Transport, TransportReadError};
+use crate::output::template::{escape_nonspecifier_percent, try_format};
+use crate::transport::{NoteExists, Transport, TransportReadError};
 use chrono::{DateTime, Local};
 use std::collections::HashMap;
-use std::fmt::Write;
 
 /// A record of a note that was auto-created during form submission.
 #[derive(Debug, Clone)]
@@ -29,37 +29,53 @@ const WINDOWS_RESERVED: &[&str] = &[
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
+/// Whether Windows reads the filename `name` as a device: the text before its
+/// first `.` is a reserved device name, ignoring case. `CON`, `con.txt` and
+/// `Nul.tar.gz` are devices; `Console.txt`, `COM10` and `Icon.png` are not.
+pub fn is_device_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or_default();
+    WINDOWS_RESERVED
+        .iter()
+        .any(|reserved| reserved.eq_ignore_ascii_case(base))
+}
+
 /// Sanitize a user-typed value into a safe filename stem.
 ///
-/// - Replaces characters invalid in cross-platform filenames with `-`.
-/// - Collapses consecutive `-` into one.
-/// - Trims leading/trailing whitespace and `-`.
-/// - Rejects Windows reserved device names.
-/// - Returns `None` if the result is empty or reserved.
+/// - Trims surrounding whitespace.
+/// - Replaces `: ? * < > | " \ /` and every character below U+0020 (a tab,
+///   a pasted newline) with `-`.
+/// - Collapses consecutive `-` into one and trims leading `-`.
+/// - Trims any run of trailing `.`, space and `-`, in whatever order they
+///   come, so `Foo -.` becomes `Foo`.
+/// - Rejects a Windows device name, with or without an extension
+///   ([`is_device_name`]): `CON`, `con.txt` and `Com1.md` give `None`.
+/// - Returns `None` if the result is empty or a device name.
 pub fn sanitize_filename(value: &str) -> Option<String> {
     const INVALID: &[char] = &[':', '?', '*', '<', '>', '|', '"', '\\', '/'];
 
     let sanitized: String = value
         .trim()
         .chars()
-        .map(|c| if INVALID.contains(&c) { '-' } else { c })
+        .map(|c| {
+            if INVALID.contains(&c) || c < ' ' {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
 
     // Collapse consecutive dashes
     let collapsed = collapse_dashes(&sanitized);
-    let trimmed = collapsed.trim_matches('-').to_string();
+    let trimmed = collapsed
+        .trim_start_matches('-')
+        .trim_end_matches(['.', ' ', '-']);
 
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || is_device_name(trimmed) {
         return None;
     }
 
-    // Reject Windows reserved device names (case-insensitive, with or without extension)
-    let upper = trimmed.to_uppercase();
-    if WINDOWS_RESERVED.contains(&upper.as_str()) {
-        return None;
-    }
-
-    Some(trimmed)
+    Some(trimmed.to_string())
 }
 
 fn collapse_dashes(s: &str) -> String {
@@ -125,7 +141,8 @@ pub fn archive_check_failed_message(value: &str, error: &anyhow::Error) -> Strin
 /// For each `dynamic_select` field with `allow_create = true`:
 /// 1. Retrieve the submitted value and the existing options.
 /// 2. Skip if the value is empty or already exists (case-insensitive).
-/// 3. Sanitize the value into a safe filename.
+/// 3. Sanitize the value into a safe filename stem, and skip if the stem
+///    already exists.
 /// 4. Skip if the value names an archived note ([`crate::data::find_archived`]),
 ///    or if the archive folder couldn't be read. Either way a line goes on
 ///    `notices`.
@@ -176,7 +193,12 @@ pub async fn run(
 
         // Check both the raw value and its sanitized form against existing options.
         // This prevents re-creation when a user types "foo:bar" and "foo-bar" already
-        // exists from a previous auto-create.
+        // exists from a previous auto-create. The raw value goes first, so an
+        // option listed as-is (a `CON.txt.md` written on Linux) matches before
+        // its name is refused as a stem.
+        if is_existing_option(value, existing) {
+            continue;
+        }
         let stem = match sanitize_filename(value) {
             Some(s) => s,
             None => {
@@ -188,7 +210,7 @@ pub async fn run(
             }
         };
 
-        if is_existing_option(value, existing) || is_existing_option(&stem, existing) {
+        if is_existing_option(&stem, existing) {
             continue;
         }
 
@@ -446,10 +468,13 @@ pub fn invalid_path_fields<'a>(
 /// that template field's value from `values`, or its default. Each value fills
 /// its own token only: a typed `%Y` or `{{category}}` stays as typed.
 ///
-/// Returns `None` if the name or a field the path uses has no usable value, the
-/// result would contain a `.` or `..` segment, or the path holds a `%` that
-/// starts no specifier chrono can format (`100% off`, `%:x`). The path gets no
-/// escape pass, so such a `%` fails the create rather than staying literal.
+/// The path goes through the same escape pass as a module `path`
+/// ([`escape_nonspecifier_percent`]) before chrono, so a `%` that starts no
+/// specifier stays literal: `100% off/{{name}}.md` resolves to
+/// `100% off/<name>.md`, and `%:x` is written as typed.
+///
+/// Returns `None` if the name or a field the path uses has no usable value, or
+/// the result would contain a `.` or `..` segment.
 ///
 /// `now` is passed explicitly so callers can supply a `captured_at`-derived
 /// timestamp (server) or `Local::now()` (TUI) without internal clock calls.
@@ -462,11 +487,10 @@ pub fn resolve_template_path(
     let stem = sanitize_filename(name)?;
     // Expand strftime BEFORE substituting values to prevent user-typed
     // percent sequences (e.g. "Ethiopia %Y") from being interpreted as
-    // format specifiers. Formatted fallibly: `to_string()` panics on a `%`
-    // chrono can't format, and load doesn't check the template path.
-    let mut expanded = String::new();
-    write!(expanded, "{}", now.format(&template.path)).ok()?;
-    let expanded = expanded.replace('\\', "/");
+    // format specifiers. The escaped path always formats; `try_format` turns
+    // a future escaper bug into `None` rather than a panic.
+    let escaped = escape_nonspecifier_percent(&template.path);
+    let expanded = try_format(&now, &escaped).ok()?.replace('\\', "/");
 
     let mut resolved = String::with_capacity(expanded.len());
     for part in path_parts(&expanded) {
@@ -495,6 +519,8 @@ pub fn resolve_template_path(
 /// land outside the field's `source` folder, where the name may be taken. A
 /// bare stub is checked against an option list that can be stale. A `create`
 /// module's path can render to a note an earlier capture wrote (#65, #66).
+///
+/// A refusal is a [`NoteExists`], whichever check made it.
 pub async fn create_new_note(
     transport: &Transport,
     vault_path: &str,
@@ -502,7 +528,10 @@ pub async fn create_new_note(
 ) -> anyhow::Result<()> {
     match transport.read_file(vault_path).await {
         Err(TransportReadError::NotFound) => transport.create_file(vault_path, content).await,
-        Ok(_) => anyhow::bail!("a note already exists at {vault_path}"),
+        Ok(_) => Err(NoteExists {
+            vault_path: vault_path.to_string(),
+        }
+        .into()),
         Err(e) => Err(e.into()),
     }
 }

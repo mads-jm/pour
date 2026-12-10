@@ -97,6 +97,8 @@ pour init
 
 `pour init` walks you through creating `~/.pour/` with a `config.toml`, a `secrets.toml`, and a few example modules. Everything pour keeps lives in that folder. Set `POUR_HOME` to move it.
 
+`pour --version` prints the installed version and `pour --help` lists every command. Neither one reads the config, so both work while it's broken.
+
 Or write the config by hand. Point it at your vault:
 
 ```toml
@@ -174,7 +176,7 @@ Each of these is optional and documented in the [field and config reference](pou
 - **Eight field types.** `text`, `number`, `textarea`, `static_select`, `dynamic_select` (options read from a vault folder), `composite_array` (repeatable rows, like the stages of a pour-over recipe), `toggle`, and `counter`.
 - **Conditional fields.** `show_when` hides a field until another field has a given value. Hidden fields skip validation and stay out of the note.
 - **New notes from inside the form.** Type a bean that doesn't exist yet and `allow_create` opens a sub-form, writes `Coffee/Beans/<name>.md` from a template, and carries on with your brew.
-- **Finished bags leave the list.** Give the template an `archive` table and `Ctrl+D` in the bean dropdown archives the highlighted bean: it closes the bag's row in the note's log and moves the note into `Coffee/Beans/archive/`. The beans still on the shelf list oldest first, each with its age in days on the right, so the bag to finish first is at the top. `Ctrl+E` lists the archived beans under the rest, newest first with the date each ran out. Pick one with `Enter`, or type an archived bean's name, and pour asks whether to restock it, logging a new bag and putting it back on the shelf, or use it once for this brew.
+- **Finished bags leave the list.** Give the template an `archive` table and `Ctrl+D` in the bean dropdown archives the highlighted bean: it closes the bag's row in the note's log and moves the note into `Coffee/Beans/archive/`. The beans still on the shelf list oldest first, each with its age in days on the right, so the bag to finish first is at the top. Set `order = "recent"` on the field, or on any select, to list the ones you picked last at the top instead. `Ctrl+E` lists the archived beans under the rest, newest first with the date each ran out. Pick one with `Enter`, or type an archived bean's name, and pour asks whether to restock it, logging a new bag and putting it back on the shelf, or use it once for this brew.
 - **Presets.** `Ctrl+S` saves the current form, `←`/`→` cycles through saved ones. Set `preset_axes` and `p` opens a picker instead, drilling down by method, then bean. Composite fields keep their own presets, so a favorite recipe can be replayed on its own.
 - **Paths that fill themselves in.** strftime tokens, `{{field_name}}`, and `{{slug}}` in the filename: `inbox/%Y%m%d-%H%M%S{{slug}}.md`.
 - **Fixed frontmatter per module.** `tags`, `cssclasses`, a custom `date` format.
@@ -197,7 +199,7 @@ pour serve            # port 8421
 pour serve --port 9000
 ```
 
-It prints a QR code. Scan it, add the page to your home screen, and every module is a tile you can tap. The phone writes exactly the same Markdown the terminal does. It also queues captures while you're offline, shows a 90-day history heatmap, and lets you manage presets. The offline queue needs the page served over HTTPS or from `localhost`, the only places browsers run its service worker. On the plain `http://` LAN address `pour serve` prints, it doesn't run yet (#69). From the dashboard, press `s` to start the server in place, and `Ctrl+C` to drop back into the TUI.
+It prints a QR code. Scan it, add the page to your home screen, and every module is a tile you can tap. The phone writes exactly the same Markdown the terminal does. It also queues captures while you're offline, shows a 90-day history heatmap, and lets you manage presets. The offline queue needs the page served over HTTPS or from `localhost`, the only places browsers run its service worker. The plain `http://` LAN address `pour serve` prints has no queue. To get it, put an HTTPS proxy such as `tailscale serve` or Caddy in front, as [Offline Capture Over HTTPS](pour%20-%20docs/03%20guides/Guide-Phone-Capture.md#offline-capture-over-https) describes. From the dashboard, press `s` to start the server in place, and `Ctrl+C` to drop back into the TUI.
 
 It's LAN-only, guarded by a token pour generates and keeps in `secrets.toml`. For access away from home, Tailscale or ZeroTier work well. Add `mobile_visible = false` to keep a module off the phone entirely. Token rotation, logging, and home-screen icons are covered in [Capturing From Your Phone](pour%20-%20docs/03%20guides/Guide-Phone-Capture.md).
 

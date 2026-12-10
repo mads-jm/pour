@@ -56,6 +56,66 @@ fn sanitize_rejects_empty_and_all_invalid() {
 }
 
 #[test]
+fn sanitize_never_ends_a_stem_in_a_dot_space_or_dash() {
+    for (value, stem) in [
+        ("Ethiopia.", "Ethiopia"),
+        ("Ethiopia .", "Ethiopia"),
+        ("Foo -.", "Foo"),
+        ("Foo. - .", "Foo"),
+        ("Foo:.", "Foo"),
+        ("Foo..", "Foo"),
+        ("v1.2", "v1.2"),
+    ] {
+        assert_eq!(sanitize_filename(value).as_deref(), Some(stem), "{value:?}");
+    }
+    for value in ["...", ". -", "-."] {
+        assert_eq!(sanitize_filename(value), None, "{value:?}");
+    }
+}
+
+#[test]
+fn sanitize_turns_a_control_character_into_a_dash() {
+    assert_eq!(sanitize_filename("Foo\tBar").as_deref(), Some("Foo-Bar"));
+    assert_eq!(sanitize_filename("Foo\n").as_deref(), Some("Foo"));
+    assert_eq!(
+        sanitize_filename("Foo\u{1}\u{1f}Bar\u{7}").as_deref(),
+        Some("Foo-Bar")
+    );
+    assert_eq!(sanitize_filename("\u{1}"), None);
+}
+
+#[test]
+fn sanitize_refuses_a_device_name_with_or_without_an_extension() {
+    for value in [
+        "CON",
+        "con",
+        "CON.txt",
+        "nul.tar.gz",
+        "Com1.md",
+        "lpt9.x",
+        "CON.",
+        "aux .",
+        "PRN:",
+    ] {
+        assert_eq!(sanitize_filename(value), None, "{value:?}");
+    }
+    for value in [
+        "Console.txt",
+        "CONFIG",
+        "COM10",
+        "Icon.png",
+        "CON-tent",
+        "LPT",
+    ] {
+        assert_eq!(
+            sanitize_filename(value).as_deref(),
+            Some(value),
+            "{value:?}"
+        );
+    }
+}
+
+#[test]
 fn is_existing_option_case_insensitive() {
     let opts = vec!["Ethiopia Guji".to_string(), "Kenya".to_string()];
     assert!(is_existing_option("ethiopia guji", &opts));
@@ -501,6 +561,100 @@ async fn windows_reserved_name_not_created() {
     );
 }
 
+// ── Names that exist today, under the #71 sanitizer ──────────────────────────
+
+/// What `run` does with `value` typed into a `beans` field whose on-shelf
+/// options are `options`: the notes it created, the deferred stderr lines, and
+/// the vault, which starts empty. The options are an invented listing, so no
+/// test here writes the names it lists.
+async fn run_on_shelf(
+    value: &str,
+    options: &[&str],
+) -> (
+    Vec<pour::autocreate::AutoCreatedNote>,
+    Vec<String>,
+    tempfile::TempDir,
+) {
+    let dir = tempdir().unwrap();
+    let transport = make_transport(dir.path());
+    let mut cache = Cache::load_from(dir.path().join("state.json"));
+    let module = make_module_with_field(dynamic_field("bean", "beans", true));
+    let field_values = HashMap::from([("bean".to_string(), value.to_string())]);
+    let field_options = HashMap::from([(
+        "bean".to_string(),
+        options.iter().map(|o| o.to_string()).collect::<Vec<_>>(),
+    )]);
+    let mut stderr = Vec::new();
+    let created = pour::autocreate::run(
+        &no_templates(),
+        &module,
+        &field_values,
+        &field_options,
+        &transport,
+        &mut cache,
+        "2026-12-09",
+        &mut stderr,
+        &mut Vec::new(),
+    )
+    .await;
+    (created, stderr, dir)
+}
+
+#[tokio::test]
+async fn typing_a_name_with_a_trailing_dot_matches_the_note_an_earlier_pour_made() {
+    // `Foo..md` on the shelf, which the old sanitizer created for `Foo.`.
+    let (created, stderr, dir) = run_on_shelf("Foo.", &["Foo.", "Kenya"]).await;
+    assert!(created.is_empty(), "{created:?}");
+    assert!(stderr.is_empty(), "{stderr:?}");
+    assert!(!dir.path().join("beans").exists());
+}
+
+#[tokio::test]
+async fn a_trailing_dot_no_longer_makes_a_second_note_beside_its_plain_name() {
+    // Before #71 this created `Foo..md` beside `Foo.md`.
+    let (created, stderr, dir) = run_on_shelf("Foo.", &["Foo"]).await;
+    assert!(created.is_empty(), "{created:?}");
+    assert!(stderr.is_empty(), "{stderr:?}");
+    assert!(!dir.path().join("beans").exists());
+}
+
+#[tokio::test]
+async fn selecting_a_listed_device_name_creates_nothing_and_says_nothing() {
+    // `CON.txt.md` can exist on Linux. The listed name matches before its
+    // stem is refused, so no "auto-create skipped" line goes out.
+    let (created, stderr, dir) = run_on_shelf("CON.txt", &["CON.txt"]).await;
+    assert!(created.is_empty(), "{created:?}");
+    assert!(stderr.is_empty(), "{stderr:?}");
+    assert!(!dir.path().join("beans").exists());
+}
+
+#[tokio::test]
+async fn an_unlisted_device_name_is_skipped_with_a_line() {
+    let (created, stderr, _dir) = run_on_shelf("con.txt", &["Kenya"]).await;
+    assert!(created.is_empty(), "{created:?}");
+    assert_eq!(stderr.len(), 1, "{stderr:?}");
+    assert!(stderr[0].contains("auto-create skipped"), "{stderr:?}");
+}
+
+#[tokio::test]
+async fn a_new_name_with_a_trailing_dot_creates_the_note_without_it() {
+    let (created, _stderr, dir) = run_on_shelf("Ethiopia.", &["Kenya"]).await;
+    assert_eq!(created.len(), 1);
+    assert_eq!(created[0].vault_path, "beans/Ethiopia.md");
+    assert_eq!(created[0].value, "Ethiopia.");
+    assert!(dir.path().join("beans/Ethiopia.md").exists());
+}
+
+#[tokio::test]
+async fn a_name_found_only_through_the_old_stem_no_longer_matches() {
+    // The old sanitizer turned `Foo:.` into `Foo-.`, the name on the shelf.
+    // The new one gives `Foo`, and matching never tries the old stem.
+    let (created, _stderr, dir) = run_on_shelf("Foo:.", &["Foo-."]).await;
+    assert_eq!(created.len(), 1, "{created:?}");
+    assert_eq!(created[0].vault_path, "beans/Foo.md");
+    assert!(dir.path().join("beans/Foo.md").exists());
+}
+
 // ── build_templated_note_content tests ─────────────────────────────────────
 
 fn make_template() -> TemplateConfig {
@@ -821,16 +975,65 @@ fn resolve_path_does_not_expand_tokens_inside_values() {
 }
 
 /// #58: chrono can't format these, and `to_string()` used to panic on them.
-/// The path gets no escape pass (#61), so the create fails instead.
+/// Since #61 the path goes through the module-path escaper, so the stray `%`
+/// stays literal and the note is created.
 #[test]
-fn resolve_path_refuses_a_percent_chrono_cannot_format() {
-    for path in ["100% off/{{name}}.md", "Notes/%:x/{{name}}.md"] {
-        assert_eq!(resolve(path, "V60", chrono::Local::now()), None, "{path}");
-    }
-    // The documented way to get a literal `%`, unchanged.
+fn resolve_path_keeps_a_stray_percent_literal() {
+    let now = specifier_now();
     assert_eq!(
-        resolve("100%% off/{{name}}.md", "V60", chrono::Local::now()),
+        resolve("100% off/{{name}}.md", "V60", now),
         Some("100% off/V60.md".to_string())
+    );
+    assert_eq!(
+        resolve("Log/%:x/{{name}}.md", "V60", now),
+        Some("Log/%:x/V60.md".to_string())
+    );
+    // The [1.2.0] way to get a literal `%`, unchanged.
+    assert_eq!(
+        resolve("100%% off/{{name}}.md", "V60", now),
+        Some("100% off/V60.md".to_string())
+    );
+}
+
+/// A fixed time with a one-digit day and hour, so the padding forms differ
+/// from the plain ones.
+fn specifier_now() -> chrono::DateTime<chrono::Local> {
+    use chrono::TimeZone;
+    chrono::Local
+        .with_ymd_and_hms(2026, 12, 9, 8, 5, 3)
+        .unwrap()
+}
+
+/// Decision 4: every template path that resolved before #61 resolves to the
+/// same place after it. The expected side is what the old code did, chrono
+/// on the raw path with no escape pass, so it doesn't come from the new code.
+#[test]
+fn resolve_path_writes_where_it_did_before_the_escape_pass() {
+    let now = specifier_now();
+    for folder in [
+        "%Y/%m/%d", "%F", "%j", "%q", "%-d", "%_d", "%0e", "%-H%M", "%%", "100%%", "%%j", "%:z",
+        "%.3f", "%e-%b",
+    ] {
+        let path = format!("Log/{folder}/{{{{name}}}}.md");
+        let before = now.format(&path).to_string().replace("{{name}}", "V60");
+        assert_eq!(
+            resolve(&path, "V60", now).as_deref(),
+            Some(before.as_str()),
+            "{path}"
+        );
+    }
+    // A few spelled out, so the table above can't agree with itself by accident.
+    assert_eq!(
+        resolve("Log/%j/{{name}}.md", "V60", now).as_deref(),
+        Some("Log/343/V60.md")
+    );
+    assert_eq!(
+        resolve("Log/%-d/{{name}}.md", "V60", now).as_deref(),
+        Some("Log/9/V60.md")
+    );
+    assert_eq!(
+        resolve("Log/%%j/{{name}}.md", "V60", now).as_deref(),
+        Some("Log/%j/V60.md")
     );
 }
 

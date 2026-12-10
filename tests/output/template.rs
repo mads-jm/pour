@@ -1022,10 +1022,19 @@ const MULTI_CHAR_SPECIFIERS: &[&str] = &[
 /// Each multi-character form with a last letter chrono doesn't accept there.
 const WRONG_LETTER_FORMS: &[&str] = &["%:q", "%::q", "%:::q", "%.q", "%.3q", "%3q", "%#q", "%#z"];
 
-/// `%` followed by every printable ASCII character, then the forms above.
+/// `%` followed by every printable ASCII character, then each padding
+/// modifier (`-`, `_`, `0`) followed by every printable ASCII character, then
+/// the forms above. The padding probes hold the valid forms (`%-d`, `%_e`,
+/// `%0j`) and the malformed ones (`%-a`, `%-D`, `%-F`, `%_%`).
 fn percent_probes() -> Vec<String> {
-    (0x20u8..0x7f)
-        .map(|b| format!("%{}", b as char))
+    let printable = || (0x20u8..0x7f).map(char::from);
+    printable()
+        .map(|c| format!("%{c}"))
+        .chain(
+            ['-', '_', '0']
+                .into_iter()
+                .flat_map(move |pad| printable().map(move |c| format!("%{pad}{c}"))),
+        )
         .chain(MULTI_CHAR_SPECIFIERS.iter().map(|s| s.to_string()))
         .chain(WRONG_LETTER_FORMS.iter().map(|s| s.to_string()))
         .collect()
@@ -1146,4 +1155,189 @@ fn a_format_chrono_cannot_render_is_an_error_not_a_panic() {
         template::try_format(&now, "%Y-%m-%d").unwrap(),
         "2026-12-09"
     );
+}
+
+// ── Every specifier chrono formats (#61) ─────────────────────────────────────
+
+/// The numeric specifiers chrono 0.4.44 accepts a padding modifier on.
+const PADDABLE: &str = "YCGHIMSUVWdefgjklmqsuwy";
+
+#[test]
+fn the_escaper_keeps_j_q_and_a_padding_modifier_before_a_number() {
+    for kept in [
+        "%j", "%q", "%-d", "%_d", "%0e", "%-H", "%_j", "%0q", "%-s", "%-f",
+    ] {
+        assert_eq!(template::escape_nonspecifier_percent(kept), kept);
+    }
+    for pad in ['-', '_', '0'] {
+        for spec in PADDABLE.chars() {
+            let form = format!("%{pad}{spec}");
+            assert_eq!(template::escape_nonspecifier_percent(&form), form);
+        }
+    }
+}
+
+#[test]
+fn a_padding_modifier_before_anything_else_stays_literal() {
+    for (form, escaped) in [
+        ("%-a", "%%-a"),
+        ("%-D", "%%-D"),
+        ("%-F", "%%-F"),
+        ("%-T", "%%-T"),
+        ("%_%", "%%_%%"),
+        ("%-", "%%-"),
+        ("%0", "%%0"),
+        ("%-_d", "%%-_d"),
+        ("%03f", "%%03f"),
+        ("%#z", "%%#z"),
+    ] {
+        assert_eq!(template::escape_nonspecifier_percent(form), escaped);
+    }
+    let now = specifier_now();
+    for form in ["%-a", "%-D", "%-F", "%_%", "%#z"] {
+        assert_eq!(
+            render_path(&format!("Log/{form}/n.md"), &no_fields_map(), None, now),
+            format!("Log/{form}/n.md"),
+            "{form} writes as typed"
+        );
+    }
+    assert_eq!(
+        render_path("Log/%-/n.md", &no_fields_map(), None, now),
+        "Log/%-/n.md"
+    );
+}
+
+#[test]
+fn a_module_path_expands_j_q_and_the_padding_forms() {
+    // 2026-12-09 is day 343, in the fourth quarter.
+    let now = specifier_now();
+    for (path, expected) in [
+        ("Log/%j/n.md", "Log/343/n.md"),
+        ("Log/Q%q/n.md", "Log/Q4/n.md"),
+        ("Log/%-d/n.md", "Log/9/n.md"),
+        ("Log/%_d/n.md", "Log/ 9/n.md"),
+        ("Log/%0e/n.md", "Log/09/n.md"),
+        ("Log/%-m-%-d/n.md", "Log/12-9/n.md"),
+        ("Log/%%j/n.md", "Log/%j/n.md"),
+        ("Log/%%-d/n.md", "Log/%-d/n.md"),
+    ] {
+        assert_eq!(
+            render_path(path, &no_fields_map(), None, now),
+            expected,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn an_append_template_expands_the_same_specifiers() {
+    let module = dummy_module();
+    let render = |t: &str| {
+        render_append_template(
+            t,
+            &no_fields_map(),
+            &module,
+            &no_composites(),
+            &no_overrides(),
+            &no_overrides(),
+            specifier_now(),
+        )
+    };
+    // `%q` is the quarter: December is in the fourth.
+    assert_eq!(render("- 100%quality"), "- 1004uality");
+    assert_eq!(render("- day %j, %-d Dec"), "- day 343, 9 Dec");
+    // The [1.2.0] way to keep a literal `%` still holds.
+    assert_eq!(render("- %%j and %%-d"), "- %j and %-d");
+    assert_eq!(render("- 100%%quality"), "- 100%quality");
+}
+
+// ── Filename sanitizing in a module path (#71) ───────────────────────────────
+
+/// `render_path` with `pairs` as the field values, at a fixed time.
+fn render_with(path: &str, pairs: &[(&str, &str)]) -> anyhow::Result<String> {
+    let values = pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    template::render_path(path, &values, None, specifier_now())
+}
+
+#[test]
+fn a_rendered_filename_loses_its_trailing_dots_and_spaces() {
+    for (title, expected) in [
+        ("Done.", "Notes/Done"),
+        ("Done .", "Notes/Done"),
+        ("Done. . ", "Notes/Done"),
+        ("...", "Notes/"),
+    ] {
+        assert_eq!(
+            render_with("Notes/{{title}}", &[("title", title)]).unwrap(),
+            expected,
+            "{title:?}"
+        );
+    }
+    // Only the end of the whole filename: a dot before `.md` is a name Windows keeps.
+    assert_eq!(
+        render_with("Coffee/{{bean}}.md", &[("bean", "Foo.")]).unwrap(),
+        "Coffee/Foo..md"
+    );
+}
+
+#[test]
+fn a_control_character_in_a_rendered_filename_becomes_a_dash() {
+    assert_eq!(
+        render_with("Coffee/{{bean}}.md", &[("bean", "Foo\tBar")]).unwrap(),
+        "Coffee/Foo-Bar.md"
+    );
+    assert_eq!(
+        render_with("Coffee/{{bean}}.md", &[("bean", "Foo\n\u{1}Bar")]).unwrap(),
+        "Coffee/Foo-Bar.md"
+    );
+}
+
+#[test]
+fn folder_parts_of_a_rendered_path_are_left_alone() {
+    assert_eq!(
+        render_with("Notes/{{title}}/x.md", &[("title", "Done.")]).unwrap(),
+        "Notes/Done./x.md"
+    );
+    // Folder parts are out of #71's reach: a device-name folder still renders.
+    assert_eq!(
+        render_with("Coffee/{{origin}}/x.md", &[("origin", "CON")]).unwrap(),
+        "Coffee/CON/x.md"
+    );
+}
+
+#[test]
+fn a_device_name_filename_is_an_error_naming_the_rendered_path() {
+    for (path, value, rendered) in [
+        ("Coffee/{{bean}}.md", "CON", "Coffee/CON.md"),
+        ("Coffee/{{bean}}.md", "con.txt", "Coffee/con.txt.md"),
+        ("Coffee/{{bean}}.md", "Lpt9", "Coffee/Lpt9.md"),
+        ("Notes/{{bean}}", "CON", "Notes/CON"),
+        ("{{bean}}.md", "nul", "nul.md"),
+        ("Coffee/{{bean}}.md", "CON.", "Coffee/CON..md"),
+        ("Notes/{{bean}}", "aux.", "Notes/aux"),
+    ] {
+        let err = render_with(path, &[("bean", value)]).unwrap_err();
+        assert!(
+            err.to_string().contains(rendered),
+            "{path} with {value:?}: {err}"
+        );
+    }
+}
+
+#[test]
+fn a_name_that_only_starts_like_a_device_still_renders() {
+    for (value, rendered) in [
+        ("Console", "Coffee/Console.md"),
+        ("COM10", "Coffee/COM10.md"),
+        ("CONFIG", "Coffee/CONFIG.md"),
+        ("Icon", "Coffee/Icon.md"),
+    ] {
+        assert_eq!(
+            render_with("Coffee/{{bean}}.md", &[("bean", value)]).unwrap(),
+            rendered
+        );
+    }
 }
