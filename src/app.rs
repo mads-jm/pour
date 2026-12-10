@@ -963,24 +963,27 @@ impl App {
             None => return,
         };
 
-        let sub_field_count = self
+        let sub_fields = self
             .config
             .modules
             .get(&module_key)
             .and_then(|m| m.fields.iter().find(|f| f.name == field_name))
-            .and_then(|f| f.sub_fields.as_ref())
-            .map(|s| s.len())
-            .unwrap_or(0);
+            .and_then(|f| f.sub_fields.as_deref())
+            .unwrap_or_default();
 
         let (rows, adjusted) =
-            crate::data::field_presets::reconcile_rows(entry.rows.clone(), sub_field_count);
+            crate::data::field_presets::reconcile_rows(entry.rows.clone(), sub_fields.len());
 
         // Char count of the cell the editor lands on, so typing appends (#64).
-        let first_cell_len = rows
-            .first()
-            .and_then(|row| row.first())
-            .map(|v| v.chars().count())
-            .unwrap_or(0);
+        // 0 on a `static_select` column, where Backspace would cut the option.
+        let first_cell_len = match sub_fields.first() {
+            Some(sub) if sub.field_type == SubFieldType::StaticSelect => 0,
+            _ => rows
+                .first()
+                .and_then(|row| row.first())
+                .map(|v| v.chars().count())
+                .unwrap_or(0),
+        };
 
         if let Some(ref mut fs) = self.form_state {
             fs.composite_values.insert(field_name.to_string(), rows);

@@ -49,6 +49,39 @@ field_type = "number"
 prompt = "Grams"
 "####;
 
+// Same module with a `static_select` in column 0. Typing ignores that
+// column, and Backspace would cut a char off its option if the cursor sat
+// past 0.
+const SELECT_TOML: &str = r####"
+[vault]
+base_path = "/tmp/vault"
+
+[modules.soup]
+mode = "create"
+path = "Soup/log.md"
+
+[[modules.soup.fields]]
+name = "note"
+field_type = "text"
+prompt = "Note"
+
+[[modules.soup.fields]]
+name = "seasoning"
+field_type = "composite_array"
+prompt = "Seasoning"
+
+[[modules.soup.fields.sub_fields]]
+name = "item"
+field_type = "static_select"
+prompt = "Item"
+options = ["Salt", "Pepper"]
+
+[[modules.soup.fields.sub_fields]]
+name = "grams"
+field_type = "number"
+prompt = "Grams"
+"####;
+
 /// Form index of the `seasoning` row: preset row 0, `note` 1, `seasoning` 2.
 const TABLE_ROW: usize = 2;
 
@@ -67,7 +100,11 @@ fn type_str(app: &mut App, text: &str) {
 }
 
 fn make_app() -> App {
-    let config = Config::from_toml(TABLE_TOML).expect("parse");
+    make_app_from(TABLE_TOML)
+}
+
+fn make_app_from(toml: &str) -> App {
+    let config = Config::from_toml(toml).expect("parse");
     let transport = Transport::Fs(FsWriter::new(std::path::PathBuf::from("/tmp/vault")));
     let mut app = App::new(
         config,
@@ -347,4 +384,65 @@ fn delete_only_row_leaves_cursor_at_zero() {
     let fs = app.form_state.as_ref().unwrap();
     assert!(fs.composite_values["seasoning"].is_empty());
     assert_eq!(fs.cursor_position, 0);
+}
+
+// ---------------------------------------------------------------------------
+// A `static_select` column: the cursor stays at 0, so Backspace keeps the
+// option whole
+// ---------------------------------------------------------------------------
+
+#[test]
+fn select_column_enter_then_backspace_keeps_option() {
+    let mut app = make_app_from(SELECT_TOML);
+    seed_rows(&mut app, rows(&[("Salt", "5")]));
+    app.form_state.as_mut().unwrap().cursor_position = 9;
+
+    handle_key(&mut app, key(KeyCode::Enter));
+    assert_eq!(cursor(&app), 0);
+    handle_key(&mut app, key(KeyCode::Backspace));
+
+    assert_eq!(cell(&app, 0, 0), "Salt");
+}
+
+#[test]
+fn select_column_ctrl_p_with_editor_open_then_backspace_keeps_option() {
+    let mut app = make_app_from(SELECT_TOML);
+    save_preset(&mut app, "Basic", rows(&[("Pepper", "1")]));
+    seed_rows(&mut app, rows(&[("Salt", "5")]));
+
+    handle_key(&mut app, key(KeyCode::Enter));
+    let action = handle_key(&mut app, ctrl(KeyCode::Char('p')));
+    apply(&mut app, action);
+    assert_eq!(cursor(&app), 0);
+    handle_key(&mut app, key(KeyCode::Backspace));
+
+    assert_eq!(cell(&app, 0, 0), "Pepper");
+}
+
+#[test]
+fn select_column_delete_then_backspace_keeps_option() {
+    let mut app = make_app_from(SELECT_TOML);
+    seed_rows(&mut app, rows(&[("Salt", "1"), ("Pepper", "2")]));
+
+    handle_key(&mut app, key(KeyCode::Enter));
+    handle_key(&mut app, key(KeyCode::Delete));
+    assert_eq!(cursor(&app), 0);
+    handle_key(&mut app, key(KeyCode::Backspace));
+
+    let fs = app.form_state.as_ref().unwrap();
+    assert_eq!(fs.composite_values["seasoning"], rows(&[("Pepper", "2")]));
+}
+
+/// The 0 is per column: Delete landing on the number column next to the
+/// select still measures the cell.
+#[test]
+fn delete_onto_number_column_beside_select_measures_cell() {
+    let mut app = make_app_from(SELECT_TOML);
+    seed_rows(&mut app, rows(&[("Salt", "15"), ("Pepper", "2")]));
+
+    handle_key(&mut app, key(KeyCode::Enter));
+    app.form_state.as_mut().unwrap().composite_col = 1;
+    handle_key(&mut app, key(KeyCode::Delete));
+
+    assert_eq!(cursor(&app), 1, "char count of `2`");
 }
