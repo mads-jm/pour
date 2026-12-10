@@ -1,0 +1,143 @@
+---
+tags:
+  - spec
+  - release
+  - v1
+date created: Wednesday, December 9th 2026
+date modified: Wednesday, December 9th 2026
+status: active
+---
+
+# V1.3.0 Release Plan
+
+v1.3.0 is the option archive (#39). Everything else on the [v1.3.0 milestone](https://github.com/mads-jm/pour/milestone/2) is a bug that is small, or sits in code the archive work opens anyway. Draft PR #50 takes `1-3-staging` to `main`. This doc groups the work into cycles and lists what has to be true before the release.
+
+Drafted 2026-12-09, the day v1.2.0 shipped. The decisions below were made the same day.
+
+## How the Work Lands
+
+- All of it goes on `1-3-staging`. `main` (v1.2.0) was merged in at `2f8d642`.
+- Each cycle forks from `1-3-staging` into its own worktree and merges back once the Inspector approves:
+
+  ```bash
+  git checkout 1-3-staging && git merge --no-ff <cycle-branch>
+  ```
+
+- `[Unreleased]` in `CHANGELOG.md` gets an entry from every cycle.
+- __Merge #50 with a merge commit, not a squash__, so `git bisect` can still split the steps.
+
+## Decisions
+
+Made 2026-12-09.
+
+1. **Config authoring moves to v1.4**, on its own `1-4-staging`. Its steps 1, 3 and 4 rewrite the `config.rs` code that archive step 7 adds keys to, and two streams in that file at once means rework on both. Step 7's two `order` keys get hand-written checks, and v1.4's key table turns them into rows. [[pour-config-authoring]] D8 and §7 get rewritten to match.
+2. **`config_version` stays `0.5.0`** for the archive. It is already in `Config::CURRENT_CONFIG_VERSION` and both `resources/*.toml`. The token change takes `0.6.0` in v1.4.
+3. **#69 gets option 2**: document an HTTPS route and print it in the `pour serve` banner. Options 1 and 3, plus #51 and #60, go to a PWA milestone.
+4. **#61: the escaper learns chrono's full specifier set first**, including `%j`, `%q` and padding modifiers such as `%-d`. Every template path that works today keeps writing to the same place.
+5. **#67 returns 409 with `note_exists`.** `sw.js` and `app.js` branch on `error.code`: `note_exists` is final and leaves the queue, and `idempotency_replay_in_flight` (also a 409) stays queued. The API contract documents both.
+6. **#63 folds into archive step 7**, which puts an age hint in the same right-hand column as the ▼ hint.
+
+## Issues: In or Out
+
+| # | Title (short) | Size | Verdict |
+|---|---|---|---|
+| #39 | Option archive | L | **in**, it's the release |
+| #73 | Form panics with a dropdown open at 1–5 columns | S | **in**. Fixed in step 6b |
+| #63 | ▲/▼ hint covers a character | S | **in**, with step 7. `render_overflow_hints` draws inside the box and has about 8 callers |
+| #64 | Table editor stale cursor | S | **in**. Enter on a table resets row and column only, and `apply_field_preset` sets `cursor_position = 0` |
+| #67 | Collisions return 500, PWA retries forever | M | **in**. #66 made this reachable, and archive autocreate hits the same create path |
+| #68 | API tests for #65, #66 | S | **in**, with #67 |
+| #59 | Filesystem create isn't atomic | S | **in**, with #67. It edits the same `create_file` check that #67 has to type |
+| #69 | PWA queue never runs on plain-HTTP LAN | S | **in as option 2** |
+| #70 | `--version`, `--help` read as modules | S | **in**. Lands before step 8, which adds `pour shelf` to the same dispatch |
+| #61 | Template paths don't escape `%` | S | **in**. Archive templates are the main users of template paths |
+| #71 | Filenames keep trailing dots, control characters, `CON.txt` | S | **in**. `sanitize_filename` also decides archived-name matching, so it settles before the manual test |
+| #72 | Update mode reads a YAML comment as part of the value | S | **in**. Switch `output/update.rs` and the toggle prefill in `tui/loop_.rs` to `read_frontmatter_uncommented` |
+| #51 | Edit loses to in-flight original | M–L | **out**. Needs a product decision, and only happens with a service worker, which the LAN setup never gets (#69) |
+| #60 | Idempotency keys lost on restart | M | **out**. Needs a persistence design |
+
+#74 (status-line success and error styles) and #75 (priors panel not recomputed after async fills) are in the [v1.3.x milestone](https://github.com/mads-jm/pour/milestone/5). #24 (pasted control characters) overlaps #71 but belongs with the text-input work. #71 strips control characters at the filename regardless.
+
+## Cycles
+
+| Cycle | Issues | Touches | Size | Status |
+|---|---|---|---|---|
+| Archive steps 1–5b | #39 | | | merged |
+| Archive step 6a: dropdown keys, D7 prompt, restock overlay | #39 | `src/tui/form/` | M | merged `b3d15d6` |
+| Archive step 6b: archived options in the dropdown | #39, #73 | `src/tui/form/`, `src/data/` | M | merged `fe43290` |
+| Archive step 7: shelf order + #63 | #39, #63 | `src/data/`, `src/config_archive.rs`, `src/tui/mod.rs`, `src/tui/form/render/` | M | scoping |
+| A. CLI flags and serve banner | #70, #69 | `src/main.rs`, `src/server/startup.rs`, `Guide-Phone-Capture.md` | S | open |
+| B. Create collisions | #59, #67, #68 | `src/transport/`, `src/output/mod.rs`, `src/server/handlers/submit/write_step.rs`, `src/server/dto/`, `web/sw.js`, `web/app.js`, API contract, OpenAPI | M | open |
+| C. Table editor cursor | #64 | `src/tui/form/key/mod.rs`, `src/app.rs` | S | open |
+| D. Names and values | #61, #71, #72 | `src/autocreate.rs`, `src/output/template.rs`, `src/output/update.rs`, `src/tui/loop_.rs` | S | open |
+| Archive step 8: shelf screen | #39 | new screen, `src/main.rs` | L | after step 7 and A |
+| Archive step 9: docs | #39 | `pour - docs/`, `README.md` | M | after step 8 |
+| Docs pass | none | `pour - docs/`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md` | M | after every cycle above |
+| Release | none | docs, `Cargo.toml` | S | after the docs pass and the manual test |
+
+A, B, C and D can run beside step 7. A and B don't touch `src/tui/`. D shares `data/mod.rs` with step 7, so watch for conflicts there.
+
+Cycle notes:
+
+- **A.** Must merge before step 8. `--help` lists `shelf` once it exists, and step 8 adds that line.
+- **B.** One typed "a note already exists" error from both transports, used by #59's no-clobber rename and by #67's final status. #68's #66 test then asserts the new code. Bump the shell cache (`CACHE_VERSION` `v6` to `v7`).
+- **D.** The #61 escaper has to pass through every chrono specifier the current paths use (decision 4). #71 can change names: test it against names that exist today.
+
+## Release Gates
+
+**Code**
+
+- [ ] Archive steps 7 to 9 merged, and every in-scope cycle merged
+- [ ] CI green on #50: fmt, clippy and test on ubuntu and windows, doc, file-size. The shelf screen has to fit the 800-line limit
+- [ ] `Cargo.toml` and `Cargo.lock` go from `1.2.0` to `1.3.0` (MINOR: the archive and `pour shelf` are new)
+
+**CHANGELOG**
+
+- [ ] `[Unreleased]` becomes `[1.3.0] — <date> — <title>`
+- [ ] Upgrade notes for each change that can stop a config loading or change what Pour writes. At least: the `0.5.0` guard, and that a `0.4.0` config is not protected; update mode refusing a multi-line value (step 3); the collision status for API clients (#67); unknown `-` flags becoming usage errors (#70); any filename change from #71
+
+**Docs** (CLAUDE.md's list, plus what the archive adds)
+
+- [ ] `02 references/field-types.md`: `archive` table, `order`, `format = "date"`
+- [ ] `02 references/keyboard-shortcuts.md`: dropdown archive keys, shelf screen keys, dashboard shelf entry
+- [ ] `04 architecture/System-Architecture-Overview.md`: `src/shelf/`, the shelf screen, `config_archive.rs`, `move_note.rs`, `rewrite_note.rs`
+- [ ] `08 specs/pour-design-spec.md`: deviations annotated inline
+- [ ] `08 specs/pour-option-archive.md`: status line, §12 ticks, §13 open questions answered or carried
+- [ ] `08 specs/pour-api-contract.md` and `02 references/pour-openapi.yaml`: #67's status and code
+- [ ] `01 concepts/Inline-Note-Creation.md`, `The-3-Tier-Data-Fallback`, `03 guides/Guide-Config-to-Vault.md`, `Guide-Phone-Capture.md` (#69)
+- [ ] `09 milestones/v1.0.0-Release.md` and `v0.2.0-Foundation.md`: limitations and gates
+- [ ] `00 index/`: link the PR record
+- [ ] `README.md`: archive config example, `pour shelf`, `--version`, dependency table if `Cargo.toml` changed
+- [ ] `CLAUDE.md`: the overview adds `pour shelf`
+- [ ] `pour - docs/10 PRs/v1.3.0-<title>.md` record, as v1.2.0 has
+- [ ] [[pour-config-authoring]] D8 and §7 rewritten to match decision 1
+- [ ] [[pour-v1.2.0-plan]] status set to shipped
+
+**PR #50**
+
+- [ ] A closing keyword before every fixed issue number
+- [ ] Merge commit, not squash. Don't push a tag. Approve `production`. Check that the release has a Linux and a Windows archive and that `install.sh` picks it up. Close the milestone
+- [ ] `RELEASE` secret still valid. Check its expiry date rather than assume
+
+**Manual test in real Obsidian**
+
+Use a scratch vault, a temp `POUR_HOME` and `POUR_CONFIG`, and an Obsidian profile whose Local REST API is not the live vault's. Over both transports:
+
+- [ ] Archive from the dropdown. The note moves to `archive/`, the log row closes, the status key flips, and old `[[wikilinks]]` still resolve in Obsidian
+- [ ] Restock from the D7 prompt, from the `Ctrl+E` list and from the shelf screen. The note moves back, a row is added, and the capture continues with the option selected. Note whether the API restock ever needs its 404 retry
+- [ ] How long the archive listing lags after a move over the API, and how long the first `Ctrl+E` takes against a real archive folder
+- [ ] Retype an archived name with `allow_create`. You get the prompt and no second note
+- [ ] Autocreate a new bean. Bag 1 is seeded
+- [ ] Shelf order and the age hint, including a legacy `roast_date` that shows `~`
+- [ ] A frontmatter key with a YAML comment, and a template with no `archive/` folder yet
+- [ ] A wrong `base_path` in API mode refuses to move anything
+- [ ] #65 and #66 against real Obsidian
+- [ ] `pour serve` with an archived name submitted. It gets linked, the `option_archived` warning comes back, and nothing is created
+
+## Risks
+
+- **The 409 overload.** `idempotency_replay_in_flight` is a retryable 409, and `sw.js` keeps every 4xx queued. #67's drain branch has to read `error.code`. On plain HTTP there is no service worker, so `app.js` has to show the final error as well.
+- **#67 and #60 together.** After a server restart, a retried create whose first attempt landed gets the new "note exists" error, a failure for a capture that is in the vault. The message should name the path so the user can check.
+- **#71 can change names.** `sanitize_filename` decides both a new note's stem and archived-name matching. Stripping a trailing dot means a value that used to match an existing `Foo..md` no longer does.
+- **Step 8 size.** The shelf screen has flags, fixes, rollups and a picker. The flags and their one-key fixes are the natural cut if it runs long.
+- **Docs volume.** The archive touches more reference docs than v1.2.0 did. Step 9 and the docs pass are both needed. Don't fold them together.
