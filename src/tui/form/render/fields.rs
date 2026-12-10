@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph},
+    widgets::{Block, Borders, Clear, List, ListItem, Paragraph},
 };
 
 use crate::app::FormState;
@@ -427,7 +427,7 @@ pub(super) fn render_fields(
             String::new()
         };
         let rows = active_top..active_bottom;
-        render_select_options(frame, area, rows, field, form_state, &search);
+        super::select::render_select_options(frame, area, rows, field, form_state, &search);
     }
 
     // If active field is a textarea AND the editor is open, render the text editor overlay
@@ -501,186 +501,6 @@ fn is_single_line_input(field_type: &FieldType) -> bool {
         field_type,
         FieldType::Text | FieldType::Number | FieldType::Counter
     )
-}
-
-/// Render a scrollable options list for select fields.
-///
-/// `field_rows` are the select's rows, counted from the top of `area`; the
-/// list opens under them, or above them near the bottom of the form.
-/// `search` is the current search buffer text. When non-empty, only
-/// options matching the search (case-insensitive substring) are shown. An
-/// empty `search` means show all options (the standard closed-list behaviour).
-fn render_select_options(
-    frame: &mut Frame,
-    area: Rect,
-    field_rows: std::ops::Range<usize>,
-    field: &FieldConfig,
-    form_state: &FormState,
-    search: &str,
-) {
-    let all_options = match form_state.field_options.get(&field.name) {
-        Some(opts) if !opts.is_empty() => opts,
-        _ => return,
-    };
-
-    // Apply search filter when the buffer is non-empty.
-    let filtered: Vec<&String>;
-    let options: &[&String] = if search.is_empty() {
-        filtered = all_options.iter().collect();
-        &filtered
-    } else {
-        filtered = all_options
-            .iter()
-            .filter(|o| o.to_lowercase().contains(&search.to_lowercase()))
-            .collect();
-        &filtered
-    };
-
-    let current_value = form_state
-        .field_values
-        .get(&field.name)
-        .map(|s| s.as_str())
-        .unwrap_or("");
-
-    // Both boxes open on the side the unfiltered list picks, so typing a
-    // search never moves them across the field.
-    let side = super::anchor::select_min(all_options.len());
-
-    // When searching and no options match, show a "+ Create" affordance hint.
-    if options.is_empty() {
-        let hint_area = Rect {
-            x: area.x + 4,
-            width: area.width.saturating_sub(8).min(40),
-            ..super::anchor::overlay_rows(area, field_rows, side, 3)
-        };
-        if hint_area.height < 3 {
-            return;
-        }
-        let create_line = Line::from(vec![
-            Span::styled(
-                "  + ",
-                Style::default()
-                    .fg(Color::Green)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("Create ", Style::default().fg(Color::Green)),
-            Span::styled(
-                format!("\"{search}\""),
-                Style::default()
-                    .fg(Color::Green)
-                    .add_modifier(Modifier::BOLD),
-            ),
-        ]);
-        let hint = Paragraph::new(create_line).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" New ")
-                .border_style(Style::default().fg(Color::Green)),
-        );
-        frame.render_widget(Clear, hint_area);
-        frame.render_widget(hint, hint_area);
-        return;
-    }
-
-    let full = u16::try_from(options.len())
-        .unwrap_or(u16::MAX)
-        .saturating_add(2);
-    let options_area = Rect {
-        x: area.x + 4,
-        width: area.width.saturating_sub(8).min(40),
-        ..super::anchor::overlay_rows(area, field_rows, side, full)
-    };
-
-    if options_area.height < 3 {
-        return;
-    }
-
-    let items: Vec<ListItem> = options
-        .iter()
-        .map(|opt| {
-            let is_selected = opt.as_str() == current_value;
-            let base_style = if is_selected {
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(Color::White)
-            };
-            let marker = if is_selected { "▸ " } else { "  " };
-
-            // When filtering, highlight the matched portion within the option text.
-            // We use char-level comparison to find the match position in the original
-            // string, avoiding byte-index misalignment from case folding.
-            if !search.is_empty() {
-                let search_chars: Vec<char> =
-                    search.chars().flat_map(|c| c.to_lowercase()).collect();
-                let match_pos = opt.char_indices().find_map(|(byte_idx, _)| {
-                    let remaining = &opt[byte_idx..];
-                    let mut opt_chars = remaining.chars();
-                    let mut matched_bytes = 0usize;
-                    for &sc in &search_chars {
-                        match opt_chars.next() {
-                            Some(oc) if oc.to_lowercase().next() == Some(sc) => {
-                                matched_bytes += oc.len_utf8();
-                            }
-                            _ => return None,
-                        }
-                    }
-                    Some((byte_idx, matched_bytes))
-                });
-                if let Some((match_start, match_len)) = match_pos {
-                    let before = &opt[..match_start];
-                    let matched = &opt[match_start..match_start + match_len];
-                    let after = &opt[match_start + match_len..];
-                    let highlight_style = if is_selected {
-                        Style::default()
-                            .fg(Color::Cyan)
-                            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
-                    } else {
-                        Style::default()
-                            .fg(Color::Yellow)
-                            .add_modifier(Modifier::BOLD)
-                    };
-                    let line = Line::from(vec![
-                        Span::styled(format!("{marker}{before}"), base_style),
-                        Span::styled(matched, highlight_style),
-                        Span::styled(after, base_style),
-                    ]);
-                    return ListItem::new(line);
-                }
-            }
-
-            ListItem::new(Line::from(Span::styled(
-                format!("{marker}{opt}"),
-                base_style,
-            )))
-        })
-        .collect();
-
-    let list = List::new(items).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(" Options ")
-            .border_style(Style::default().fg(Color::Yellow)),
-    );
-    // Inner area excludes borders
-    let inner = Rect {
-        x: options_area.x + 1,
-        y: options_area.y + 1,
-        width: options_area.width.saturating_sub(2),
-        height: options_area.height.saturating_sub(2),
-    };
-    // Draw from the offset that keeps the selected option in the box, on its
-    // last row once past the first screenful; the ▲/▼ hints use the same one.
-    let selected_idx = options
-        .iter()
-        .position(|o| o.as_str() == current_value)
-        .unwrap_or(0);
-    let scroll = selected_idx.saturating_sub(inner.height as usize - 1);
-    let mut list_state = ListState::default().with_offset(scroll);
-    frame.render_widget(Clear, options_area);
-    frame.render_stateful_widget(list, options_area, &mut list_state);
-    crate::tui::render_overflow_hints(frame, inner, options.len(), scroll);
 }
 
 /// Render a bordered text editor overlay for textarea fields.

@@ -808,6 +808,10 @@ pub async fn handle_check_archived(app: &mut App, field_name: &str, value: &str,
             app.set_status_warning(crate::autocreate::archive_check_failed_message(value, &e));
         }
     }
+    // Opening the sub-form closed the dropdown without a pick.
+    if let Some(ref mut fs) = app.form_state {
+        tui::form::shelf::archived::forget_if_closed(fs);
+    }
 }
 
 /// After a note from `template_name` is written: each `allow_create`

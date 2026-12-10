@@ -6,7 +6,7 @@ aliases:
   - shelf
   - bag log
 date created: Tuesday, November 10th 2026, 4:29:24 pm
-status: draft — in progress (§12 steps 1 to 5 and 6a done)
+status: draft — in progress (§12 steps 1 to 6 done)
 date modified: Tuesday, November 10th 2026, 6:39:52 pm
 ---
 
@@ -233,7 +233,7 @@ Restocking an option that's already on the shelf is allowed from the shelf scree
 
 Pick an archived option for this capture only. Nothing in the vault changes. The capture writes `[[<name>]]` as usual, and it resolves because the name is unique (§4.1). This covers backfilling a brew from a finished bag.
 
-*[As built: in the TUI, a typed name that matches an archived option opens the D7 prompt, and `o` there is a use once. The field takes the archived note's name as the folder lists it, the dropdown closes, and no status message appears, since the user chose it. A use once without asking happens only at submit, for a value that never went through the dropdown, such as one a preset filled in, and the summary says so (§6.4). Picking an archived option from a list waits for `Ctrl+O` in step 6b.]*
+*[As built: in the TUI, a typed name that matches an archived option opens the D7 prompt, and `o` there is a use once. The field takes the archived note's name as the folder lists it, the dropdown closes, and no status message appears, since the user chose it. A use once without asking happens only at submit, for a value that never went through the dropdown, such as one a preset filled in, and the summary says so (§6.4). Picking an archived option from the dropdown's archived list (`Ctrl+E`, §8.1) opens the same prompt, and `o` there is the same use once.]*
 
 ### 6.4 Create (bag 1)
 
@@ -299,7 +299,9 @@ Typing an exact archived name into an `allow_create` select and confirming opens
 
 *[As built (step 6a): confirming a typed archived name opens the D7 prompt as described. The match ignores case and surrounding spaces, and also matches on the sanitized filename, as the on-shelf check does. `r` reads the note with `shelf::find` and opens the restock overlay: `added` first, holding today, then each restock field labelled with its template prompt and holding its `restock_defaults` value. Each row takes input as the sub-form takes that field type, except that a `Ctrl` letter types nothing. `Enter` on `[ restock ]` calls restock once with every restock field, a cleared one as `""`. After a restock that writes its row, a new value in an `allow_create` `static_select` row joins the template field's `options` in `config.toml`, through the step the sub-form runs after a create. A refused date or value keeps the overlay open. Success, `NoRow` and `MaybeWritten` all leave the note on the shelf, so the field takes the name and the name joins the options and the cache; the last two also put the message on the status line. Any other refusal closes the overlay and leaves the field alone. `Esc` on the prompt or the overlay leaves the field and the typed search text as they were before `Enter`. The date prompt, the D7 prompt and the overlay each take every key, so each is drawn at any terminal size, shrunk to fit with its key hints kept.]*
 
-*[Deviation: `Ctrl+O` and `Enter` on an archived option wait for step 6b, which reuses the D7 prompt built here.]*
+*[Deviation: the key is `Ctrl+E`, not `Ctrl+O`. Stock zellij takes `Ctrl+O` for its session mode, and Pour already works around zellij taking `Ctrl+S` and `Ctrl+P`. `Ctrl+E` is free in zellij, tmux and GNU screen, and nothing in Pour used it. Every footer hint, doc and test says `Ctrl+E`.]*
+
+*[As built (step 6b): `Ctrl+E` works only while an archive-enabled select's dropdown is open, where the footer shows `^E show archived` or `^E hide archived`. In that one state the footer leaves out the `s save` and `d delete` hints, which don't act with a dropdown open, so `^D` and `^E` both fit at 80 columns. Everywhere else `Ctrl+E` does nothing and types no `e`, as `Ctrl+D` does. The first press in a form lists `<source>/<archive.folder>/` over the active transport, the folder `data::find_archived` reads, and reads the frontmatter of at most 500 listed notes, the cap the priors corpus uses, one request at a time. Over the API that is one listing GET plus one GET per note read, so N archived notes cost 1 + min(N, 500) requests, sent one after another, and the UI waits for them (ADR-003). A read that fails leaves that note undated, and when the API is unreachable the notes after it aren't read. Notes past the cap list last, undated. The list is kept for the rest of the form, so later presses send nothing, and each new dropdown opens with on-shelf options only. The date is the key `archive.keys` names for `last_removed`, and only a `YYYY-MM-DD` value counts; otherwise the row shows `—`. When the row is too narrow for the name and the date, the date is left off. An empty or missing archive folder shows one row, `no archived options`, and any other listing failure goes on the status line and shows nothing. On options from the cache tier or from nothing, the status line says the vault is unavailable. `Up` and `Down` move through the on-shelf options and then the archived ones and write the name into the field, but only `Enter` picks an archived option, through the D7 prompt, with no further request. Leaving the dropdown any other way puts back the value the field held before the highlight moved onto an archived option: `Esc`, `Tab`, `Shift+Tab`, `Ctrl+E`, a preset that skips a `preset_exclude` field, or a new name that opens the sub-form, if the sub-form is then cancelled. A preset saved with `Ctrl+S` meanwhile saves that earlier value. A name already in the field from an earlier `o` stays. `Ctrl+D` does nothing on an archived option and its hint hides. After a restock from the list the name is on the shelf and out of the archived part. After an archive with the list loaded, the option joins the archived part, dated with the removal date just confirmed.]*
 
 ### 8.2 Ordering
 
@@ -309,7 +311,7 @@ This reads frontmatter at form open, but only for on-shelf notes. Archived notes
 
 **Recent order (`order = "recent"`).** On-shelf options sort by the last time this field picked them, newest first. Options never picked follow in listing order.
 
-**Archived options**, when shown, always sort by `last_removed` descending, whatever `order` says.
+**Archived options**, when shown, always sort by `last_removed` descending, whatever `order` says. *[As built (step 6b): archived order is built. Options without a usable date follow in listing order. On-shelf order is still the listing order until step 7.]*
 
 Recent picks go in a new `~/.pour/cache/recent_options.json`, keyed `"<module>.<field>"` → `{ "<option>": "<RFC 3339 timestamp>" }`, and are written after a successful save. It's per machine. Captures submitted through `pour serve` record on the server host. Entries for options that no longer exist are pruned on write.
 
@@ -375,7 +377,7 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 - **Same name in both folders.** From a hand copy or a sync conflict. The dropdown shows the on-shelf copy. Archive and restock refuse to act on that name and point at the shelf screen. *[As built: the refusal says the name is in both folders and to keep one of the two notes. There's no shelf screen to point at yet.]*
 - **Empty shelf.** Archiving the last on-shelf option leaves an empty list. That is a valid answer, not a cue to serve the cache. Depends on #40.
 - **Offline / cache tier.** The cache stores the on-shelf listing only. Archive and restock need a live transport. With none, the keys show "vault unavailable". *[As built: when a field's options came from the cache tier or from nothing, `Ctrl+D` opens no prompt, writes nothing, and the status line says the vault is unavailable. The D7 prompt only opens after the archive folder was read, so it always has a live transport.]*
-- **Listing lag after a move.** *[Known limit: over the API, a form opened right after an archive or restock may still list the note where it was, until Obsidian's index catches up with the rename. The dropdown open at the time is updated from the operation's result, not from a new listing.]*
+- **Listing lag after a move.** *[Known limit: over the API, a form opened right after an archive or restock may still list the note where it was, until Obsidian's index catches up with the rename. The dropdown open at the time is updated from the operation's result, not from a new listing. The same goes for `Ctrl+E`: an option archived in this form before its first `Ctrl+E` may be missing from the archive listing until Obsidian catches up. Once the list is loaded, an archive or restock in the same form updates it from the result, and a name on the shelf never shows in the archived part, even if a lagging listing still holds it.]*
 - **No `date` key.** Lazy seed leaves `added` blank.
 - **Legacy `roast_date` values.** Anything that isn't `YYYY-MM-DD` counts as missing for shelf order, so the option sorts by its fallback key and shows `~`. The next restock writes a valid date. Pour never rewrites the old value on its own.
 - **Restock fields missing at top level** (old notes). The seed row leaves those cells blank, and restock defaults are empty.
@@ -406,14 +408,14 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
    - 5b. ~~§6.4's bag-1 seed in autocreate (TUI and server), the archived-match check sharing one helper with the listing (§9), the server's `option_archived` warning, and the `config_version` question. The CHANGELOG entry for the archive table goes here, where the table first changes what Pour writes.~~ Done, with the changes noted in §5, §6.4, §8.1 and §9. The TUI's use once stands in for the D7 prompt until step 6, and the schema is at `config_version` `0.5.0`.
 6. Split in two:
    - 6a. ~~`Ctrl+D` and its date prompt, the D7 prompt for a typed archived name, the restock overlay, and a bounded retry on a 404 after restock's move.~~ Done, with the changes noted in §6.2, §6.3, §6.4, §8.1 and §10.
-   - 6b. `Ctrl+O` to show archived options, `Enter` on one opening the D7 prompt, and the `last_removed` hint and sort.
+   - 6b. ~~`Ctrl+O` to show archived options, `Enter` on one opening the D7 prompt, and the `last_removed` hint and sort.~~ Done, on `Ctrl+E`, with the changes noted in §6.3, §8.1, §8.2 and §10.
 7. Shelf order (`archive.order`, the age hint, the `order` key), then `order = "recent"` and `recent_options.json`.
 8. Shelf screen.
 9. Docs: [[field-types]], [[Inline-Note-Creation]], [[The-3-Tier-Data-Fallback]], [[System-Architecture-Overview]], README, and the bean Templater template note in §6.4.
 
 ## 13. Open questions
 
-1. Final key choices for §8.1 and the dashboard shelf entry, checked against the keymap. *[Answered for `Ctrl+D` in step 6a. It had no binding of its own in the form. Before, it reached the `d` delete-preset key on the preset row and typed a `d` into fields and search buffers. Now the form catches it first, so it does neither. `Ctrl+O` and the shelf entry are still open.]*
+1. Final key choices for §8.1 and the dashboard shelf entry, checked against the keymap. *[Answered for `Ctrl+D` in step 6a. It had no binding of its own in the form. Before, it reached the `d` delete-preset key on the preset row and typed a `d` into fields and search buffers. Now the form catches it first, so it does neither. The shelf entry is still open.]* *[Answered for archived options in step 6b: `Ctrl+E`, not the proposed `Ctrl+O`. See the deviation note in §8.1.]*
 2. Should `labels` default to something shorter than field names, or is naming them in config enough?
 3. Does archiving want an optional undo toast, given that restock already reverses it but adds a row? Current answer: no, fix it in the shelf screen.
 

@@ -2,7 +2,9 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::{ArchivedPrompt, DatePrompt, ShelfAction, ShelfPrompt, archive_enabled, listed};
+use super::{
+    ArchivedPrompt, DatePrompt, ShelfAction, ShelfPrompt, archive_enabled, archived, listed,
+};
 use crate::app::{App, FormState};
 use crate::data::OptionsTier;
 use crate::tui::form::FormAction;
@@ -200,6 +202,7 @@ fn archived_key(form_state: &mut FormState, prompt: ArchivedParts, key: KeyEvent
             })
         }
         KeyCode::Char('o') | KeyCode::Char('O') => {
+            archived::picked(form_state, &prompt.field_name);
             form_state
                 .field_values
                 .insert(prompt.field_name.clone(), prompt.name);

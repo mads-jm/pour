@@ -12,6 +12,7 @@ use crate::app::{
     CalloutTitleEdit, FormState, PresetDialogFocus, PresetDialogTarget, PresetSaveDialog,
 };
 use crate::tui::form::FormAction;
+use crate::tui::form::shelf::archived;
 
 // ── Callout title overlay — render ───────────────────────────────────────────
 
@@ -328,10 +329,11 @@ pub(in crate::tui::form) fn handle_preset_save_key(
                     }
                 }
                 PresetDialogTarget::Module => {
-                    let visible_indices = crate::visibility::visible_field_indices(
-                        &module.fields,
-                        &form_state.field_values,
-                    );
+                    // An archived option the highlight is on was never
+                    // picked, so the field saves the value it held before.
+                    let field_values = archived::chosen_values(form_state);
+                    let visible_indices =
+                        crate::visibility::visible_field_indices(&module.fields, &field_values);
                     let mut values = std::collections::HashMap::new();
                     for &ci in &visible_indices {
                         let field = &module.fields[ci];
@@ -341,11 +343,7 @@ pub(in crate::tui::form) fn handle_preset_save_key(
                         if field.field_type == crate::config::FieldType::CompositeArray {
                             continue;
                         }
-                        let val = form_state
-                            .field_values
-                            .get(&field.name)
-                            .cloned()
-                            .unwrap_or_default();
+                        let val = field_values.get(&field.name).cloned().unwrap_or_default();
                         if !val.is_empty() {
                             values.insert(field.name.clone(), val);
                         }

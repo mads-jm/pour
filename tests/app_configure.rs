@@ -332,6 +332,7 @@ fn make_form_state(
         search_buffers: HashMap::new(),
         sub_form: None,
         shelf_prompt: None,
+        archived: Default::default(),
         preset_names: Vec::new(),
         preset_descriptions: Vec::new(),
         selected_preset_name: None,

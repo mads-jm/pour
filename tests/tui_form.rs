@@ -3787,3 +3787,38 @@ fn the_summary_column_shows_when_it_fits_and_drops_first() {
     let yield_cells = right_of(&rows[row_with(&rows, "Yield")], 66);
     assert_eq!(yield_cells.split_whitespace().count(), 5);
 }
+
+/// #73: a select's open dropdown in a terminal 1 to 5 columns wide. Its box
+/// starts at column 4, so its `▼` overflow hint landed outside the buffer and
+/// drawing panicked. Seen at heights 11 and 12.
+#[test]
+fn an_open_dropdown_draws_in_a_terminal_a_few_columns_wide() {
+    let mut app = make_app();
+    let fs = app.form_state.as_mut().unwrap();
+    fs.active_field = 3; // origin, after the preset row
+    fs.active_config_idx = Some(2);
+    fs.dropdown_open = true;
+    for value in ["", "Kenya"] {
+        app.form_state
+            .as_mut()
+            .unwrap()
+            .field_values
+            .insert("origin".to_string(), value.to_string());
+        for width in 1..=5 {
+            for height in [11, 12] {
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+                        .expect("terminal");
+                let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    terminal
+                        .draw(|frame| pour::tui::form::render(&app, frame))
+                        .map(|_| ())
+                }));
+                assert!(
+                    matches!(drawn, Ok(Ok(()))),
+                    "{width}x{height} with {value:?}"
+                );
+            }
+        }
+    }
+}

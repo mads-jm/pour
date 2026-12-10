@@ -1,12 +1,15 @@
 //! Archive and restock from the dropdown (option-archive spec §6, §8.1).
 //!
 //! `Ctrl+D` on an archive-enabled select's open dropdown opens the date
-//! prompt for the highlighted option. A typed name that turns out to be
-//! archived opens the D7 prompt, whose `r` opens the restock overlay. Each
-//! takes every key while it's open, and none of them touches the vault: a
-//! confirmed prompt returns a [`ShelfAction`], which the event loop runs
-//! through [`crate::shelf`] (`tui::shelf`).
+//! prompt for the highlighted option. `Ctrl+E` there shows the field's
+//! archived options under the on-shelf ones ([`archived`]). A typed name that
+//! turns out to be archived, or `Enter` on an archived option, opens the D7
+//! prompt, whose `r` opens the restock overlay. Each prompt takes every key
+//! while it's open, and none of them touches the vault: a confirmed prompt,
+//! like the first `Ctrl+E` for a field, returns a [`ShelfAction`], which the
+//! event loop runs through [`crate::shelf`] or [`crate::data`] (`tui::shelf`).
 
+pub mod archived;
 pub(super) mod key;
 pub(super) mod render;
 
@@ -155,8 +158,8 @@ impl RestockOverlay {
     }
 }
 
-/// What the event loop does for a confirmed prompt. Each one reaches the
-/// vault through the app's transport.
+/// What the event loop does for a confirmed prompt or a first `Ctrl+E`.
+/// Each one reaches the vault through the app's transport.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ShelfAction {
     /// The date prompt was confirmed: archive `name` on `removed`.
@@ -174,6 +177,9 @@ pub enum ShelfAction {
         added: String,
         values: HashMap<String, String>,
     },
+    /// The first `Ctrl+E` for a field in this form: list its archived
+    /// options with their dates, then show them.
+    ListArchived { field_name: String },
 }
 
 /// The options the dropdown shows for `field`: all of them, or on an
@@ -199,7 +205,7 @@ pub fn listed(form_state: &FormState, field: &FieldConfig) -> Vec<String> {
         .collect()
 }
 
-/// Whether `Ctrl+D` and its footer hint apply to `field`: a `dynamic_select`
+/// Whether `Ctrl+D`, `Ctrl+E` and their footer hints apply to `field`: a `dynamic_select`
 /// whose template has an archive table.
 pub fn archive_enabled(config: &Config, field: &FieldConfig) -> bool {
     field.field_type == FieldType::DynamicSelect && config.field_archive(field).is_some()
