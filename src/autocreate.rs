@@ -10,7 +10,7 @@ use crate::config::{
 use crate::data::cache::Cache;
 use crate::output::frontmatter::format_value;
 use crate::output::template::{escape_nonspecifier_percent, try_format};
-use crate::transport::{Transport, TransportReadError};
+use crate::transport::{NoteExists, Transport, TransportReadError};
 use chrono::{DateTime, Local};
 use std::collections::HashMap;
 
@@ -519,6 +519,8 @@ pub fn resolve_template_path(
 /// land outside the field's `source` folder, where the name may be taken. A
 /// bare stub is checked against an option list that can be stale. A `create`
 /// module's path can render to a note an earlier capture wrote (#65, #66).
+///
+/// A refusal is a [`NoteExists`], whichever check made it.
 pub async fn create_new_note(
     transport: &Transport,
     vault_path: &str,
@@ -526,7 +528,10 @@ pub async fn create_new_note(
 ) -> anyhow::Result<()> {
     match transport.read_file(vault_path).await {
         Err(TransportReadError::NotFound) => transport.create_file(vault_path, content).await,
-        Ok(_) => anyhow::bail!("a note already exists at {vault_path}"),
+        Ok(_) => Err(NoteExists {
+            vault_path: vault_path.to_string(),
+        }
+        .into()),
         Err(e) => Err(e.into()),
     }
 }

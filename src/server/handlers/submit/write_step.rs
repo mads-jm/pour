@@ -2,7 +2,8 @@
 ///
 /// Dispatches to the appropriate output function based on the module's
 /// `WriteMode`. On success, populates `ctx.vault_path`. On failure, returns
-/// a ready `Response` with a 500 `write_error` envelope.
+/// a ready `Response`: 409 `note_exists` when a create found a note at its
+/// path, else a 500 `write_error` envelope.
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::json;
@@ -11,9 +12,9 @@ use super::SubmitContext;
 use crate::config::WriteMode;
 use crate::server::{
     AppState,
-    dto::{SubmitWarningDto, error_codes, error_response_with_details},
+    dto::{SubmitWarningDto, error_codes, error_response, error_response_with_details},
 };
-use crate::transport::Transport;
+use crate::transport::{NoteExists, Transport};
 
 /// Execute the main write and store the resulting vault path in `ctx`.
 pub(super) async fn run(ctx: &mut SubmitContext, state: &AppState) -> Result<(), Response> {
@@ -96,6 +97,21 @@ pub(super) async fn run(ctx: &mut SubmitContext, state: &AppState) -> Result<(),
             Ok(())
         }
         Err(e) => {
+            // Final, unlike a 500: the PWA drops a queued capture that gets it
+            // rather than resend it on every sync (#67). The path goes in the
+            // message so the user can find the note, and stays out of the log.
+            if let Some(exists) = e.downcast_ref::<NoteExists>() {
+                tracing::warn!(
+                    module = %ctx.module_key,
+                    code = %error_codes::NOTE_EXISTS,
+                    "submit failed"
+                );
+                return Err(error_response(
+                    StatusCode::CONFLICT,
+                    error_codes::NOTE_EXISTS,
+                    &format!("A note already exists at {}.", exists.vault_path),
+                ));
+            }
             tracing::warn!(
                 module = %ctx.module_key,
                 code = %error_codes::WRITE_ERROR,
