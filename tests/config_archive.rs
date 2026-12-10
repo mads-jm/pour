@@ -140,7 +140,7 @@ fn template_without_archive_table_has_none() {
 #[test]
 fn unknown_keys_in_the_table_are_ignored() {
     let config = load(&format!(
-        "{}order = [\"roast_date\", \"last_added\", \"date\"]\nfuture_key = 3\n\n[templates.stock.archive.keys]\nfuture = \"x\"\n",
+        "{}future_key = 3\n\n[templates.stock.archive.keys]\nfuture = \"x\"\n",
         table("")
     ));
     assert_eq!(archive(&config).folder(), "archive");

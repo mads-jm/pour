@@ -1,9 +1,12 @@
 /// Handler for `GET /api/v1/options/{module}/{field}` (§6.3).
 ///
 /// Resolves options for a `dynamic_select` field using a 3-tier fallback:
-/// transport → cache → empty (`data::fetch_options_with_tier`). Exposes the
+/// transport → cache → empty, in the order the TUI dropdown shows them
+/// (`data::fetch_field_options`, which the TUI calls too). Exposes the
 /// tier that served the result so the PWA can show "live" vs "cached" badges.
-/// An empty source folder is a `transport` answer with no options.
+/// An empty source folder is a `transport` answer with no options. A field
+/// in shelf order gets its notes read to sort them; the age hints the TUI
+/// draws aren't sent.
 ///
 /// Cache strategy: per-request load+save rather than a global Mutex. This
 /// works correctly for low-traffic LAN use but races on concurrent requests
@@ -85,16 +88,22 @@ pub async fn handler(
     // 3-tier fetch with tier tracking. Per-request load+save (see the TODO
     // above); the cache is only written when the listing answered.
     let mut cache = Cache::load();
-    let (options, tier) =
-        crate::data::fetch_options_with_tier(&state.transport, source_path, &mut cache).await;
-    if tier == OptionsTier::Transport {
+    let found = crate::data::fetch_field_options(
+        &state.transport,
+        &state.config,
+        field,
+        source_path,
+        &mut cache,
+    )
+    .await;
+    if found.tier == OptionsTier::Transport {
         let _ = cache.save();
     }
 
     Json(OptionsResponse {
-        options,
+        options: found.options,
         source_path: source_path.to_string(),
-        tier: tier.as_str(),
+        tier: found.tier.as_str(),
     })
     .into_response()
 }

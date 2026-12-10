@@ -315,6 +315,7 @@ fn make_form_state(
         current_values: HashMap::new(),
         field_options: HashMap::new(),
         options_tiers: HashMap::new(),
+        shelf_hints: HashMap::new(),
         active_field: 0,
         active_config_idx: Some(0),
         validation_errors: Vec::new(),

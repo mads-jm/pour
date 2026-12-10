@@ -22,6 +22,8 @@
 
 use std::collections::BTreeMap;
 
+use chrono::NaiveDate;
+
 /// A parsed value from a frontmatter block.
 ///
 /// Only the two shapes Pour's writer emits are represented. Sequences preserve
@@ -143,6 +145,30 @@ pub fn parse_frontmatter(note: &str) -> Frontmatter {
     }
 
     result
+}
+
+/// The value of `key` as a date, when it is written `YYYY-MM-DD`
+/// ([`is_iso_date`]).
+///
+/// A trailing YAML comment is dropped first: `date: 2026-04-02  # first
+/// received` is 2026-04-02. [`parse_frontmatter`] keeps comments in values,
+/// since Pour never writes one, so the date readers drop them here. The
+/// comment starts at the first `#` that opens the value or follows a space or
+/// tab. Quotes left around the date after that (`"2026-04-02" # note`) are
+/// removed. Anything else, a list included, is no date.
+///
+/// [`is_iso_date`]: crate::autocreate::is_iso_date
+pub fn date_value(frontmatter: &Frontmatter, key: &str) -> Option<NaiveDate> {
+    let value = frontmatter.get(key)?.as_scalar()?;
+    let comment = value
+        .char_indices()
+        .find(|&(i, c)| c == '#' && (i == 0 || value[..i].ends_with([' ', '\t'])))
+        .map_or(value.len(), |(i, _)| i);
+    let value = unquote_scalar(&value[..comment]);
+    if !crate::autocreate::is_iso_date(&value) {
+        return None;
+    }
+    NaiveDate::parse_from_str(value.trim(), "%Y-%m-%d").ok()
 }
 
 /// Find the byte index of the colon that separates a top-level `key:` from its

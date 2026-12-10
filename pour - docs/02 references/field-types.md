@@ -101,6 +101,7 @@ Every field in a module's `[[modules.<name>.fields]]` array supports these keys:
 | `preset_exclude` | bool | no | When `true`, this field is excluded from preset capture and application. Useful for notes/textarea fields whose values change every entry and shouldn't be part of a saved preset. Defaults to `false`. |
 | `unit` | string | no | Only valid on `counter`. Display-only suffix (e.g. `"oz"`) shown in the TUI and the one-shot echo. __Never written to YAML.__ |
 | `goal` | number | no | Only valid on `counter`. Reach-target rendered as `64/96`. __Config-only — pour never writes a goal into the vault.__ Obsidian-side progress rendering (Bases/Dataview) mirrors it in its own query. |
+| `order` | string | no | Only valid on `dynamic_select`. The order the dropdown lists its options in: `"shelf"` (oldest first by the template's `archive.order`, with an age hint, see [[#Archive Table]]) or `"listing"` (the order the folder lists them). `"shelf"` needs a `create_template` whose template has an archive table. Absent, it is `"shelf"` on such a field and `"listing"` everywhere else. `"recent"`, and `order` on a `static_select`, fail load for now. |
 | `list` | bool | no | When `true`, values containing `", "` are split on that delimiter and emitted as a YAML sequence in frontmatter (e.g. `"a, b"` → `- a\n- b`). When `wikilink = true` is also set, each split item is individually wrapped in `[[...]]`. Defaults to `false` — value is treated as a literal string and properly escaped. Valid on `text`, `static_select`, and `dynamic_select`. |
 
 ## Output Target Defaults
@@ -802,6 +803,7 @@ A note created through the template starts with its log and summary keys (see [[
 In the TUI, the field's dropdown archives and restocks (see [[keyboard-shortcuts#Select Fields]]):
 
 - **Archive.** `Ctrl+D` on the highlighted option opens a date prompt holding today. `Enter` closes the open log row on that date, sets the status, count and `last_removed` keys, and moves the note into the archive folder. The option leaves the dropdown and the cached listing. A date in the future, not written `YYYY-MM-DD`, or before the open row's `added` keeps the prompt open with the reason. When the dropdown's options came from the cache rather than the vault, `Ctrl+D` says the vault is unavailable and does nothing.
+- **Shelf order.** The on-shelf options list oldest first. Each sorts by the first key in `archive.order` that holds a `YYYY-MM-DD` date, after a trailing YAML comment is dropped (`roasted: 2026-04-02  # first bag` counts). Options with no such date, such as a legacy `03/05/26`, go last in listing order, and ties keep listing order. Each row shows its age on the right, dimmed: whole days since that date, `60d` when it came from the first key and `154d~` when it came from a later one, or `—` with no date. A date after today shows `0d`. When a row is too narrow for the name, a space and the hint, the hint is left off. The dates are read when the form opens, one on-shelf note at a time over the transport that listed them, up to 500 notes; notes past that, and notes whose read fails, sort last with `—`, and an unreachable Obsidian stops the reads. Archived notes are never read for this. Options from the cache, or none at all, keep the cached order with no hint. The order stays as it was for the rest of the form: an option restocked there goes to the end with no hint until the next form open. The options endpoint returns the same order, without the ages. `order = "listing"` on the field turns this off.
 - **Archived options.** `Ctrl+E` with the dropdown open lists the archive folder once per form and shows its notes after the on-shelf options, dimmed, newest `last_removed` first, each with that date on the right or `—` when the key is missing or isn't `YYYY-MM-DD`. The date key is the one `keys.last_removed` names. The first press reads up to 500 archived notes, one at a time, and the UI waits for it; notes past that list last with `—`. A name that is also on the shelf shows once, as on-shelf. With search text, the archived options are filtered the same way. `Up` and `Down` move onto them, but only `Enter` picks one, through the prompt below. Leaving the dropdown any other way puts back the value the field held before. With an empty or missing archive folder the dropdown says `no archived options`. Archived names never enter the cached listing. When the dropdown's options came from the cache, `Ctrl+E` says the vault is unavailable.
 - **Restock.** Typing an archived name and pressing `Enter`, or `Enter` on an archived option from `Ctrl+E`, then `r`, opens a form with `added`, holding today, and each `restock` field under its template prompt, holding the note's current value. A `format = "date"` field starts empty. Confirming moves the note back to the shelf, appends a row, sets each restock field's key, and links the name in the capture. A cleared field writes its key empty and its cell blank.
 - **When part of it fails.** If Obsidian doesn't confirm the rewrite, or the move fails after the rewrite, the note stays on the shelf and stays in the dropdown, and the status line says it may be, or is, marked archived. If a restock's move works and its rewrite doesn't, the note is back on the shelf without a new row, the name is linked anyway, and the status line says so. Over the API, a 404 right after restock's move is retried for up to 400 ms while Obsidian catches up.
@@ -816,6 +818,7 @@ folder  = "archive"                      # required
 restock = ["roast_date", "price"]        # required; [] allowed
 heading = "## Log"                       # optional
 labels  = { roast_date = "roast", price = "$" }   # optional
+order   = ["roast_date", "last_added", "date"]    # optional shelf order
 
 [templates.stock.archive.keys]           # optional, every entry too
 count = "bags"
@@ -827,6 +830,7 @@ count = "bags"
 | `restock` | string[] | yes | | Template fields copied into each log row, in column order. `[]` gives a log with only `added` and `removed`. |
 | `heading` | string | no | `"## Log"` | The heading the log table sits under. |
 | `labels` | table | no | none | Column headers, keyed by restock field name, `added` or `removed`. A column without a label uses its name. The header row is `added`, each restock field, then `removed`. |
+| `order` | string[] | no | `[<keys.last_added>, "date"]` | Shelf order: frontmatter keys holding dates, first choice first. On-shelf options sort oldest first by the first one holding a `YYYY-MM-DD` date. The default sorts by when each option last went on the shelf. |
 | `keys.status` | string | no | `"status"` | Frontmatter key mirroring whether the note is on the shelf or archived. |
 | `keys.shelf` | string | no | `"shelf"` | Value written into the status key on restock. |
 | `keys.archived` | string | no | `"archived"` | Value written into the status key on archive. |
@@ -834,7 +838,7 @@ count = "bags"
 | `keys.last_added` | string | no | `"last_added"` | Frontmatter key holding the latest `added` date. |
 | `keys.last_removed` | string | no | `"last_removed"` | Frontmatter key holding the latest `removed` date. |
 
-Other keys in the table are ignored, so a config written for a newer Pour still loads. `order` is one of them until shelf order lands.
+Other keys in the table are ignored, so a config written for a newer Pour still loads.
 
 ### Field Tokens in the Path
 
@@ -883,6 +887,8 @@ This means Pour handles *data capture* and Templater handles *presentation* — 
 - `archive.labels` keys must be restock field names, `added` or `removed`. A label can't be empty after trimming. The header row can't hold the same header twice, compared after trimming, with newlines read as spaces, so `"g"` and `"g "` collide
 - Every `archive.keys` entry must be non-empty, with no whitespace at either end. Pour matches a frontmatter line on its trimmed key, so `"status "` would never find `status:` and would write a second `status` key. The four key names, `status`, `count`, `last_added` and `last_removed`, must differ from each other, from the template's field names, and from `date` and `name`. `shelf` and `archived` must differ from each other, and nothing else checks them
 - **The key rule.** The four `archive.keys` key names (`status`, `count`, `last_added`, `last_removed`) and every `archive.restock` field name are frontmatter keys archive and restock write. Each must be a key Pour can write and find again on the next write: no whitespace at either end, no `:`, no line break, and no leading `#` or `-`. Pour splits a frontmatter line at its first `:`, so `a:b: 1` reads as the key `a`, and YAML reads a line starting with `#` as a comment and one starting with `-` as a list item. Each of these would add another line on every write. `shelf` and `archived` are values, not keys, and may hold any of them
+- `archive.order`, if present, must be non-empty, with each entry listed once
+- **Warning, not an error.** An `archive.order` entry other than `date`, the `keys.last_added` or `keys.last_removed` key, or a `format = "date"` field of the template gets a warning naming the template and the entry, since Pour only sorts by `YYYY-MM-DD` values. It shows where the `source` warning below shows
 - An archive-enabled field always has a `source`, because `create_template` requires `dynamic_select` and `dynamic_select` requires `source`
 - **Warning, not an error.** An archive-enabled field whose `source` isn't the folder of its template's `path` gets a warning naming the module, the field, the `source` and the folder. It shows in the dashboard's startup overlay and in the configure screen's status line after a save. Pour compares the two after trimming trailing slashes and reading `\` as `/`, and skips a template whose folder holds a `{{token}}` or a strftime `%`
 
@@ -895,6 +901,7 @@ This means Pour handles *data capture* and Templater handles *presentation* — 
 - `update` modules reject `append_under_header`, `append_template`, `append_shallow`, `daily_link`, and any field that is `composite_array`, `list = true`, or targets the body
 - `list = true` is only valid on `text`, `static_select`, and `dynamic_select`
 - `unit` and `goal` are only valid on `counter` fields
+- `order` is only valid on `dynamic_select`, and only as `"shelf"` or `"listing"`. `"shelf"` needs a `create_template` whose template has an archive table. `"recent"` and `order` on a `static_select` fail load until recent order exists. Each error names the module and the field
 
 - `base_path` and every `[modules.<name>.platform]` value must be __absolute__ and must not start with `~`
 - `module.path` must stay root-relative even when `base_path` is set (no absolute, drive-qualified, UNC, or `..` paths)

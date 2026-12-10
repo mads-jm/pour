@@ -4,6 +4,8 @@
 // listing succeeds, so every test that reaches it isolates POUR_HOME first.
 
 mod common;
+#[path = "support/obsidian.rs"]
+mod obsidian;
 
 use std::sync::Arc;
 
@@ -390,4 +392,104 @@ async fn options_error_response_no_store_cache_control() {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     assert_eq!(cc, "no-store");
+}
+
+// ---------------------------------------------------------------------------
+// 200 — shelf order (option-archive spec §8.2, §9)
+// ---------------------------------------------------------------------------
+
+const SHELF_CONFIG: &str = r#"
+[vault]
+base_path = "/test/vault"
+
+[modules.brew]
+mode = "create"
+path = "Brews/brew.md"
+
+[[modules.brew.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+source = "Beans"
+allow_create = true
+create_template = "bean"
+
+[[modules.brew.fields]]
+name = "bean_listed"
+field_type = "dynamic_select"
+prompt = "Bean, as listed"
+source = "Beans"
+allow_create = true
+create_template = "bean"
+order = "listing"
+
+[templates.bean]
+path = "Beans/{{name}}.md"
+
+[[templates.bean.fields]]
+name = "roasted"
+field_type = "text"
+prompt = "Roasted"
+format = "date"
+
+[templates.bean.archive]
+folder = "archive"
+restock = ["roasted"]
+order = ["roasted", "last_added"]
+"#;
+
+/// The endpoint returns a shelf-order field's names in the order the TUI
+/// shows them, over the stand-in Obsidian, as a list of strings with no
+/// ages. A `"listing"` field on the same template keeps listing order and
+/// sends only the listing.
+#[tokio::test]
+async fn options_returns_a_shelf_order_field_oldest_first() {
+    use pour::data::presets::Presets;
+    use pour::server::idempotency::IdempotencyCache;
+
+    let _home = StateHome::new().await;
+    let vault = tempfile::tempdir().unwrap();
+    for (name, lines) in [
+        ("Amber Hill", "roasted: 2026-04-02\n"),
+        ("Blue Door", "roasted: 03/05/26\nlast_added: 2026-02-01\n"),
+        ("Cedar Row", ""),
+        ("Elm Street", "roasted: 2026-01-15\n"),
+    ] {
+        let dir = vault.path().join("Beans");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{name}.md")), format!("---\n{lines}---\n")).unwrap();
+    }
+    let obsidian = obsidian::Obsidian::over(vault.path(), |_| None);
+    let state = AppState {
+        transport_mode: TransportMode::Api,
+        token: "test-token".to_string(),
+        config: Arc::new(pour::config::Config::from_toml(SHELF_CONFIG).unwrap()),
+        transport: Arc::new(obsidian.transport(vault.path())),
+        idempotency: Arc::new(IdempotencyCache::new()),
+        presets: Arc::new(tokio::sync::Mutex::new(Presets::empty())),
+    };
+
+    let resp = make_router(state.clone())
+        .oneshot(bearer("test-token", "/api/v1/options/brew/bean"))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json = body_json(resp.into_body()).await;
+    assert_eq!(json["tier"], "transport");
+    assert_eq!(
+        json["options"],
+        serde_json::json!(["Elm Street", "Blue Door", "Amber Hill", "Cedar Row"])
+    );
+    assert_eq!(obsidian.requests().len(), 5, "one listing, four reads");
+
+    let resp = make_router(state)
+        .oneshot(bearer("test-token", "/api/v1/options/brew/bean_listed"))
+        .await
+        .unwrap();
+    let json = body_json(resp.into_body()).await;
+    assert_eq!(
+        json["options"],
+        serde_json::json!(["Amber Hill", "Blue Door", "Cedar Row", "Elm Street"])
+    );
+    assert_eq!(obsidian.requests().len(), 6, "the listing only");
 }

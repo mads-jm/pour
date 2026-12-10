@@ -11,11 +11,15 @@ date modified: Saturday, October 3rd 2026, 6:47:21 am
 
 Used for populating `dynamic_select` UI fields in the [[ratatui]] form flow, so a select still has options when the transport can't list its folder.
 
-When the TUI opens a form that requires dynamic data, it calls `fetch_options()` (`src/data/mod.rs`) for each source and waits for it before showing the options. There is no cache-first render and no background refresh. The same function, through `fetch_options_with_tier()`, also backs `GET /api/v1/options` and server autocreate, so all three agree on what the options are. The degradation path has three tiers:
+When the TUI opens a form that requires dynamic data, it calls `fetch_field_options()` (`src/data/shelf_order.rs`) for each field and waits for it before showing the options. There is no cache-first render and no background refresh. That function lists through `fetch_options_with_tier()` (`src/data/mod.rs`), which also backs server autocreate, and `GET /api/v1/options` calls `fetch_field_options()` too, so all three agree on what the options are. The degradation path has three tiers:
 
 1. __Tier 1 (Transport):__ Attempts to read the live directory via the active [[ADR-001-Hybrid-Transport-Layer|transport layer]] (`API` or `FS`). A listing that succeeds is the answer, even when the folder holds no notes: the select gets zero options, and every successful listing, empty included, overwrites that source's cache entry.
 2. __Tier 2 (Cache):__ Only if the listing errors (the folder is missing, the API is unreachable) does it query the atomic local JSON cache at `~/.pour/cache/state.json`.
 3. __Tier 3 (Empty Fallback):__ If the listing errored and the cache entry is missing, empty, or corrupt, it returns an empty vector, dynamically shifting the UI to accept free-text input rather than a strict select list.
+
+## After the Listing: Shelf Order
+
+A field in shelf order (an archive-enabled `dynamic_select`, unless it says `order = "listing"`) whose listing answered gets one more step before the form opens: Pour reads the frontmatter of each listed note, one at a time over the transport that listed them, and sorts the options oldest first by the dates `archive.order` names. Over the API that is one GET per note, so N on-shelf notes cost 1 + min(N, 500) requests. A read that fails leaves that option undated, an unreachable Obsidian stops the reads, and the form opens either way. Options from the cache or empty tiers are never read and keep their cached order. The cache entry holds the names in listing order, as before. A field in listing order, and one without an archive table, sends the listing and nothing else. See [[field-types#Archive Table]] and [[pour-option-archive]] §8.2.
 
 Up to 1.1.0 an empty listing fell through to the cache, so emptying a folder by hand brought every cached option back (#40).
 

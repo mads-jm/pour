@@ -26,11 +26,14 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use std::time::Instant;
 
-/// Render overflow arrow hints on top of a list area.
+/// Render overflow arrow hints for a list drawn with no border.
 ///
-/// Call this after rendering a `List` widget. It paints a small `▲` or `▼`
-/// indicator in the top-right or bottom-right corner when the list has more
-/// items than visible rows.
+/// Call this after rendering a `List` widget into `area`. When the list has
+/// more items than visible rows it draws `▲` on the first row (rows above the
+/// viewport) and `▼` on the last row (rows below). A hint's row gives up its
+/// last two columns: the hint goes in the first and the last is blanked, so
+/// the row's text stops just before the hint rather than running under it
+/// and on past it (#63). Rows without a hint keep their full width.
 ///
 /// - `total_rows`: the total number of visual rows in the list (items count,
 ///   including any extra preview rows).
@@ -41,33 +44,75 @@ pub(crate) fn render_overflow_hints(
     total_rows: usize,
     scroll_offset: usize,
 ) {
-    let visible = area.height as usize;
-    if total_rows <= visible {
-        return;
+    let x = area.x + area.width.saturating_sub(2);
+    for (y, hint) in overflow_hints(area, total_rows, scroll_offset) {
+        let buf = frame.buffer_mut();
+        // A wide character just left of the hint would spill into its cell.
+        if x > area.x
+            && let Some(cell) = buf.cell_mut((x - 1, y))
+            && unicode_width::UnicodeWidthStr::width(cell.symbol()) > 1
+        {
+            cell.set_symbol(" ");
+        }
+        for cx in x..area.right() {
+            if let Some(cell) = buf.cell_mut((cx, y)) {
+                cell.set_symbol(" ");
+            }
+        }
+        put_hint(frame, x, y, hint);
     }
+}
 
-    let hint_style = Style::default().fg(Color::DarkGray);
-
-    // Top hint: there are rows above the viewport
-    if scroll_offset > 0 && area.width > 0 && area.height > 0 {
-        let hint_area = Rect {
-            x: area.x + area.width.saturating_sub(2),
-            y: area.y,
-            width: 1,
-            height: 1,
+/// Render overflow arrow hints for a list drawn inside a bordered box, on
+/// the box's border, so they take no cell a row could use.
+///
+/// `inner` is the box's inner area. `▲` goes on the top border and `▼` on the
+/// bottom border, each above or below the inner area's last column: where
+/// the textarea editor's right-aligned `title_top` and `title_bottom` hints
+/// sit. The arguments are otherwise those of [`render_overflow_hints`].
+pub(crate) fn render_border_overflow_hints(
+    frame: &mut Frame,
+    inner: Rect,
+    total_rows: usize,
+    scroll_offset: usize,
+) {
+    let x = inner.right().saturating_sub(1);
+    for (_, hint) in overflow_hints(inner, total_rows, scroll_offset) {
+        let border_y = if hint == "▲" {
+            inner.y.checked_sub(1)
+        } else {
+            Some(inner.bottom())
         };
-        frame.render_widget(Paragraph::new(Span::styled("▲", hint_style)), hint_area);
+        if let Some(y) = border_y {
+            put_hint(frame, x, y, hint);
+        }
     }
+}
 
-    // Bottom hint: there are rows below the viewport
-    if scroll_offset + visible < total_rows && area.width > 0 && area.height > 0 {
-        let hint_area = Rect {
-            x: area.x + area.width.saturating_sub(2),
-            y: area.y + area.height - 1,
-            width: 1,
-            height: 1,
-        };
-        frame.render_widget(Paragraph::new(Span::styled("▼", hint_style)), hint_area);
+/// The rows of `area` that get an overflow hint, with the hint: `▲` on the
+/// first row when rows are hidden above, `▼` on the last when rows are hidden
+/// below. Nothing for an area with no cells.
+fn overflow_hints(
+    area: Rect,
+    total_rows: usize,
+    scroll_offset: usize,
+) -> impl Iterator<Item = (u16, &'static str)> {
+    let visible = usize::from(area.height);
+    let shows = total_rows > visible && area.width > 0 && area.height > 0;
+    let up = shows && scroll_offset > 0;
+    let down = shows && scroll_offset + visible < total_rows;
+    let last = (area.y + area.height).saturating_sub(1);
+    [(up, area.y, "▲"), (down, last, "▼")]
+        .into_iter()
+        .filter(|&(on, _, _)| on)
+        .map(|(_, y, hint)| (y, hint))
+}
+
+/// Draw one hint at (`x`, `y`), dimmed, if that cell is on screen.
+fn put_hint(frame: &mut Frame, x: u16, y: u16, hint: &str) {
+    if let Some(cell) = frame.buffer_mut().cell_mut((x, y)) {
+        cell.set_symbol(hint)
+            .set_style(Style::default().fg(Color::DarkGray));
     }
 }
 

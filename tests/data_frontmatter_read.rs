@@ -118,3 +118,45 @@ fn handles_empty_and_whitespace_values() {
     assert_eq!(scalar(&fm, "blank"), Some(""));
     assert_eq!(scalar(&fm, "filled"), Some("x"));
 }
+
+// --- date_value (shelf order and archived dates) ---------------------------
+
+fn date(note_lines: &str) -> Option<String> {
+    let fm = parse_frontmatter(&format!("---\n{note_lines}\n---\n"));
+    pour::data::frontmatter_read::date_value(&fm, "d").map(|d| d.format("%Y-%m-%d").to_string())
+}
+
+#[test]
+fn date_value_reads_a_date_past_a_trailing_comment() {
+    assert_eq!(date("d: 2026-04-02"), Some("2026-04-02".into()));
+    assert_eq!(
+        date("d: 2026-04-02  # first received"),
+        Some("2026-04-02".into())
+    );
+    assert_eq!(date("d: 2026-04-02\t# tab"), Some("2026-04-02".into()));
+    assert_eq!(
+        date("d: \"2026-04-02\" # quoted"),
+        Some("2026-04-02".into())
+    );
+    assert_eq!(date("d: '2026-04-02'"), Some("2026-04-02".into()));
+    // A comment and nothing else is no value.
+    assert_eq!(date("d: # 2026-04-02"), None);
+    // A `#` with no space before it isn't a comment.
+    assert_eq!(date("d: 2026-04-02#x"), None);
+}
+
+#[test]
+fn date_value_counts_legacy_and_impossible_dates_as_missing() {
+    for value in [
+        "03/05/26",
+        "07.15.2026",
+        "9/11/2026",
+        "2026-02-30",
+        "2026-4-2",
+        "",
+    ] {
+        assert_eq!(date(&format!("d: {value}")), None, "{value:?}");
+    }
+    assert_eq!(date("d:\n  - 2026-04-02"), None, "a list is no date");
+    assert_eq!(date("other: 2026-04-02"), None, "a missing key");
+}

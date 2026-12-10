@@ -190,7 +190,8 @@ async fn main() {
         app.screen = pour::app::Screen::Form;
 
         // Fetch dynamic select options for this module
-        pour::tui::fetch_dynamic_options(&mut app, module_name, &mut cache).await;
+        let today = chrono::Local::now().date_naive();
+        pour::tui::fetch_dynamic_options(&mut app, module_name, &mut cache, today).await;
         pour::tui::fetch_current_values(&mut app, module_name).await;
         // Resolve the read-only priors panel at form-open, as the dashboard path does.
         pour::tui::resolve_priors(&mut app, module_name).await;

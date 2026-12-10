@@ -2760,20 +2760,22 @@ fn long_select_app(value: &str) -> App {
     app
 }
 
-/// The open dropdown's option rows, trimmed and without the hints, and
-/// whether its first row shows ▲ and its last row ▼.
+/// The open dropdown's option rows, trimmed, and whether its top border
+/// shows ▲ and its bottom border ▼. The hints sit on the border (#63), so no
+/// option row holds one.
 fn dropdown_rows(app: &App) -> (Vec<String>, bool, bool) {
     let shot = shoot(app, 80, 24);
     let p = popout(&shot);
     let rows: Vec<String> = (0..p.height - 2)
         .map(|line| popout_row(&shot.buf, p, line))
         .collect();
-    let up = rows[0].contains('▲');
-    let down = rows[rows.len() - 1].contains('▼');
-    let text = rows
-        .iter()
-        .map(|r| r.replace(['▲', '▼'], "").trim().to_string())
-        .collect();
+    let up = cells(&shot.buf, p.y, p.x, p.right()).contains('▲');
+    let down = cells(&shot.buf, p.bottom() - 1, p.x, p.right()).contains('▼');
+    assert!(
+        !rows.iter().any(|r| r.contains(['▲', '▼'])),
+        "a hint inside the box: {rows:?}"
+    );
+    let text = rows.iter().map(|r| r.trim().to_string()).collect();
     (text, up, down)
 }
 

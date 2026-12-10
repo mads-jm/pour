@@ -238,7 +238,8 @@ impl Fixture {
     async fn open_form(&mut self) {
         self.app.form_state = self.app.init_form("brew");
         self.app.screen = Screen::Form;
-        pour::tui::fetch_dynamic_options(&mut self.app, "brew", &mut self.cache).await;
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+        pour::tui::fetch_dynamic_options(&mut self.app, "brew", &mut self.cache, today).await;
     }
 
     fn form(&self) -> &pour::app::FormState {
