@@ -66,17 +66,18 @@ Made 2026-12-09.
 | Archive step 6a: dropdown keys, D7 prompt, restock overlay | #39 | `src/tui/form/` | M | merged `b3d15d6` |
 | Archive step 6b: archived options in the dropdown | #39, #73 | `src/tui/form/`, `src/data/` | M | merged `fe43290` |
 | Archive step 7a: shelf order, age hint + #63 | #39, #63 | `src/data/`, `src/config_archive.rs`, `src/tui/mod.rs`, `src/tui/form/render/` | M | merged `2331038` |
-| Archive step 7b: `order = "recent"` | #39 | `src/data/`, new state file, `src/tui/`, `src/server/` | M | open |
-| A. CLI flags and serve banner | #70, #69 | `src/main.rs`, `src/server/startup.rs`, `Guide-Phone-Capture.md` | S | open |
-| B. Create collisions | #59, #67, #68 | `src/transport/`, `src/output/mod.rs`, `src/server/handlers/submit/write_step.rs`, `src/server/dto/`, `web/sw.js`, `web/app.js`, API contract, OpenAPI | M | open |
-| C. Table editor cursor | #64 | `src/tui/form/key/mod.rs`, `src/app.rs` | S | open |
-| D. Names and values | #61, #71, #72 | `src/autocreate.rs`, `src/output/template.rs`, `src/output/update.rs`, `src/tui/loop_.rs` | S | open |
-| Archive step 8: shelf screen | #39 | new screen, `src/main.rs` | L | after step 7a and A |
+| Archive step 7b: `order = "recent"` | #39 | `src/data/`, new state file, `src/tui/`, `src/server/` | M | merged in `v1-3-wave-2` |
+| A. CLI flags and serve banner | #70, #69 | `src/main.rs`, `src/server/startup.rs`, `Guide-Phone-Capture.md` | S | merged in `v1-3-wave-2` |
+| B. Create collisions | #59, #67, #68 | `src/transport/`, `src/output/mod.rs`, `src/server/handlers/submit/write_step.rs`, `src/server/dto/`, `web/sw.js`, `web/app.js`, API contract, OpenAPI | M | merged in `v1-3-wave-2` |
+| C. Table editor cursor | #64 | `src/tui/form/key/mod.rs`, `src/app.rs` | S | merged in `v1-3-wave-2` |
+| D. Names and values | #61, #71, #72 | `src/autocreate.rs`, `src/output/template.rs`, `src/output/update.rs`, `src/tui/loop_.rs` | S | merged in `v1-3-wave-2` |
+| #78: PWA endless retries | #78 | `web/sw.js`, `src/server/handlers/submit/`, API contract, OpenAPI | S–M | open |
+| Archive step 8: shelf screen | #39 | new screen, `src/main.rs` | L | open |
 | Archive step 9: docs | #39 | `pour - docs/`, `README.md` | M | after step 8 |
 | Docs pass | none | `pour - docs/`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md` | M | after every cycle above |
 | Release | none | docs, `Cargo.toml` | S | after the docs pass and the manual test |
 
-A, B, C, D and step 7b can run beside each other. A and B don't touch `src/tui/`. D shares `data/mod.rs` with step 7, so watch for conflicts there.
+A, B, C, D and step 7b ran as milestone `v1-3-wave-2` and merged into `1-3-staging` at `92bdc6c` on 2026-12-10. A and B don't touch `src/tui/`. D shares `data/mod.rs` with step 7, so watch for conflicts there.
 
 Cycle notes:
 
@@ -108,11 +109,12 @@ Cycle notes:
 - [ ] `01 concepts/Inline-Note-Creation.md`, `The-3-Tier-Data-Fallback`, `03 guides/Guide-Config-to-Vault.md`, `Guide-Phone-Capture.md` (#69)
 - [ ] `09 milestones/v1.0.0-Release.md` and `v0.2.0-Foundation.md`: limitations and gates
 - [ ] `00 index/`: link the PR record
-- [ ] `README.md`: archive config example, `pour shelf`, `--version`, dependency table if `Cargo.toml` changed
+- [ ] `README.md`: archive config example, `pour shelf`, dependency table if `Cargo.toml` changed (`--version` done in cycle A)
 - [ ] `CLAUDE.md`: the overview adds `pour shelf`
 - [ ] `pour - docs/10 PRs/v1.3.0-<title>.md` record, as v1.2.0 has
 - [ ] [[pour-config-authoring]] D8 and §7 rewritten to match decision 1
 - [ ] [[pour-v1.2.0-plan]] status set to shipped
+- [ ] Fixes found in the wave-2 cycles: the #59 CHANGELOG bullet and `src/transport/fs.rs` doc comment overstate power-loss safety (no fsync); API contract §9 calls every 4xx recoverable, but `note_exists` is final; §6.3 needs a sentence on recent order (wording in the `recent-order` impl-notes); the #71 bullet doesn't say a `{{field}}` value in an autocreate template path loses a trailing dot; `Inline-Note-Creation.md` and `field-types.md` say module paths get "the same filename rules" as stubs, but they don't trim a leading or trailing `-`; the phone guide doesn't mention `sudo` or `tailscale set --operator=$USER` for `tailscale serve`, and says the banner prints one line when it prints three; the architecture overview's CLI forms leave out the new flags
 
 **PR #50**
 
