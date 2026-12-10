@@ -202,7 +202,7 @@ Constraints:
 - Template `path` must contain `{{name}}` and be vault-relative (no absolute, drive, or UNC path, no `..`)
 - Any other `{{token}}` in the `path` must be one of the template's fields: `Brewers/{{category}}/{{name}}.md` routes by the `category` field
 - `post_create_command` only valid when `create_template` is set
-- A `%` in the template `path` that starts no strftime specifier makes the create fail with no note written; write `%%` for a literal `%`
+- A `%` in the template `path` that starts no strftime specifier stays literal, as in a module `path`; `%%` is a literal `%` too
 - Pour never replaces an existing note. If one is already at the template path, no note is created. The TUI sub-form shows the error, and `pour serve` saves the capture with an `autocreate_failed` warning. A bare stub, for a field without `create_template`, is never written over a note either. The capture still saves, and the TUI prints the reason to stderr after it exits
 - Referenced template names in `create_template` must exist in `[templates]`
 

@@ -1,7 +1,7 @@
 use crate::config::ModuleConfig;
 use crate::output::{CompositeData, render_composite_table};
 use crate::visibility::visible_field_indices;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Local, TimeZone};
 use std::collections::{HashMap, HashSet};
 use std::fmt::{Display, Write};
@@ -11,7 +11,19 @@ use std::fmt::{Display, Write};
 const SINGLE_SPECIFIERS: &[char] = &[
     'Y', 'C', 'y', 'm', 'b', 'B', 'h', 'd', 'e', 'a', 'A', 'w', 'u', 'U', 'W', 'G', 'g', 'V', 'D',
     'x', 'F', 'v', 'H', 'k', 'I', 'l', 'P', 'p', 'M', 'S', 'f', 'R', 'T', 'X', 'r', 'Z', 'z', 'c',
-    '+', 's', 't', 'n', '%',
+    '+', 's', 't', 'n', 'j', 'q', '%',
+];
+
+/// chrono's padding modifiers: `%-d` drops the padding, `%_d` pads with
+/// spaces, `%0d` with zeros.
+const PADDING_MODIFIERS: &[char] = &['-', '_', '0'];
+
+/// The specifiers chrono 0.4 takes a padding modifier on: each is one number.
+/// Before any other specifier (a name such as `%-a`, a composite such as
+/// `%-D` or `%-F`, or `%_%`) chrono refuses the modifier with a format error.
+const PADDABLE_SPECIFIERS: &[char] = &[
+    'Y', 'C', 'G', 'H', 'I', 'M', 'S', 'U', 'V', 'W', 'd', 'e', 'f', 'g', 'j', 'k', 'l', 'm', 'q',
+    's', 'u', 'w', 'y',
 ];
 
 /// The multi-character specifiers chrono 0.4 can format, without their `%`:
@@ -30,13 +42,22 @@ const MULTI_SPECIFIERS: &[&str] = &[
 /// (`crate::priors::folder`) decides with it which `%` starts a token, so
 /// the two read a template the same way.
 ///
-/// Valid chrono specifiers that are not in the table (`%j`, `%q`, and the
-/// padding modifiers `%-d`, `%_d`, `%0d`) count as literal text. Expanding
-/// them would move notes that existing configs already write.
+/// The table holds every specifier chrono 0.4 can format, so a module
+/// `path`, an `append_template` and an autocreate template `path` expand
+/// what chrono would expand. That includes `%j`, `%q`, and a padding
+/// modifier before a numeric specifier (`%-d`, `%_e`, `%0j`). A padding
+/// modifier before anything else (`%-a`, `%-D`, `%_%`, a trailing `%-`) and
+/// `%#z` are not in it: chrono can't format those, so they stay literal.
 pub fn specifier_len(s: &str) -> Option<usize> {
     let after = s.strip_prefix('%')?;
     if after.starts_with(SINGLE_SPECIFIERS) {
         return Some(2);
+    }
+    if after
+        .strip_prefix(PADDING_MODIFIERS)
+        .is_some_and(|rest| rest.starts_with(PADDABLE_SPECIFIERS))
+    {
+        return Some(3);
     }
     MULTI_SPECIFIERS
         .iter()
@@ -55,9 +76,13 @@ pub fn specifier_len(s: &str) -> Option<usize> {
 /// doubled `%%` becomes `%` in the output — preserving the user's intent.
 ///
 /// Each specifier is read whole ([`specifier_len`]): `%%` is kept as one unit,
-/// so `100%%/` stays `100%%/`, and `%:q` is escaped because `%:` only starts
-/// a specifier when `z` follows. Every string this returns formats without
-/// error.
+/// so `100%%/` stays `100%%/`, `%-d` is kept as one unit, and `%:q` is
+/// escaped because `%:` only starts a specifier when `z` follows. So is
+/// `%-a`, because chrono takes a padding modifier only before a number.
+/// Every string this returns formats without error.
+///
+/// A module `path`, an `append_template` and an autocreate template `path`
+/// all go through this before chrono, so the three read `%` the same way.
 pub fn escape_nonspecifier_percent(template: &str) -> String {
     let mut out = String::with_capacity(template.len() + 4);
     let mut rest = template;
@@ -293,6 +318,12 @@ fn replace_bridging_quotes(haystack: &str, placeholder: &str, value: &str) -> St
 /// Returns an error if chrono fails to format the escaped template. The
 /// escape pass makes every template formattable, so this is a guard that
 /// turns a future escaper bug into a failed write instead of a panic.
+///
+/// Also returns an error, naming the rendered path, when the rendered
+/// filename is a Windows device name judged on the text before its first `.`
+/// (`Coffee/CON.md`, `con.txt.md`, `Notes/CON`). Create, append and update
+/// all render through here, so the write fails in every mode. Folder parts
+/// are not checked.
 pub fn render_path(
     template: &str,
     field_values: &HashMap<String, String>,
@@ -348,7 +379,17 @@ pub fn render_path(
     // are left untouched — only the filename stem + extension are sanitized.
     // This handles cases like {{time}} resolving to "19:30" which contains
     // a colon, illegal on Windows.
-    Ok(sanitize_path_filename(&normalized))
+    let path = sanitize_path_filename(&normalized);
+
+    // A device-name filename can't be renamed into a safe one without moving
+    // the capture somewhere the user didn't ask for, so the write fails.
+    let filename = path.rsplit('/').next().unwrap_or_default();
+    if crate::autocreate::is_device_name(filename) {
+        bail!(
+            "path {path:?} names its file {filename:?}, a Windows device name that can't be a filename"
+        );
+    }
+    Ok(path)
 }
 
 /// Render an append-mode template by replacing `{{field}}` placeholders
@@ -498,9 +539,8 @@ pub fn render_append_template(
 
 /// Sanitize the filename portion of a vault-relative path.
 ///
-/// Splits on the last `/`, sanitizes only the filename part by replacing
-/// characters illegal on Windows (`?`, `*`, `<`, `>`, `|`, `"`, `:`) with `-`,
-/// and collapses consecutive dashes. Directory components are preserved as-is.
+/// Splits on the last `/` and sanitizes only the filename part
+/// ([`sanitize_filename_chars`]). Directory components are preserved as-is.
 ///
 /// Note: `\` and `/` are NOT replaced here — they are path separators, not
 /// part of the filename. The input should already be forward-slash normalized.
@@ -515,13 +555,16 @@ fn sanitize_path_filename(path: &str) -> String {
     }
 }
 
-/// Replace filesystem-illegal characters in a filename with `-` and collapse
-/// consecutive dashes.
+/// Replace the characters Windows refuses in a filename (`?`, `*`, `<`, `>`,
+/// `|`, `"`, `:` and every character below U+0020) with `-`, collapse
+/// consecutive dashes, and trim trailing `.` and spaces, which Windows strips
+/// from the end of a filename.
 fn sanitize_filename_chars(name: &str) -> String {
     let sanitized: String = name
         .chars()
         .map(|c| match c {
             ':' | '?' | '*' | '<' | '>' | '|' | '"' => '-',
+            c if c < ' ' => '-',
             _ => c,
         })
         .collect();
@@ -540,5 +583,5 @@ fn sanitize_filename_chars(name: &str) -> String {
             prev_dash = false;
         }
     }
-    result
+    result.trim_end_matches(['.', ' ']).to_string()
 }

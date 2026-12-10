@@ -114,7 +114,8 @@ When helping a user write config, follow these rules:
 - All paths are vault-relative (no leading `/`, no `C:\`, no `\\`, no `..`)
 - Append-mode paths must point to an existing file — verify the user's daily note naming convention
 - Create-mode paths should include at least a date token (`%Y%m%d`) to avoid collisions. A capture whose path already holds a note fails and writes nothing, so a module captured more than once a day needs `%H%M%S` or a field token
-- `%%` writes a literal `%`. In a module `path`, a `%` that starts no strftime specifier stays literal. In a template `path` it makes the create fail
+- `%%` writes a literal `%`. In a module `path`, an `append_template` or a template `path`, a `%` that starts no strftime specifier stays literal. `%j`, `%q` and padding forms like `%-d` expand, so write `%%j` to keep one as text
+- A module `path` whose filename renders to a Windows device name (`CON.md`, `con.txt.md`, `Notes/CON`) fails the write in every mode
 - A `[vault].date_format` or `frontmatter_date_format` that chrono can't format, such as `%:x` or a trailing `%`, stops the config loading. So does a module `path` folder that starts with `%.f`, `%.3f`, `%.6f` or `%.9f`, because it writes a folder Obsidian hides
 - Use `{{field_name}}` in create paths to make filenames descriptive
 
