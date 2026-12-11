@@ -167,8 +167,8 @@ async fn write_create_produces_file_with_frontmatter_and_body() {
         "should have brew_method in frontmatter"
     );
     assert!(
-        content.contains("rating: \"4\""),
-        "should have rating in frontmatter (quoted numeric)"
+        content.contains("rating: 4\n"),
+        "should have rating in frontmatter (bare number)"
     );
     assert!(content.contains("date:"), "should have auto-injected date");
 

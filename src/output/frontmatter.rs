@@ -22,11 +22,14 @@ const YAML_SPECIAL_START: &[char] = &['-'];
 /// - Empty values are skipped.
 /// - A `date` field is auto-injected (today, `YYYY-MM-DD`) if not already
 ///   present, and is always placed first.
-/// - Values containing YAML-special characters are double-quoted.
-/// - When the field's `list` flag is `true`, comma-separated values
+/// - Each value is written by [`FrontmatterValue::to_yaml`]: a `Number` or
+///   `Bool` bare, a `Text` double-quoted when it holds YAML-special
+///   characters or reads as a number or boolean.
+/// - When a `Text` field's `list` flag is `true`, comma-separated values
 ///   (e.g. `"a, b, c"`) are emitted as a YAML sequence. Otherwise the value
 ///   is treated as a literal string and properly escaped.
-/// - Composite fields are emitted as YAML sequence-of-mappings.
+/// - Composite fields are emitted as YAML sequence-of-mappings, with `number`
+///   cells typed by [`FrontmatterValue::number_or_text`].
 /// - `statics` (`[modules.<n>.frontmatter]`) are emitted after the captured
 ///   fields and before composites, exactly as written in the config — arrays
 ///   become YAML block sequences, scalars become scalars. The caller is
@@ -34,7 +37,7 @@ const YAML_SPECIAL_START: &[char] = &['-'];
 ///   a captured field (see `write_create`), since duplicate YAML keys are
 ///   invalid.
 pub fn generate_frontmatter(
-    fields: &[(String, String, bool)],
+    fields: &[(String, FrontmatterValue, bool)],
     composites: &[FrontmatterComposite<'_>],
     date_str: &str,
     statics: &[(&str, &toml::Value)],
@@ -50,29 +53,31 @@ pub fn generate_frontmatter(
     }
 
     for (key, value, list) in fields {
-        if value.is_empty() {
+        if matches!(value, FrontmatterValue::Text(text) if text.is_empty()) {
             continue;
         }
 
         // If the key is "date", emit it first (already handled above if missing).
         if key == "date" {
             // Insert date at the front so it stays first.
-            let formatted = format_value(value);
+            let formatted = value.to_yaml();
             lines.insert(0, format!("date: {formatted}"));
             continue;
         }
 
         // Comma-separated → YAML list only when the field opts in via `list = true`.
-        if *list && value.contains(", ") {
-            let items: Vec<&str> = value.split(", ").collect();
-            lines.push(format!("{key}:"));
-            for item in items {
-                let formatted = format_scalar(item);
-                lines.push(format!("  - {formatted}"));
+        match value {
+            FrontmatterValue::Text(text) if *list && text.contains(", ") => {
+                lines.push(format!("{key}:"));
+                for item in text.split(", ") {
+                    let formatted = format_scalar(item);
+                    lines.push(format!("  - {formatted}"));
+                }
             }
-        } else {
-            let formatted = format_value(value);
-            lines.push(format!("{key}: {formatted}"));
+            _ => {
+                let formatted = value.to_yaml();
+                lines.push(format!("{key}: {formatted}"));
+            }
         }
     }
 
@@ -137,13 +142,10 @@ fn format_composite_row(sub_fields: &[SubFieldConfig], row: &[String], lines: &m
             continue;
         }
 
+        // A `number` cell is typed as a `number` field is: bare and
+        // normalized, and `inf`/`NaN` quoted. The body table keeps it as typed.
         let formatted = if sub.field_type == SubFieldType::Number {
-            // Emit numbers unquoted if they parse cleanly
-            if cell.trim().parse::<f64>().is_ok() {
-                cell.trim().to_string()
-            } else {
-                format_scalar(cell)
-            }
+            FrontmatterValue::number_or_text(cell).to_yaml()
         } else {
             format_scalar(cell)
         };
@@ -222,6 +224,19 @@ pub enum FrontmatterValue {
 }
 
 impl FrontmatterValue {
+    /// A `number` field's value as create writes it: `Number` when `raw`,
+    /// trimmed, parses as a finite number, so `18.0` lands as `18` and `1e3`
+    /// as `1000`, as update mode writes them. Anything else stays `Text` and
+    /// is written as before: `1-2` and `about 250` as plain strings, `inf` and
+    /// `NaN` quoted, since Rust parses those as numbers but YAML reads them
+    /// bare as strings.
+    pub fn number_or_text(raw: &str) -> FrontmatterValue {
+        match raw.trim().parse::<f64>() {
+            Ok(n) if n.is_finite() => FrontmatterValue::Number(n),
+            _ => FrontmatterValue::Text(raw.to_string()),
+        }
+    }
+
     /// The YAML scalar text spliced into a `key: value` line.
     ///
     /// Numbers and booleans stay bare so Obsidian reads them as typed

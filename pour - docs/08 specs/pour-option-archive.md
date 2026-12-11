@@ -213,6 +213,8 @@ If step 2 fails, nothing has changed and the user sees the error. If step 3 fail
 
 *[Deviation: `added` must be `YYYY-MM-DD` and not after today. When restock closes a row (on the shelf), `added` can't be before that row's `added`, so the closed row never ends before it began. With no log, that's the seeded row 1, whose `added` is the `date` key. When it closes nothing (from the archive, or on the shelf with no open row), `added` can't be before the last row's `removed`. A blank or unparseable cell sets no bound. Each value passes its template field's `format` check, as at create.]*
 
+*[As built (#83): a `number` field's key is written as a bare YAML number, normalized as create and autocreate write it, so `18.0` becomes `18`, while its cell in the new row keeps the value as typed. A value that isn't a finite number is written as text. See [[Data-and-Text]].]*
+
 *[Deviation: `count += 1` is the log's row count after the edit, as §4.2 defines it, so a count that drifted from the table is corrected rather than carried forward.]*
 
 *[Deviation: an empty restock value writes its key with an empty value and leaves its cell blank. It neither keeps the last bag's value, since a stale `roast_date` would make `days_off_roast` and shelf order count from the previous bag, nor deletes the key. Create omits a field with no value, so this is the one place the two differ. A non-empty value is written exactly as create writes it. Only a value passed in as empty blanks a key: a restock field missing from the values passed in is refused (`Refusal::MissingValue`), with nothing written or moved.]*

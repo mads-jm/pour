@@ -96,12 +96,12 @@ Eight types. Each field lives in `[[modules.<module>.fields]]` array of tables.
 |------|----------------|-------|
 | `text` | frontmatter | Single-line input |
 | `textarea` | body | Multi-line, opens an editor overlay. Supports field-level `callout` to wrap output in `> [!type]` |
-| `number` | frontmatter | Digits/`.`/`-` only; must parse as a number on submit. **Create mode writes it as a quoted string** (`dose_g: "15"`), from the TUI and `pour serve` alike. Update mode writes it bare |
+| `number` | frontmatter | Digits/`.`/`-` only; must parse as a number on submit. Written as a bare, normalized YAML number in create and update mode alike (`dose_g: 15`; a typed `18.0` is written `18`, `1e3` is written `1000`) |
 | `static_select` | frontmatter | Dropdown with `options`. Supports `allow_create` to extend options at runtime |
 | `dynamic_select` | frontmatter | Dropdown from vault directory contents (`source`). Supports `allow_create`, `create_template`, `post_create_command` |
 | `composite_array` | frontmatter | Tabular input; `sub_fields` defines columns. Sub-fields restricted to text/number/static_select. The frontmatter target also writes a Markdown table to the body. Not valid on update modules |
-| `toggle` | frontmatter | Boolean. Space flips it in the TUI. On update modules it is written bare (`cannabis: true`) and seeded from the note when the form opens |
-| `counter` | frontmatter | Accumulating number for update modules: `16` adds to the note's current value, `=16` sets it. Missing, empty, or `null` reads as `0`; a non-numeric current value is an error. Takes `unit` and `goal` |
+| `toggle` | frontmatter | Boolean. Space flips it in the TUI. Written bare (`cannabis: true`) in every mode; a `pour serve` token such as `yes` is written `true`. On update modules it is seeded from the note when the form opens |
+| `counter` | frontmatter | Accumulating number for update modules: `16` adds to the note's current value, `=16` sets it. Missing, empty, or `null` reads as `0`; a non-numeric current value is an error. Takes `unit` and `goal`. On a create module there is no prior value, so `16` and `=16` both write a bare `16` |
 
 Target override: any field can force routing via `target = "frontmatter"` or `target = "body"`.
 
@@ -272,7 +272,7 @@ Behavior:
 - **TOML ordering around `[modules.<n>.frontmatter]` / `[modules.<n>.platform]`** — every plain module key must come **before** these sub-table headers. A `post_write_shell` written after `[modules.<n>.frontmatter]` silently becomes a frontmatter entry instead of a hook, with no error.
 - **`{{slug}}` needs a `title` field, and `%S` in the path.** It is derived from the module's `title` field, is dash-prefixed (`-my-title`), and is empty when untitled — so two untitled captures in the same minute collide on `%Y%m%d-%H%M`. A collision is a hard error on both transports and discards the entry just typed. Use `%Y%m%d-%H%M%S{{slug}}.md`.
 - **`config_version` is checked against the build.** The current schema is `"0.5.0"`; absent means `"0.1.0"`. While the major is 0, a higher *minor* than the build's is rejected at load (a `0.6.0` config fails on a `0.5.0` build); from 1.0 on, only a higher major is. Older versions always load. Set it truthfully: an older binary silently ignores keys it does not know (there is no `deny_unknown_fields`), so the version check is the only thing that stops a config using `post_write_shell`, or a `[templates.<name>.archive]` table, from loading on a build that never acts on it. Builds before 1.1 compare only the major, so the check can't stop them: Pour 1.0.0 and 0.2.x load a `0.5.0` config and ignore the archive table.
-- **Number fields are quoted in create-mode frontmatter.** `dose_g: "15"`, not `dose_g: 15`. A YAML parser, Dataview included, reads that as the string `"15"`. Only `update` modules, composite number cells, and static `[modules.<n>.frontmatter]` numbers are written bare.
+- **Frontmatter is typed data; body text is as typed.** `number`, `toggle` and `counter` fields, and template `number` fields in autocreated notes and restocks, are written as bare YAML values, normalized (`18.0` becomes `18`), so Dataview reads them as numbers and booleans. `text`, `static_select` and `dynamic_select` values that look like a number or boolean are still quoted (`varietal: "62"`), and in create mode so is a `number` that isn't finite (`inf`, `NaN`). Update mode still writes `inf` and `NaN` bare, which YAML reads as strings ([#85](https://github.com/mads-jm/pour/issues/85)). Notes created before Pour 1.3.0 hold the quoted form (`dose_g: "15"`), and Pour never rewrites them, so a vault can hold both: a Dataview sum or comparison skips the quoted ones until they're edited by hand. Composite `number` cells in frontmatter are normalized too. Archive log cells and the composite table in the body keep values as typed (`18.0` stays `18.0`).
 
 ## Validating a config
 

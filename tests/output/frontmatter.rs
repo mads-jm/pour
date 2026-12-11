@@ -1,5 +1,6 @@
 use pour::config::Config;
 use pour::output::FrontmatterComposite;
+use pour::output::frontmatter::FrontmatterValue::{Bool, Number, Text};
 use pour::output::frontmatter::generate_frontmatter;
 
 /// Fixed test date — avoids any real clock call in frontmatter unit tests.
@@ -8,8 +9,8 @@ const TEST_DATE: &str = "2026-01-15";
 #[test]
 fn basic_frontmatter_with_auto_date() {
     let fields = vec![
-        ("brew_method".to_string(), "V60".to_string(), false),
-        ("rating".to_string(), "4".to_string(), false),
+        ("brew_method".to_string(), Text("V60".to_string()), false),
+        ("rating".to_string(), Number(4.0), false),
     ];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
 
@@ -21,8 +22,8 @@ fn basic_frontmatter_with_auto_date() {
         "should contain brew_method"
     );
     assert!(
-        result.contains("rating: \"4\""),
-        "should contain rating (quoted numeric)"
+        result.contains("rating: 4\n"),
+        "should contain rating (bare number)"
     );
 
     // Date should be the first field after the opening ---.
@@ -33,8 +34,8 @@ fn basic_frontmatter_with_auto_date() {
 #[test]
 fn explicit_date_is_preserved_and_first() {
     let fields = vec![
-        ("rating".to_string(), "5".to_string(), false),
-        ("date".to_string(), "2025-01-15".to_string(), false),
+        ("rating".to_string(), Text("5".to_string()), false),
+        ("date".to_string(), Text("2025-01-15".to_string()), false),
     ];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
 
@@ -51,8 +52,8 @@ fn explicit_date_is_preserved_and_first() {
 #[test]
 fn empty_values_are_skipped() {
     let fields = vec![
-        ("title".to_string(), "Hello".to_string(), false),
-        ("empty_field".to_string(), String::new(), false),
+        ("title".to_string(), Text("Hello".to_string()), false),
+        ("empty_field".to_string(), Text(String::new()), false),
     ];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
 
@@ -70,7 +71,7 @@ fn empty_values_are_skipped() {
 fn special_chars_are_quoted() {
     let fields = vec![(
         "origin".to_string(),
-        "Ethiopia: Yirgacheffe".to_string(),
+        Text("Ethiopia: Yirgacheffe".to_string()),
         false,
     )];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
@@ -86,7 +87,7 @@ fn comma_separated_becomes_yaml_list() {
     // list = true opts in to comma-split behavior
     let fields = vec![(
         "tags".to_string(),
-        "coffee, review, morning".to_string(),
+        Text("coffee, review, morning".to_string()),
         true,
     )];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
@@ -111,7 +112,7 @@ fn comma_separated_items_with_special_chars_are_quoted() {
     // list = true opts in to comma-split behavior
     let fields = vec![(
         "notes".to_string(),
-        "good: flavor, bad: aftertaste".to_string(),
+        Text("good: flavor, bad: aftertaste".to_string()),
         true,
     )];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
@@ -129,8 +130,8 @@ fn comma_separated_items_with_special_chars_are_quoted() {
 #[test]
 fn all_empty_fields_still_produces_date() {
     let fields = vec![
-        ("a".to_string(), String::new(), false),
-        ("b".to_string(), String::new(), false),
+        ("a".to_string(), Text(String::new()), false),
+        ("b".to_string(), Text(String::new()), false),
     ];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
 
@@ -226,6 +227,24 @@ fn composite_numbers_serialize_unquoted() {
 }
 
 #[test]
+fn composite_number_cells_are_normalized_and_inf_is_quoted() {
+    let subs = recipe_sub_fields();
+    let cell = |pour: &str, time: &str| vec![pour.to_string(), time.to_string(), String::new()];
+    let rows = vec![
+        cell("18.0", "1e3"),
+        cell(" 12 ", "007"),
+        cell("inf", "NaN"),
+        cell("infinity", "about 20"),
+    ];
+    let composites: Vec<FrontmatterComposite<'_>> = vec![("recipe".to_string(), &subs, rows)];
+
+    assert_eq!(
+        generate_frontmatter(&[], &composites, TEST_DATE, &[]),
+        "---\ndate: 2026-01-15\nrecipe:\n  - pour: 18\n    time: 1000\n  - pour: 12\n    time: 7\n  - pour: \"inf\"\n    time: \"NaN\"\n  - pour: \"infinity\"\n    time: about 20\n---\n"
+    );
+}
+
+#[test]
 fn composite_mixed_with_scalar_fields() {
     let subs = recipe_sub_fields();
     let rows = vec![vec![
@@ -236,7 +255,7 @@ fn composite_mixed_with_scalar_fields() {
 
     let scalars = vec![(
         "bean".to_string(),
-        "Ethiopian Yirgacheffe".to_string(),
+        Text("Ethiopian Yirgacheffe".to_string()),
         false,
     )];
     let composites: Vec<FrontmatterComposite<'_>> = vec![("recipe".to_string(), &subs, rows)];
@@ -256,7 +275,7 @@ fn composite_mixed_with_scalar_fields() {
 #[test]
 fn yaml_reserved_bare_words_are_quoted() {
     for word in &["true", "false", "null", "yes", "no", "on", "off"] {
-        let fields = vec![("flag".to_string(), word.to_string(), false)];
+        let fields = vec![("flag".to_string(), Text(word.to_string()), false)];
         let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
         assert!(
             result.contains(&format!("flag: \"{word}\"")),
@@ -268,7 +287,7 @@ fn yaml_reserved_bare_words_are_quoted() {
 #[test]
 fn yaml_reserved_bare_words_case_insensitive() {
     for word in &["True", "FALSE", "Null", "YES", "NO", "On", "OFF"] {
-        let fields = vec![("flag".to_string(), word.to_string(), false)];
+        let fields = vec![("flag".to_string(), Text(word.to_string()), false)];
         let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
         assert!(
             result.contains(&format!("flag: \"{word}\"")),
@@ -280,7 +299,7 @@ fn yaml_reserved_bare_words_case_insensitive() {
 #[test]
 fn numeric_looking_strings_are_quoted() {
     for num in &["42", "3.14", "-7", "1e10", "0.0"] {
-        let fields = vec![("val".to_string(), num.to_string(), false)];
+        let fields = vec![("val".to_string(), Text(num.to_string()), false)];
         let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
         assert!(
             result.contains(&format!("val: \"{num}\"")),
@@ -290,8 +309,60 @@ fn numeric_looking_strings_are_quoted() {
 }
 
 #[test]
+fn typed_values_are_written_bare() {
+    let fields = vec![
+        ("rating".to_string(), Number(4.0), false),
+        ("dose".to_string(), Number(15.5), false),
+        ("delta".to_string(), Number(-3.0), false),
+        ("cannabis".to_string(), Bool(true), false),
+        ("sober".to_string(), Bool(false), true),
+        ("water".to_string(), Number(16.0), true),
+    ];
+    assert_eq!(
+        generate_frontmatter(&fields, &[], TEST_DATE, &[]),
+        "---\ndate: 2026-01-15\nrating: 4\ndose: 15.5\ndelta: -3\ncannabis: true\nsober: false\nwater: 16\n---\n"
+    );
+}
+
+#[test]
+fn number_or_text_types_a_finite_number_and_nothing_else() {
+    use pour::output::frontmatter::FrontmatterValue;
+    for (raw, n) in [
+        ("4", 4.0),
+        ("15.5", 15.5),
+        ("-3", -3.0),
+        ("18.0", 18.0),
+        ("1e3", 1000.0),
+        ("007", 7.0),
+        (" 12 ", 12.0),
+    ] {
+        assert_eq!(FrontmatterValue::number_or_text(raw), Number(n), "{raw:?}");
+    }
+    for raw in [
+        "1-2",
+        ".",
+        "about 250",
+        "inf",
+        "NaN",
+        "infinity",
+        "-inf",
+        "",
+    ] {
+        assert_eq!(
+            FrontmatterValue::number_or_text(raw),
+            Text(raw.to_string()),
+            "{raw:?}"
+        );
+    }
+}
+
+#[test]
 fn newline_in_value_is_escaped() {
-    let fields = vec![("note".to_string(), "line one\nline two".to_string(), false)];
+    let fields = vec![(
+        "note".to_string(),
+        Text("line one\nline two".to_string()),
+        false,
+    )];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
     // The literal newline must be replaced with \n inside the quoted string.
     assert!(
@@ -311,7 +382,11 @@ fn newline_in_value_is_escaped() {
 
 #[test]
 fn carriage_return_in_value_is_escaped() {
-    let fields = vec![("note".to_string(), "line one\rline two".to_string(), false)];
+    let fields = vec![(
+        "note".to_string(),
+        Text("line one\rline two".to_string()),
+        false,
+    )];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
     assert!(
         result.contains(r#"note: "line one\rline two""#),
@@ -321,7 +396,7 @@ fn carriage_return_in_value_is_escaped() {
 
 #[test]
 fn backslash_in_value_is_escaped() {
-    let fields = vec![("path".to_string(), r"C:\Users\Joe".to_string(), false)];
+    let fields = vec![("path".to_string(), Text(r"C:\Users\Joe".to_string()), false)];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
     // The single backslash must be doubled inside the quoted YAML string.
     assert!(
@@ -335,7 +410,7 @@ fn backslash_before_double_quote_ordering() {
     // A value containing both a backslash and a double-quote.
     // Correct output: "C:\\\"file\""  — backslash doubled, quote escaped.
     // Wrong (if order reversed): "C:\"\\file\"" etc.
-    let fields = vec![("v".to_string(), "C:\\\"file\"".to_string(), false)];
+    let fields = vec![("v".to_string(), Text("C:\\\"file\"".to_string()), false)];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
     assert!(
         result.contains(r#"v: "C:\\\"file\"""#),
@@ -361,7 +436,7 @@ fn composite_empty_rows_skipped() {
 
 #[test]
 fn value_starting_with_dash_is_quoted() {
-    let fields = vec![("mood".to_string(), "-negative".to_string(), false)];
+    let fields = vec![("mood".to_string(), Text("-negative".to_string()), false)];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
     assert!(
         result.contains("mood: \"-negative\""),
@@ -371,7 +446,11 @@ fn value_starting_with_dash_is_quoted() {
 
 #[test]
 fn value_with_embedded_quotes_escaped() {
-    let fields = vec![("title".to_string(), "He said \"hello\"".to_string(), false)];
+    let fields = vec![(
+        "title".to_string(),
+        Text("He said \"hello\"".to_string()),
+        false,
+    )];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
     assert!(
         result.contains(r#"title: "He said \"hello\"""#),
@@ -381,7 +460,7 @@ fn value_with_embedded_quotes_escaped() {
 
 #[test]
 fn value_with_hash_is_quoted() {
-    let fields = vec![("label".to_string(), "Coffee #3".to_string(), false)];
+    let fields = vec![("label".to_string(), Text("Coffee #3".to_string()), false)];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
     assert!(
         result.contains("label: \"Coffee #3\""),
@@ -391,7 +470,7 @@ fn value_with_hash_is_quoted() {
 
 #[test]
 fn value_with_exclamation_is_quoted() {
-    let fields = vec![("label".to_string(), "Wow!".to_string(), false)];
+    let fields = vec![("label".to_string(), Text("Wow!".to_string()), false)];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
     assert!(
         result.contains("label: \"Wow!\""),
@@ -401,7 +480,7 @@ fn value_with_exclamation_is_quoted() {
 
 #[test]
 fn value_with_at_sign_is_quoted() {
-    let fields = vec![("contact".to_string(), "user@email".to_string(), false)];
+    let fields = vec![("contact".to_string(), Text("user@email".to_string()), false)];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
     assert!(
         result.contains("contact: \"user@email\""),
@@ -411,7 +490,7 @@ fn value_with_at_sign_is_quoted() {
 
 #[test]
 fn multiple_special_chars_quoted() {
-    let fields = vec![("desc".to_string(), "a: b & c".to_string(), false)];
+    let fields = vec![("desc".to_string(), Text("a: b & c".to_string()), false)];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
     assert!(
         result.contains("desc: \"a: b & c\""),
@@ -421,7 +500,7 @@ fn multiple_special_chars_quoted() {
 
 #[test]
 fn single_item_not_treated_as_list() {
-    let fields = vec![("tag".to_string(), "coffee".to_string(), false)];
+    let fields = vec![("tag".to_string(), Text("coffee".to_string()), false)];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
     assert!(
         result.contains("tag: coffee"),
@@ -489,7 +568,7 @@ prompt = "Description"
 #[test]
 fn frontmatter_comma_value_is_literal_by_default() {
     // list = false (default): comma-separated value must be a single quoted scalar, not a list.
-    let fields = vec![("tags".to_string(), "tag1, tag2".to_string(), false)];
+    let fields = vec![("tags".to_string(), Text("tag1, tag2".to_string()), false)];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
 
     // Should be a scalar line, not a YAML sequence.
@@ -511,7 +590,7 @@ fn frontmatter_comma_value_is_literal_by_default() {
 #[test]
 fn frontmatter_comma_value_splits_when_list_true() {
     // list = true: comma-separated value must be emitted as a YAML sequence.
-    let fields = vec![("tags".to_string(), "tag1, tag2".to_string(), true)];
+    let fields = vec![("tags".to_string(), Text("tag1, tag2".to_string()), true)];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &[]);
 
     assert!(
@@ -634,7 +713,7 @@ cssclasses = ["mads-toss"]
 #[test]
 fn statics_are_emitted_after_captured_fields() {
     let map = statics_from_toml(r#"author = "mads""#);
-    let fields = vec![("kind".to_string(), "musing".to_string(), false)];
+    let fields = vec![("kind".to_string(), Text("musing".to_string()), false)];
     let result = generate_frontmatter(&fields, &[], TEST_DATE, &as_statics(&map));
 
     let kind = result.find("kind:").expect("kind present");
@@ -669,7 +748,7 @@ fn empty_static_string_is_skipped() {
 
 #[test]
 fn no_statics_is_byte_identical_to_before_the_feature() {
-    let fields = vec![("kind".to_string(), "musing".to_string(), false)];
+    let fields = vec![("kind".to_string(), Text("musing".to_string()), false)];
 
     assert_eq!(
         generate_frontmatter(&fields, &[], TEST_DATE, &[]),

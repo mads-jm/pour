@@ -13,6 +13,7 @@ Atomic concept notes — durable, reusable knowledge about the patterns, mental 
 
 - [[The-3-Tier-Data-Fallback]] — How [[field-types|`dynamic_select`]] still populates when the transport can't list the folder: transport → cache → empty/freetext. The read side of the dynamic-data pipeline.
 - [[Inline-Note-Creation]] — The write side of the same pipeline: novel values entered into [[field-types|`dynamic_select`]] fields auto-create stub or template-driven notes in the vault before the parent capture is written.
+- [[Data-and-Text]] — What Pour writes where: frontmatter is typed data, validated by field type and normalized (`18.0` is written `18`); body text, the archive log and composite tables included, stays as typed. Pour never rewrites values already in a note.
 - [[Pour-Types]] — The three kinds of pour, one per write mode: entry (`append`), event (`create`), ambient state (`update`). Carries the creed that decides which kind a signal gets, and why the field name must equal the frontmatter key.
 
 ## Foundational Concept Anchors

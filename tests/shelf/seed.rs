@@ -46,7 +46,7 @@ date: 2026-12-01
 name: Night Owl - Porchlight
 roaster: \"[[Night Owl]]\"
 roast_date: 2026-11-20
-bag_weight_g: \"340\"
+bag_weight_g: 340
 source: \"Stall | 4\"
 status: shelf
 bags: 1
@@ -69,7 +69,7 @@ fn every_default_names_the_keys_and_heading() {
     let note = new_note_content(&template, NAME, &values(&[("price", "19")]), "2026-12-01");
     assert_eq!(
         note.unwrap(),
-        "---\ndate: 2026-12-01\nname: Night Owl - Porchlight\nprice: \"19\"\nstatus: shelf\nstocked: 1\nlast_added: 2026-12-01\n---\n\n## Log\n\n| added | price | removed |\n| --- | --- | --- |\n| 2026-12-01 | 19 |  |\n"
+        "---\ndate: 2026-12-01\nname: Night Owl - Porchlight\nprice: 19\nstatus: shelf\nstocked: 1\nlast_added: 2026-12-01\n---\n\n## Log\n\n| added | price | removed |\n| --- | --- | --- |\n| 2026-12-01 | 19 |  |\n"
     );
 }
 

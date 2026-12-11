@@ -29,7 +29,7 @@ pub use restock::{RestockError, restock};
 
 use chrono::NaiveDate;
 
-use crate::autocreate::is_iso_date;
+use crate::autocreate::{is_iso_date, template_frontmatter_value};
 use crate::config::{ArchiveConfig, FieldFormat, TemplateConfig};
 use crate::output::frontmatter::FrontmatterValue;
 use crate::output::note_edit::{NoteEdits, TableEdit, TableEdits, apply_edits};
@@ -134,6 +134,15 @@ impl OptionNote<'_> {
             .and_then(|f| f.format)
     }
 
+    /// `value` as restock writes `field`'s top-level key: typed by the
+    /// template field's type, as autocreate writes it.
+    fn frontmatter_value(&self, field: &str, value: &str) -> FrontmatterValue {
+        match self.template.fields.iter().find(|f| f.name == field) {
+            Some(template_field) => template_frontmatter_value(template_field, value),
+            None => FrontmatterValue::Text(value.to_string()),
+        }
+    }
+
     /// The log's heading and columns, with `edits` to make to it.
     fn table(&self, edits: Vec<TableEdit>) -> TableEdits {
         log_table(self.archive, edits)
@@ -202,8 +211,10 @@ fn summary(
 /// `last_added` to `added`, and the log heading, header row and one open row
 /// below the frontmatter.
 ///
-/// `restock` holds row 1's restock cells in column order, each the value the
-/// note's frontmatter got for that field, or empty. Row 1's `added` is `added`
+/// `restock` holds row 1's restock cells in column order, each the field's
+/// value as the user typed it or its `default`, or empty. The frontmatter
+/// holds the typed form of the same value, so a cell can read `18.0` where
+/// the key reads `18`. Row 1's `added` is `added`
 /// and its `removed` is blank. The keys and the table go through
 /// [`apply_edits`], the code `rewrite_note` uses, so the note reads back as
 /// one whose log archive and restock wrote.
