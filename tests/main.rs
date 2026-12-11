@@ -264,6 +264,59 @@ fn shelf_with_no_shelf_in_the_config_says_why() {
     );
 }
 
+/// A lone `\` is the one `source` that loads and normalizes to the vault
+/// root, which `pour shelf` doesn't list. It says so, naming the field.
+#[test]
+fn shelf_explains_a_source_at_the_vault_root() {
+    let toml = SHELF_CONFIG.replace("source = \"Beans\"", "source = '\\'");
+    for args in [&[][..], &["bean"][..]] {
+        let err = shelf_fails(&toml, args);
+        assert!(err.starts_with("pour shelf: no shelf to show: "), "{err}");
+        assert!(
+            err.contains("field 'bean' in module 'brew' has source = '\\', the vault root"),
+            "{err}"
+        );
+        assert!(!err.contains("no template with an archive table"), "{err}");
+    }
+}
+
+/// `pour shelf <template>` names the root field when that template has no
+/// other, while other templates still have shelves.
+#[test]
+fn shelf_explains_a_template_whose_only_field_is_at_the_vault_root() {
+    let toml = format!(
+        "{SHELF_CONFIG}{}",
+        r#"
+[[modules.brew.fields]]
+name = "leaf"
+field_type = "dynamic_select"
+prompt = "Leaf"
+source = '\'
+allow_create = true
+create_template = "tea"
+
+[templates.tea]
+path = "{{name}}.md"
+
+[[templates.tea.fields]]
+name = "origin"
+field_type = "text"
+prompt = "Origin"
+
+[templates.tea.archive]
+folder = "archive"
+restock = []
+"#
+    );
+    let err = shelf_fails(&toml, &["tea"]);
+    assert!(err.starts_with("pour shelf: 'tea' has no shelf: "), "{err}");
+    assert!(
+        err.contains("field 'leaf' in module 'brew' has source = '\\', the vault root"),
+        "{err}"
+    );
+    assert!(err.contains("templates with a shelf: bean"), "{err}");
+}
+
 #[test]
 fn shelf_with_a_config_that_fails_to_load_prints_the_load_error() {
     let configs = tempfile::tempdir().unwrap();

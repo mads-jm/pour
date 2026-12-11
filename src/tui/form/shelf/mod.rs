@@ -57,6 +57,10 @@ pub struct DatePrompt {
     pub cursor: usize,
     /// Why archive refused the last date confirmed.
     pub error: Option<String>,
+    /// The box's title. `Archive '<name>'` unless the opener sets another.
+    pub title: String,
+    /// What the `Enter` hint says it does. `archive` unless set.
+    pub confirm: &'static str,
 }
 
 impl DatePrompt {
@@ -71,6 +75,8 @@ impl DatePrompt {
             cursor: buffer.chars().count(),
             buffer,
             error: None,
+            title: format!("Archive '{name}'"),
+            confirm: "archive",
         }
     }
 }

@@ -1,5 +1,6 @@
 //! The event loop's side of the shelf screen: opening a shelf, and running
-//! archive and restock through [`crate::shelf`] over `app.transport`.
+//! archive, restock and the fixes through [`crate::shelf`] over
+//! `app.transport`.
 //!
 //! Outcomes follow the dropdown's (`tui::shelf`): a refused date or value
 //! keeps the prompt open with the reason, any other refusal closes it and
@@ -14,7 +15,7 @@ use super::{OpenShelf, Origin, ScreenAction, Shelf, ShelfState, shelves};
 use crate::app::{App, Screen};
 use crate::config::TemplateConfig;
 use crate::data::cache::Cache;
-use crate::shelf::{ArchiveError, Location, Refusal, Refused, RestockError};
+use crate::shelf::{ArchiveError, FixError, Location, Refusal, Refused, RestockError};
 use crate::tui::form::shelf::{RestockOverlay, ShelfPrompt, too_small};
 use crate::tui::shelf::{recache, uncache};
 
@@ -104,6 +105,77 @@ pub async fn handle_action(
                     app.set_status_warning(e.to_string());
                 }
             }
+        }
+        ScreenAction::CloseRow { name, removed } => {
+            let fix = Fixing::CloseRow { removed: &removed };
+            run_fix(app, cache, &name, fix, today).await
+        }
+        ScreenAction::SetStatus { name, location } => {
+            run_fix(app, cache, &name, Fixing::SetStatus(location), today).await
+        }
+        ScreenAction::FinishMove { name } => {
+            run_fix(app, cache, &name, Fixing::FinishMove, today).await
+        }
+    }
+}
+
+/// A fix to run, with what it needs beyond the note's name.
+enum Fixing<'a> {
+    CloseRow { removed: &'a str },
+    SetStatus(Location),
+    FinishMove,
+}
+
+/// Run a fix on `name`. Outcomes follow archive's: success shows nothing, a
+/// refused date keeps the prompt open with the reason, and any other refusal
+/// closes it and goes on the status line, the note left as it was shown. A
+/// rewrite Obsidian didn't confirm reads the note again and says it may have
+/// been written. Finishing the move drops the name from the cache as an
+/// archive does.
+async fn run_fix(app: &mut App, cache: &mut Cache, name: &str, fix: Fixing<'_>, today: NaiveDate) {
+    let Some((shelf, template)) = target(app) else {
+        return;
+    };
+    let (transport, dir) = (&app.transport, shelf.source.as_str());
+    let (result, location) = match fix {
+        Fixing::CloseRow { removed } => (
+            crate::shelf::close_row(transport, &template, dir, name, removed, today).await,
+            Location::Archive,
+        ),
+        Fixing::SetStatus(location) => (
+            crate::shelf::set_status(transport, &template, dir, name, location).await,
+            location,
+        ),
+        Fixing::FinishMove => (
+            crate::shelf::finish_move(transport, &template, dir, name).await,
+            Location::Archive,
+        ),
+    };
+    let moved = matches!(fix, Fixing::FinishMove);
+    match result {
+        Ok(()) => {
+            close(app);
+            if moved {
+                cache_all(app, cache, &shelf, name, uncache);
+            }
+            settle(app, &shelf, &template, name, location, today).await;
+        }
+        Err(FixError::Refused(Refused {
+            reason: Refusal::Date(why),
+            ..
+        })) => {
+            if let Some(ShelfPrompt::ArchiveDate(prompt)) = prompt(app) {
+                prompt.error = Some(why.to_string());
+            }
+        }
+        Err(e @ FixError::MaybeWritten { .. }) => {
+            close(app);
+            settle(app, &shelf, &template, name, location, today).await;
+            app.set_status_warning(e.to_string());
+        }
+        Err(e) => {
+            close(app);
+            app.set_status_warning(e.to_string());
         }
     }
 }

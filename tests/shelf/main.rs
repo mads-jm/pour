@@ -1,9 +1,11 @@
-//! Archive and restock (`src/shelf/`), run over the filesystem transport and
-//! over the stand-in Obsidian, which must leave the vault the same.
+//! Archive, restock and the shelf screen's fixes (`src/shelf/`), run over
+//! the filesystem transport and over the stand-in Obsidian, which must leave
+//! the vault the same.
 //!
 //! The notes are invented and shaped like the ones Pour will meet.
 
 mod archive;
+mod fix;
 mod log;
 #[path = "../support/obsidian.rs"]
 mod obsidian;

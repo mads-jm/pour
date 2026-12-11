@@ -1,8 +1,9 @@
 //! The history pane under the lists, and the rollup lines.
 //!
-//! The pane follows the highlight: the note's rollup line, then its log as a
-//! table with `days`, oldest row first. When the pane is too short for every
-//! row, the newest rows show and `▲` marks the hidden ones above them.
+//! The pane follows the highlight: the note's rollup line, its flags in words
+//! with the key that fixes them, then its log as a table with `days`, oldest
+//! row first. When the pane is too short for every row, the newest rows show
+//! and `▲` marks the hidden ones above them.
 
 use ratatui::{
     Frame,
@@ -13,10 +14,12 @@ use ratatui::{
 };
 
 use super::OpenShelf;
+use super::flags::{self, Fix, Flag, MARK};
 use super::history::{self, Ends, HistoryRow, NumberColumn, OptionRollup, ShelfRollup, Total};
-use super::load::{Lists, NoteRead};
-use super::render::dim;
+use super::load::{Lists, Note, NoteRead};
+use super::render::{dim, key};
 use crate::config::ArchiveConfig;
+use crate::shelf::Location;
 use crate::tui::form::render::select::NO_DATE;
 use crate::tui::render_overflow_hints;
 
@@ -26,6 +29,10 @@ pub const UNKNOWN: &str = "unknown";
 pub const NO_LOG: &str = "no log yet: this is the row the first archive or restock will write";
 /// The header of the computed column.
 pub const DAYS: &str = "days";
+/// The key that runs a note's fix.
+pub const FIX_KEY: &str = "f";
+/// What `r` does for an on-shelf note with no open row.
+pub const RESTOCK_FIX: &str = "add a row";
 
 /// What the pane draws.
 pub(super) enum Pane {
@@ -69,6 +76,8 @@ pub(super) fn pane(
     };
     let name = Span::styled(format!(" {}", note.name), bold());
     let warn = Style::default().fg(Color::Yellow);
+    let flags = flags::flags_at(lists, open.selected, archive);
+    let flag_lines = flag_lines(note, location, &flags, open, archive);
     let read = match &note.read {
         NoteRead::NotRead(why) => {
             return Pane::Message(vec![
@@ -87,10 +96,12 @@ pub(super) fn pane(
     let log = match &read.log {
         Ok(log) => log,
         Err(message) => {
-            return Pane::Message(vec![
+            let mut lines = vec![
                 Line::from(name),
                 Line::from(Span::styled(format!(" {message}"), warn)),
-            ]);
+            ];
+            lines.extend(flag_lines);
+            return Pane::Message(lines);
         }
     };
 
@@ -100,14 +111,80 @@ pub(super) fn pane(
     if log.rows.is_none() {
         head.push(Line::from(Span::styled(format!("   {NO_LOG}"), dim())));
     }
-    let (header, rows) = table(archive, &rows);
+    head.extend(flag_lines);
+    let backwards = flags
+        .iter()
+        .find_map(|f| match f {
+            Flag::EndsBeforeStarts(rows) => Some(rows.as_slice()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let (header, rows) = table(archive, &rows, backwards);
     head.push(header);
     Pane::Table { head, rows }
 }
 
+/// One line per flag in words, each after the [`MARK`], then the key that
+/// fixes them: `f` and the fix's name, or `r` for an on-shelf note with no
+/// open row.
+fn flag_lines(
+    note: &Note,
+    location: Location,
+    flags: &[Flag],
+    open: &OpenShelf,
+    archive: &ArchiveConfig,
+) -> Vec<Line<'static>> {
+    let warn = Style::default().fg(Color::Yellow);
+    let mut lines: Vec<Line<'static>> = flags
+        .iter()
+        .map(|flag| {
+            let words = flags::words(flag, location, &open.shelf, archive);
+            Line::from(Span::styled(format!(" {MARK} {words}"), warn))
+        })
+        .collect();
+    let fix = match flags::fix(note, location, flags, archive) {
+        Some(fix) => Some((FIX_KEY, flags::fix_name(&fix, archive))),
+        None if flags::restock_fixes(flags) => Some(("r", RESTOCK_FIX.to_string())),
+        None => None,
+    };
+    if let Some((k, what)) = &fix {
+        lines.push(Line::from(vec![
+            Span::raw("   press "),
+            key(k),
+            Span::raw(format!(" to {what}")),
+        ]));
+    }
+    if matches!(
+        flags::fix(note, location, flags, archive),
+        Some(Fix::FinishMove)
+    ) {
+        // A note moved back to the shelf by hand looks the same on disk as
+        // an archive whose move failed.
+        lines.push(Line::from(vec![
+            Span::styled("   moved it back yourself? press ", dim()),
+            key("r"),
+            Span::styled(" to keep it on the shelf", dim()),
+        ]));
+    }
+    if fix.is_none()
+        && let Some(k) = key_after_blocker(note, location, flags, archive)
+    {
+        lines.push(Line::from(Span::styled(
+            format!("   once that's done by hand, {k} fixes the rest"),
+            dim(),
+        )));
+    }
+    lines
+}
+
 /// The table's header line and one line per row, in columns as wide as
-/// their widest cell.
-fn table(archive: &ArchiveConfig, rows: &[HistoryRow]) -> (Line<'static>, Vec<Line<'static>>) {
+/// their widest cell. A row in `backwards`, whose `removed` is before its
+/// `added`, has the [`MARK`] before it.
+fn table(
+    archive: &ArchiveConfig,
+    rows: &[HistoryRow],
+    backwards: &[usize],
+) -> (Line<'static>, Vec<Line<'static>>) {
     let mut header = archive.header_row();
     header.push(DAYS.to_string());
     let shown: Vec<Vec<String>> = rows
@@ -135,8 +212,12 @@ fn table(archive: &ArchiveConfig, rows: &[HistoryRow]) -> (Line<'static>, Vec<Li
                 .unwrap_or_default()
         })
         .collect();
-    let join = |cells: &[String]| {
-        let mut text = String::from("  ");
+    let join = |cells: &[String], marked: bool| {
+        let mut text = if marked {
+            format!(" {MARK}")
+        } else {
+            String::from("  ")
+        };
         for (i, cell) in cells.iter().enumerate() {
             let w = widths.get(i).copied().unwrap_or_default();
             text.push(' ');
@@ -146,16 +227,20 @@ fn table(archive: &ArchiveConfig, rows: &[HistoryRow]) -> (Line<'static>, Vec<Li
         text.trim_end().to_string()
     };
     let header = Line::from(Span::styled(
-        join(&header),
+        join(&header, false),
         dim().add_modifier(Modifier::BOLD),
     ));
-    let rows = shown.iter().map(|cells| Line::from(join(cells))).collect();
+    let rows = shown
+        .iter()
+        .enumerate()
+        .map(|(i, cells)| Line::from(join(cells, backwards.contains(&i))))
+        .collect();
     (header, rows)
 }
 
 /// `<name> · <n> <count key> · <total> <header>… · avg <n> days`.
 fn option_line(name: &str, rollup: &OptionRollup, archive: &ArchiveConfig) -> Line<'static> {
-    let mut parts = vec![format!("{} {}", rollup.bags, archive.keys().count())];
+    let mut parts = vec![format!("{} {}", rollup.rows, archive.keys().count())];
     parts.extend(totals(&rollup.totals));
     if let Some(days) = rollup.average_days {
         parts.push(format!("avg {days} {DAYS}"));
@@ -208,5 +293,29 @@ pub(super) fn render(frame: &mut Frame, area: Rect, pane: Pane) {
             frame.render_widget(Paragraph::new(shown), rows_area);
             render_overflow_hints(frame, rows_area, total, offset);
         }
+    }
+}
+
+/// The key that fixes the note's other flags once a flag that blocks every
+/// fix (both folders, an unreadable log) is dealt with by hand, if any.
+fn key_after_blocker(
+    note: &Note,
+    location: Location,
+    flags: &[Flag],
+    archive: &ArchiveConfig,
+) -> Option<&'static str> {
+    let rest: Vec<Flag> = flags
+        .iter()
+        .filter(|f| !matches!(f, Flag::BothFolders | Flag::UnreadableLog))
+        .cloned()
+        .collect();
+    if rest.len() == flags.len() {
+        None
+    } else if flags::fix(note, location, &rest, archive).is_some() {
+        Some(FIX_KEY)
+    } else if flags::restock_fixes(&rest) {
+        Some("r")
+    } else {
+        None
     }
 }

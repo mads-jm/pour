@@ -12,11 +12,11 @@ use crate::shelf::{Location, Log, iso_date};
 pub enum Ends {
     /// Its `removed` cell holds a value, shown as written.
     Removed,
-    /// The last row of an on-shelf note, with a blank `removed`: the bag in
-    /// use now.
+    /// The last row of an on-shelf note, with a blank `removed`: the stay on
+    /// the shelf that hasn't ended.
     Open,
     /// A blank `removed` above the last row, or on an archived note's last
-    /// row: Pour doesn't know when that bag ran out (§6.2).
+    /// row: Pour doesn't know when that stay ended (§6.2).
     Unknown,
 }
 
@@ -27,8 +27,10 @@ pub struct HistoryRow {
     /// `added`, each restock field, `removed`.
     pub cells: Vec<String>,
     pub ends: Ends,
-    /// `removed − added`, or for an open row `today − added`, never below 0 as
-    /// in the list's age hint. `None` when a date it needs is blank or isn't
+    /// `removed − added`, or for an open row `today − added`. An open row's
+    /// count never goes below 0, as in the list's age hint. A closed row whose
+    /// `removed` is before its `added` keeps its negative count, which the
+    /// screen flags. `None` when a date it needs is blank or isn't
     /// `YYYY-MM-DD`, and on an unknown row.
     pub days: Option<i64>,
 }
@@ -61,7 +63,7 @@ pub fn rows(log: &Log, location: Location, today: NaiveDate) -> Vec<HistoryRow> 
 
 /// The number of rows in the note's log. A note with no log heading counts
 /// the one row the lazy seed would write. `None` when the log can't be read.
-pub fn bag_count(log: &Result<Log, String>) -> Option<usize> {
+pub fn row_count(log: &Result<Log, String>) -> Option<usize> {
     let log = log.as_ref().ok()?;
     Some(log.rows.as_ref().map_or(1, Vec::len))
 }
@@ -124,10 +126,12 @@ fn totals<'a>(
 /// The pane's first line, for one option.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OptionRollup {
-    pub bags: usize,
+    /// The pane's rows, which is what the count key holds.
+    pub rows: usize,
     pub totals: Vec<Total>,
     /// The mean `days` of the rows that end with a `removed` date and have
-    /// both dates, rounded to whole days. `None` when no row does.
+    /// both dates, rounded to whole days. A row that ends before it starts
+    /// is left out, since its count is wrong. `None` when no row is left.
     pub average_days: Option<i64>,
 }
 
@@ -136,11 +140,12 @@ pub fn option_rollup(rows: &[HistoryRow], columns: &[NumberColumn]) -> OptionRol
         .iter()
         .filter(|r| r.ends == Ends::Removed)
         .filter_map(|r| r.days)
+        .filter(|days| *days >= 0)
         .collect();
     let average_days = (!closed.is_empty())
         .then(|| (closed.iter().sum::<i64>() as f64 / closed.len() as f64).round() as i64);
     OptionRollup {
-        bags: rows.len(),
+        rows: rows.len(),
         totals: totals(columns, rows.iter()),
         average_days,
     }

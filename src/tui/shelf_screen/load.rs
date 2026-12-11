@@ -15,12 +15,13 @@ use crate::config::ArchiveConfig;
 use crate::data::frontmatter_read::{date_value, parse_frontmatter};
 use crate::data::shelf_order::{ShelfDate, shelf_date, sort_shelf};
 use crate::data::{ArchivedOption, MAX_ARCHIVED_READS, MAX_SHELF_READS, note_stems, sort_archived};
-use crate::shelf::{AFTER_MOVE_WAITS, Location, Log, read_log};
+use crate::shelf::{AFTER_MOVE_WAITS, Location, Log, read_log, read_status};
 use crate::transport::{Transport, TransportMode, TransportReadError};
 
 /// Why a listed note wasn't read: it is past [`MAX_SHELF_READS`].
 pub const PAST_CAP: &str = "Pour reads at most 500 notes in a folder";
-/// Why a listed note wasn't read: an earlier read found the API unreachable.
+/// Why a listed note wasn't read: an earlier read, in either folder, found the
+/// API unreachable.
 pub const AFTER_UNREACHABLE: &str = "the vault stopped answering before this note was read";
 
 /// A shelf's two lists, each in the order the screen shows it.
@@ -111,6 +112,8 @@ pub struct ReadNote {
     pub shelf_date: Option<ShelfDate>,
     /// Its `last_removed` key, when that's a `YYYY-MM-DD` date.
     pub removed: Option<NaiveDate>,
+    /// Its status key, as [`read_status`] reads it.
+    pub status: Option<String>,
 }
 
 impl Note {
@@ -135,8 +138,9 @@ pub fn folder(shelf: &Shelf, archive: &ArchiveConfig, location: Location) -> Str
 ///
 /// A missing folder, or a 404 over the API, is an empty list. Any other
 /// listing failure is the error, and nothing is read. The first 500 notes in
-/// each folder are read, in listing order. A note past that, or after a read
-/// that found the API unreachable, isn't read.
+/// each folder are read, in listing order. A note past that isn't read, and
+/// nor is any note in either folder after a read that found the API
+/// unreachable, so an Obsidian that went away costs one timeout.
 pub async fn load(
     transport: &Transport,
     archive: &ArchiveConfig,
@@ -154,10 +158,26 @@ pub async fn load(
     let archived = names.pop().unwrap_or_default();
     let on_shelf = names.pop().unwrap_or_default();
 
-    let mut lists = Lists {
-        on_shelf: read_all(transport, archive, shelf, on_shelf, Location::Shelf).await,
-        archived: read_all(transport, archive, shelf, archived, Location::Archive).await,
-    };
+    let mut reachable = true;
+    let on_shelf = read_all(
+        transport,
+        archive,
+        shelf,
+        on_shelf,
+        Location::Shelf,
+        &mut reachable,
+    )
+    .await;
+    let archived = read_all(
+        transport,
+        archive,
+        shelf,
+        archived,
+        Location::Archive,
+        &mut reachable,
+    )
+    .await;
+    let mut lists = Lists { on_shelf, archived };
     sort_on_shelf(&mut lists.on_shelf);
     sort_by_removed(&mut lists.archived);
     Ok(lists)
@@ -169,24 +189,24 @@ async fn read_all(
     shelf: &Shelf,
     names: Vec<String>,
     location: Location,
+    reachable: &mut bool,
 ) -> Vec<Note> {
     let cap = match location {
         Location::Shelf => MAX_SHELF_READS,
         Location::Archive => MAX_ARCHIVED_READS,
     };
     let folder = folder(shelf, archive, location);
-    let mut reachable = true;
     let mut notes = Vec::with_capacity(names.len());
     for (i, name) in names.into_iter().enumerate() {
         let read = if i >= cap {
             NoteRead::NotRead(PAST_CAP)
-        } else if !reachable {
+        } else if !*reachable {
             NoteRead::NotRead(AFTER_UNREACHABLE)
         } else {
             let path = format!("{folder}/{name}.md");
             let result = transport.read_file(&path).await;
             if matches!(result, Err(TransportReadError::Unreachable(_))) {
-                reachable = false;
+                *reachable = false;
             }
             note_read(archive, path, result)
         };
@@ -237,6 +257,7 @@ fn note_read(
                 log: read_log(&content, archive).map_err(|e| format!("{path}: {e}")),
                 shelf_date: shelf_date(&content, &archive.order()),
                 removed: date_value(&frontmatter, archive.keys().last_removed()),
+                status: read_status(&content, archive),
                 path,
             }))
         }

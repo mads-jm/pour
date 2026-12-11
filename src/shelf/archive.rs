@@ -107,7 +107,7 @@ pub async fn archive(
 }
 
 /// Close the open row with `date`, or seed a closed row 1, and set the keys.
-fn edits(note: &OptionNote, date: &str) -> NoteEdits {
+pub(super) fn edits(note: &OptionNote, date: &str) -> NoteEdits {
     let keys = note.archive.keys();
     let (edit, rows) = match &note.log.rows {
         None => (TableEdit::Seed(vec![note.seed_row(date)]), 1),

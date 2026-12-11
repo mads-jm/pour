@@ -191,8 +191,9 @@ async fn an_unparseable_log_shows_its_message_naming_the_note() {
     f.open_beans().await;
     f.select("Dusk Field");
     let text = f.text(80, 24);
+    // Flagged, so the mark is before the name.
     assert!(
-        text.iter().any(|l| l.starts_with("▸ Dusk Field — —")),
+        text.iter().any(|l| l.starts_with("▸ ! Dusk Field — —")),
         "{text:#?}"
     );
     assert!(
@@ -213,7 +214,7 @@ async fn a_name_in_both_folders_shows_in_both_lists() {
 }
 
 #[tokio::test]
-async fn an_unreachable_api_stops_the_reads_in_that_folder() {
+async fn an_unreachable_api_stops_the_reads_in_both_folders() {
     let _home = StateHome::new().await;
     // The first on-shelf read hangs until the client's timeout.
     let mut f = Fixture::new(
@@ -227,16 +228,52 @@ async fn an_unreachable_api_stops_the_reads_in_that_folder() {
     let started = Instant::now();
     f.open_beans().await;
     assert!(started.elapsed() < Duration::from_secs(9));
-    let shelf = &f.lists().on_shelf;
-    assert!(
-        shelf
-            .iter()
-            .filter(|n| n.name != AMBER)
-            .all(|n| matches!(n.read, NoteRead::NotRead(AFTER_UNREACHABLE))),
-        "{shelf:?}"
+    let lists = f.lists();
+    let rest = lists
+        .on_shelf
+        .iter()
+        .filter(|n| n.name != AMBER)
+        .chain(&lists.archived);
+    for note in rest {
+        assert!(
+            matches!(note.read, NoteRead::NotRead(AFTER_UNREACHABLE)),
+            "{note:?}"
+        );
+    }
+}
+
+/// Obsidian goes away after answering both listings. The first read finds it
+/// gone, and no read is sent after it, in either folder.
+#[tokio::test]
+async fn an_api_that_dies_after_the_listings_costs_one_failed_read() {
+    let _home = StateHome::new().await;
+    let mut f = Fixture::new(
+        &beans(),
+        Some(|root: &Path| {
+            let archive = root.join("Beans/archive");
+            Obsidian::over(root, move |r| {
+                (r.path == "/vault/Beans/archive/").then(|| {
+                    match crate::obsidian::listing(&archive) {
+                        Reply::Ok(body) => Reply::OkThenGone(body),
+                        other => other,
+                    }
+                })
+            })
+        }),
     );
-    // The archive folder's notes are still read.
-    assert!(f.lists().archived.iter().all(|n| n.content().is_some()));
+    f.open_beans().await;
+    let lists = f.lists();
+    let all: Vec<_> = lists.on_shelf.iter().chain(&lists.archived).collect();
+    assert_eq!(all.len(), 6);
+    let failed = all
+        .iter()
+        .filter(|n| matches!(n.read, NoteRead::Failed(_)))
+        .count();
+    let after = all
+        .iter()
+        .filter(|n| matches!(n.read, NoteRead::NotRead(AFTER_UNREACHABLE)))
+        .count();
+    assert_eq!((failed, after), (1, 5), "{all:#?}");
 }
 
 #[tokio::test]

@@ -112,11 +112,11 @@ fn render_date(frame: &mut Frame, area: Rect, prompt: &DatePrompt) {
     }
     let keys = Line::from(vec![
         key("Enter"),
-        Span::raw(" archive  "),
+        Span::raw(format!(" {}  ", prompt.confirm)),
         key("Esc"),
         Span::raw(" cancel"),
     ]);
-    let title = format!(" Archive '{}' ", prompt.name);
+    let title = format!(" {} ", prompt.title);
     let inner = modal(frame, area, title, body, keys);
     let x = inner.x + (label.chars().count() + prompt.cursor) as u16;
     if inner.height > 0 && x < inner.x + inner.width {

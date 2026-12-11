@@ -6,6 +6,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use super::flags::{self, Fix};
 use super::{Origin, ScreenAction, ShelfState};
 use crate::app::{App, Screen};
 use crate::config::Config;
@@ -33,8 +34,10 @@ pub enum ShelfKey {
 /// - **Shelf.** `Up`/`Down` move through the on-shelf list, then the
 ///   archived one. `a` on an on-shelf note that was read opens the date
 ///   prompt, holding the screen's today. `r` on any note asks the loop to
-///   find it and open the restock overlay. `q`/`Esc` go back to the picker
-///   when there is one, or leave.
+///   find it and open the restock overlay. `f` runs the highlighted note's
+///   fix ([`flags::fix`]): closing a row opens the date prompt, and the other
+///   fixes go straight to the loop. `q`/`Esc` go back to the picker when
+///   there is one, or leave.
 ///
 /// Leaving returns to the dashboard when the screen started there, and quits
 /// when it started from `pour shelf`. A key with `Ctrl` does nothing.
@@ -52,7 +55,15 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> ShelfKey {
                 ShelfKey::None
             }
             PromptKey::Confirm(action) => {
-                screen_action(action).map_or(ShelfKey::None, ShelfKey::Run)
+                // The prompt holds every key, so the highlight hasn't moved
+                // since `a` or `f` opened it: an archived note means `f`.
+                let location = open
+                    .view
+                    .as_ref()
+                    .ok()
+                    .and_then(|lists| lists.get(open.selected))
+                    .map(|(_, location)| location);
+                screen_action(action, location).map_or(ShelfKey::None, ShelfKey::Run)
             }
         };
     }
@@ -86,15 +97,15 @@ fn shelf_key(state: &mut ShelfState, config: &Config, code: KeyCode) -> ShelfKey
         return ShelfKey::None;
     };
     let highlighted = lists.get(open.selected);
+    let archive = config
+        .templates
+        .as_ref()
+        .and_then(|t| t.get(&open.shelf.template))
+        .and_then(|t| t.archive.as_ref());
     match code {
         KeyCode::Up => open.selected = open.selected.saturating_sub(1),
         KeyCode::Down if open.selected + 1 < lists.len() => open.selected += 1,
         KeyCode::Char('a' | 'A') => {
-            let archive = config
-                .templates
-                .as_ref()
-                .and_then(|t| t.get(&open.shelf.template))
-                .and_then(|t| t.archive.as_ref());
             if let Some((note, Location::Shelf)) = highlighted
                 && note.content().is_some()
                 && let Some(archive) = archive
@@ -109,6 +120,28 @@ fn shelf_key(state: &mut ShelfState, config: &Config, code: KeyCode) -> ShelfKey
                     name: note.name.clone(),
                     fits: terminal_fits(),
                 });
+            }
+        }
+        KeyCode::Char('f' | 'F') => {
+            let Some(((note, location), archive)) = highlighted.zip(archive) else {
+                return ShelfKey::None;
+            };
+            let flags = flags::flags_at(lists, open.selected, archive);
+            let name = note.name.clone();
+            match flags::fix(note, location, &flags, archive) {
+                Some(Fix::CloseRow) => {
+                    let mut prompt = DatePrompt::new("", &name, archive, open.today);
+                    prompt.title = format!("Close the last row of '{name}'");
+                    prompt.confirm = "close";
+                    open.prompt = Some(ShelfPrompt::ArchiveDate(prompt));
+                }
+                Some(Fix::SetStatus(_)) => {
+                    return ShelfKey::Run(ScreenAction::SetStatus { name, location });
+                }
+                Some(Fix::FinishMove) => {
+                    return ShelfKey::Run(ScreenAction::FinishMove { name });
+                }
+                None => {}
             }
         }
         _ => {}
@@ -136,11 +169,16 @@ fn back(app: &mut App) -> ShelfKey {
     }
 }
 
-/// A confirmed prompt as the screen runs it. The prompts carry the form's
-/// field name, which the screen leaves empty and doesn't need.
-fn screen_action(action: ShelfAction) -> Option<ScreenAction> {
+/// A confirmed prompt as the screen runs it, for a note listed at
+/// `location`. The date prompt archives an on-shelf note and closes the row
+/// of an archived one. The prompts carry the form's field name, which the
+/// screen leaves empty and doesn't need.
+fn screen_action(action: ShelfAction, location: Option<Location>) -> Option<ScreenAction> {
     match action {
-        ShelfAction::Archive { name, removed, .. } => Some(ScreenAction::Archive { name, removed }),
+        ShelfAction::Archive { name, removed, .. } => match location? {
+            Location::Shelf => Some(ScreenAction::Archive { name, removed }),
+            Location::Archive => Some(ScreenAction::CloseRow { name, removed }),
+        },
         ShelfAction::Restock {
             name,
             added,

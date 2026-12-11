@@ -188,7 +188,7 @@ async fn the_picker_lists_every_shelf() {
 }
 
 /// Draw at every size from 1 by 1 to 120 by 40, failing on any panic.
-fn sweep(f: &Fixture, what: &str) {
+pub fn sweep(f: &Fixture, what: &str) {
     for width in 1..=120 {
         for height in 1..=40 {
             let drawn = catch_unwind(AssertUnwindSafe(|| {

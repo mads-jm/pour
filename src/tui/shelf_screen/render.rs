@@ -3,8 +3,9 @@
 //! The screen is a title, the two lists, the history pane, the shelf's
 //! rollup and the key hints, one rule between each part. The lists scroll to
 //! keep the highlight in view and mark hidden rows with
-//! [`render_overflow_hints`]. A row too narrow for its name and its columns
-//! drops columns from the right before the name is cut. The key hints
+//! [`render_overflow_hints`]. A flagged note has the flag mark before its
+//! name. A row too narrow for its name and its columns drops columns from the
+//! right before the name is cut. The key hints
 //! shorten only below [`MIN_WIDTH`] by [`MIN_HEIGHT`].
 
 use ratatui::{
@@ -15,8 +16,10 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 
+use super::flags::{self, MARK};
 use super::history;
 use super::load::{Lists, Note};
+use super::pane::FIX_KEY;
 use super::{OpenShelf, Origin, ShelfState, pane};
 use crate::app::App;
 use crate::config::{ArchiveConfig, TemplateConfig};
@@ -49,7 +52,12 @@ pub fn render(app: &App, frame: &mut Frame) {
             if let Some(template) = template
                 && let Some(archive) = &template.archive
             {
-                render_shelf(frame, area, open, template, archive);
+                // `q` leaves Pour from a lone shelf `pour shelf` opened.
+                let leave = match (state.origin, state.shelves.len()) {
+                    (Origin::Cli, 1) => "quit",
+                    _ => "back",
+                };
+                render_shelf(frame, area, open, template, archive, leave);
             }
             if let Some(prompt) = &open.prompt {
                 render_prompt(frame, area, prompt);
@@ -78,7 +86,7 @@ fn below_floor(area: Rect) -> bool {
 
 /// `(key, what it does)` pairs as one hint line, or below the floor, the
 /// keys alone.
-fn hints(area: Rect, pairs: &[(&'static str, &'static str)]) -> Line<'static> {
+fn hints(area: Rect, pairs: &[(&'static str, String)]) -> Line<'static> {
     let short = below_floor(area);
     let mut spans = vec![Span::raw(" ")];
     for (i, (k, what)) in pairs.iter().enumerate() {
@@ -169,11 +177,13 @@ fn render_picker(frame: &mut Frame, area: Rect, state: &ShelfState) {
         Origin::Cli => "quit",
         Origin::Dashboard => "back",
     };
-    let line = if below_floor(area) {
-        hints(area, &[("Enter", "open"), ("q", leave)])
-    } else {
-        hints(area, &[("↑↓", "move"), ("Enter", "open"), ("q", leave)])
-    };
+    let pairs = [("↑↓", "move"), ("Enter", "open"), ("q", leave)];
+    let pairs: Vec<(&'static str, String)> = pairs
+        .into_iter()
+        .skip(usize::from(below_floor(area)))
+        .map(|(k, what)| (k, what.to_string()))
+        .collect();
+    let line = hints(area, &pairs);
     frame.render_widget(Paragraph::new(line), keys);
 }
 
@@ -183,6 +193,7 @@ fn render_shelf(
     open: &OpenShelf,
     template: &TemplateConfig,
     archive: &ArchiveConfig,
+    leave: &'static str,
 ) {
     let columns = history::number_columns(template, archive);
     let pane = match &open.view {
@@ -229,7 +240,7 @@ fn render_shelf(
             frame.render_widget(Paragraph::new(pane::shelf_line(&rollup, archive)), totals);
         }
     }
-    frame.render_widget(Paragraph::new(key_line(area, open)), keys);
+    frame.render_widget(Paragraph::new(key_line(area, open, archive, leave)), keys);
 }
 
 fn render_title(frame: &mut Frame, area: Rect, open: &OpenShelf) {
@@ -253,23 +264,36 @@ fn render_title(frame: &mut Frame, area: Rect, open: &OpenShelf) {
 }
 
 /// The keys that act on the highlighted row: `a` on an on-shelf note that
-/// was read, `r` on any note, and `q` always.
-fn key_line(area: Rect, open: &OpenShelf) -> Line<'static> {
-    let highlighted = open.view.as_ref().ok().and_then(|l| l.get(open.selected));
+/// was read, `r` on any note, `f` and the fix's name on a note with a fix,
+/// and `q` always, with what it does from here.
+fn key_line(
+    area: Rect,
+    open: &OpenShelf,
+    archive: &ArchiveConfig,
+    leave: &'static str,
+) -> Line<'static> {
+    let lists = open.view.as_ref().ok();
+    let highlighted = lists.and_then(|l| l.get(open.selected));
     let mut pairs = Vec::new();
     if let Some((note, Location::Shelf)) = highlighted
         && note.content().is_some()
     {
-        pairs.push(("a", "archive"));
+        pairs.push(("a", "archive".to_string()));
     }
     if highlighted.is_some() {
-        pairs.push(("r", "restock"));
+        pairs.push(("r", "restock".to_string()));
     }
-    pairs.push(("q", "back"));
+    if let (Some(lists), Some((note, location))) = (lists, highlighted) {
+        let flags = flags::flags_at(lists, open.selected, archive);
+        if let Some(fix) = flags::fix(note, location, &flags, archive) {
+            pairs.push((FIX_KEY, flags::fix_name(&fix, archive)));
+        }
+    }
+    pairs.push(("q", leave.to_string()));
     hints(area, &pairs)
 }
 
-/// One list row's cells after the name: the bag count, then the on-shelf
+/// One list row's cells after the name: the row count, then the on-shelf
 /// list's last `added` and age, or the archived list's `last_removed`.
 fn cells(note: &Note, location: Location, open: &OpenShelf) -> Vec<String> {
     let Some(read) = note.content() else {
@@ -278,7 +302,7 @@ fn cells(note: &Note, location: Location, open: &OpenShelf) -> Vec<String> {
             Location::Archive => vec![NO_DATE.to_string(); 2],
         };
     };
-    let count = history::bag_count(&read.log).map_or(NO_DATE.to_string(), |n| n.to_string());
+    let count = history::row_count(&read.log).map_or(NO_DATE.to_string(), |n| n.to_string());
     match location {
         Location::Shelf => {
             let added = read
@@ -305,6 +329,9 @@ fn cells(note: &Note, location: Location, open: &OpenShelf) -> Vec<String> {
     }
 }
 
+/// A list row: the note's name, its cells, and whether it is flagged.
+type Row = (String, Vec<String>, bool);
+
 fn render_lists(
     frame: &mut Frame,
     area: Rect,
@@ -319,16 +346,28 @@ fn render_lists(
     let shelf_heads = [count.clone(), added, AGE.to_string()];
     let archive_heads = [count, removed];
 
-    let shelf_rows: Vec<(String, Vec<String>)> = lists
+    let both = flags::in_both(lists);
+    let row = |n: &Note, location| {
+        let flagged =
+            !flags::flags(n, location, both.contains(n.name.as_str()), archive).is_empty();
+        (n.name.clone(), cells(n, location, open), flagged)
+    };
+    let shelf_rows: Vec<Row> = lists
         .on_shelf
         .iter()
-        .map(|n| (n.name.clone(), cells(n, Location::Shelf, open)))
+        .map(|n| row(n, Location::Shelf))
         .collect();
-    let archive_rows: Vec<(String, Vec<String>)> = lists
+    let archive_rows: Vec<Row> = lists
         .archived
         .iter()
-        .map(|n| (n.name.clone(), cells(n, Location::Archive, open)))
+        .map(|n| row(n, Location::Archive))
         .collect();
+    // The mark's column, there only when a note is flagged.
+    let lead = if shelf_rows.iter().chain(&archive_rows).any(|(_, _, f)| *f) {
+        2
+    } else {
+        0
+    };
 
     // Column widths, shared by both lists so they line up.
     let width = |s: &str| Span::raw(s).width();
@@ -340,7 +379,7 @@ fn render_lists(
         for (i, head) in heads.iter().enumerate() {
             widths[i] = widths[i].max(width(head));
         }
-        for (_, cells) in rows.iter() {
+        for (_, cells, _) in rows.iter() {
             for (i, cell) in cells.iter().enumerate() {
                 widths[i] = widths[i].max(width(cell));
             }
@@ -349,7 +388,7 @@ fn render_lists(
     let name_width = shelf_rows
         .iter()
         .chain(&archive_rows)
-        .map(|(name, _)| width(name))
+        .map(|(name, _, _)| width(name))
         .chain([width(ON_SHELF), width(ARCHIVED)])
         .max()
         .unwrap_or_default();
@@ -363,7 +402,7 @@ fn render_lists(
     };
     let mut kept = widths.len();
     while kept > 0
-        && 3 + name_width + widths[..kept].iter().map(|w| w + 2).sum::<usize>() + hint
+        && 3 + lead + name_width + widths[..kept].iter().map(|w| w + 2).sum::<usize>() + hint
             > usize::from(area.width)
     {
         kept -= 1;
@@ -390,7 +429,7 @@ fn render_lists(
     let heading = |title: &str, heads: &[String]| {
         Line::from(vec![
             Span::styled(
-                format!(" {}", pad(title, name_width + 2)),
+                format!(" {}", pad(title, lead + name_width + 2)),
                 dim().add_modifier(Modifier::BOLD),
             ),
             Span::styled(columns(heads), dim()),
@@ -418,7 +457,7 @@ fn render_lists(
         if rows.is_empty() {
             lines.push(Line::from(Span::styled(format!("   {empty}"), dim())));
         }
-        for (name, cells) in rows.iter() {
+        for (name, cells, flagged) in rows.iter() {
             let selected = index == open.selected;
             if selected {
                 at = lines.len();
@@ -433,8 +472,15 @@ fn render_lists(
             } else {
                 ("   ", Style::default())
             };
+            let mark = match (lead, flagged) {
+                (0, _) => String::new(),
+                (_, true) => format!("{MARK} "),
+                (_, false) => "  ".to_string(),
+            };
             lines.push(Line::from(vec![
-                Span::styled(format!("{marker}{}", pad(name, name_width)), style),
+                Span::styled(marker, style),
+                Span::styled(mark, Style::default().fg(Color::Yellow)),
+                Span::styled(pad(name, name_width), style),
                 Span::styled(columns(cells), dim()),
             ]));
             index += 1;

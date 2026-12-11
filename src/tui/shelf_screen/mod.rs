@@ -9,12 +9,15 @@
 //! `days` and its rollups ([`history`]), and the shelf's rollups for the
 //! year. `a` and `r` there open the dropdown's own date prompt and restock
 //! overlay (`tui::form::shelf`), and the operations run through
-//! [`crate::shelf`] ([`handle_action`]).
+//! [`crate::shelf`] ([`handle_action`]). A note that disagrees with its
+//! folder or its log is flagged ([`flags`]), and `f` runs the one fix its
+//! flags offer, through [`crate::shelf`] too.
 //!
 //! The screen reads the vault and never the `state.json` cache. After an
 //! archive or restock it updates the cache entry as the dropdown does.
 
 mod action;
+pub mod flags;
 pub mod history;
 mod key;
 pub mod load;
@@ -30,6 +33,7 @@ use chrono::NaiveDate;
 
 use crate::config::{Config, FieldType};
 use crate::config_archive::normalize_folder;
+use crate::shelf::Location;
 use crate::tui::form::shelf::ShelfPrompt;
 use load::Lists;
 
@@ -131,7 +135,11 @@ pub fn entry(config: &Config, args: &[String]) -> Result<Vec<Shelf>, String> {
         ));
     }
     let all = shelves(config);
+    let roots = at_root(config);
     if all.is_empty() {
+        if !roots.is_empty() {
+            return Err(format!("no shelf to show: {}", explain(&roots)));
+        }
         return Err("no shelf to show: no template with an archive table is named by a dynamic_select field's create_template".to_string());
     }
     let Some(name) = args.first() else {
@@ -145,12 +153,66 @@ pub fn entry(config: &Config, args: &[String]) -> Result<Vec<Shelf>, String> {
     if mine.is_empty() {
         let mut templates: Vec<&str> = all.iter().map(|s| s.template.as_str()).collect();
         templates.dedup();
+        let theirs: Vec<RootField> = roots.into_iter().filter(|r| &r.template == name).collect();
+        let why = if theirs.is_empty() {
+            "is not a template with a shelf".to_string()
+        } else {
+            format!("has no shelf: {}", explain(&theirs))
+        };
         return Err(format!(
-            "'{name}' is not a template with a shelf\ntemplates with a shelf: {}",
+            "'{name}' {why}\ntemplates with a shelf: {}",
             templates.join(", ")
         ));
     }
     Ok(mine)
+}
+
+/// A `dynamic_select` field that would give a shelf, except that its
+/// `source` normalizes to the vault root.
+struct RootField {
+    module: String,
+    field: String,
+    source: String,
+    template: String,
+}
+
+/// The fields [`shelves`] leaves out because their `source` is the vault
+/// root, sorted by module, then field.
+fn at_root(config: &Config) -> Vec<RootField> {
+    let mut found: Vec<RootField> = config
+        .modules
+        .iter()
+        .flat_map(|(module, m)| m.fields.iter().map(move |field| (module, field)))
+        .filter(|(_, field)| {
+            field.field_type == FieldType::DynamicSelect && config.field_archive(field).is_some()
+        })
+        .filter_map(|(module, field)| {
+            let template = field.create_template.as_ref()?;
+            let source = field.source.as_ref()?;
+            normalize_folder(source).is_empty().then(|| RootField {
+                module: module.clone(),
+                field: field.name.clone(),
+                source: source.clone(),
+                template: template.clone(),
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| (&a.module, &a.field).cmp(&(&b.module, &b.field)));
+    found
+}
+
+/// Why each of `roots` gives no shelf, one line each.
+fn explain(roots: &[RootField]) -> String {
+    roots
+        .iter()
+        .map(|r| {
+            format!(
+                "field '{}' in module '{}' has source = '{}', the vault root, which Pour doesn't show as a shelf. Set its source to the folder its notes are in",
+                r.field, r.module, r.source
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Where the shelf screen was started from, which is where `q` goes back to.
@@ -211,4 +273,13 @@ pub enum ScreenAction {
         added: String,
         values: std::collections::HashMap<String, String>,
     },
+    /// The date prompt `f` opened on an archived note with an open row was
+    /// confirmed: close that row on `removed`.
+    CloseRow { name: String, removed: String },
+    /// `f`: set `name`'s status key to the value of `location`, the folder
+    /// the screen lists it in.
+    SetStatus { name: String, location: Location },
+    /// `f`: move `name`, marked archived on the shelf, into the archive
+    /// folder.
+    FinishMove { name: String },
 }
