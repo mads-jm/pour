@@ -4,6 +4,7 @@ pub mod form;
 pub(crate) mod loop_; // main TUI event loop — re-export the two binary entry points below
 pub mod recent;
 mod shelf;
+pub mod shelf_screen;
 pub mod summary;
 
 // Binary entry points from loop_ — exposed so main.rs can call them without
@@ -165,6 +166,8 @@ pub enum Action {
     },
     /// Archive, find or restock an option. See [`form::FormAction::Shelf`].
     Shelf(form::shelf::ShelfAction),
+    /// Open a shelf, or archive or restock from the shelf screen.
+    ShelfScreen(shelf_screen::ScreenAction),
     /// Create a note from the sub-form template overlay.
     CreateFromTemplate {
         field_name: String,
@@ -241,6 +244,7 @@ pub(crate) fn render(app: &App, frame: &mut Frame) {
         Screen::Form => form::render(app, frame),
         Screen::Summary => summary::render(app, frame),
         Screen::Configure => configure::render(app, frame),
+        Screen::Shelf => shelf_screen::render(app, frame),
     }
 
     // Overlay the toast on top of the bottom row when active.
@@ -299,6 +303,9 @@ pub fn handle_event(app: &mut App, key: crossterm::event::KeyEvent) -> Action {
             dashboard::DashboardAction::RefreshTransport => Action::RefreshTransport,
             dashboard::DashboardAction::OpenInObsidian => Action::OpenInObsidian(None),
             dashboard::DashboardAction::Serve => Action::Serve,
+            dashboard::DashboardAction::Shelf => {
+                Action::ShelfScreen(shelf_screen::ScreenAction::Enter)
+            }
             dashboard::DashboardAction::None => Action::None,
         },
 
@@ -420,6 +427,13 @@ pub fn handle_event(app: &mut App, key: crossterm::event::KeyEvent) -> Action {
                 Action::ReorderSubFields(fi, a, b)
             }
             configure::ConfigureAction::None => Action::None,
+        },
+
+        Screen::Shelf => match shelf_screen::handle_key(app, key) {
+            shelf_screen::ShelfKey::Quit => Action::Quit,
+            shelf_screen::ShelfKey::Dashboard => Action::Navigate(Screen::Dashboard),
+            shelf_screen::ShelfKey::Run(action) => Action::ShelfScreen(action),
+            shelf_screen::ShelfKey::None => Action::None,
         },
     }
 }

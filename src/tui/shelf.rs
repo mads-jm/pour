@@ -256,6 +256,12 @@ fn drop_archived(
         fs.field_values
             .insert(field.name.clone(), next.cloned().unwrap_or_default());
     }
+    uncache(app, cache, source, name);
+}
+
+/// After an archive: `name` leaves the `state.json` cache entry for `source`,
+/// if there is one. The shelf screen calls this too.
+pub(super) fn uncache(app: &mut App, cache: &mut Cache, source: &str, name: &str) {
     if let Some(mut cached) = cache.get(source) {
         cached.retain(|o| o != name);
         cache.set(source, cached);
@@ -288,11 +294,28 @@ fn take_restocked(app: &mut App, cache: &mut Cache, field_name: &str, source: &s
             options.push(name.to_string());
         }
     }
+    cache_restocked(app, cache, source, name);
+}
+
+/// After a restock that left the note on the shelf: `name` joins the
+/// `state.json` cache entry for `source`, unless it's there. The shelf screen
+/// calls this too.
+pub(super) fn cache_restocked(app: &mut App, cache: &mut Cache, source: &str, name: &str) {
     let mut cached = cache.get(source).unwrap_or_default();
     if !is_existing_option(name, &cached) {
         cached.push(name.to_string());
         cache.set(source, cached);
         save(app, cache);
+    }
+}
+
+/// The shelf screen's restock from the archive: `name` joins the cache entry
+/// for `source` only if there is one. The screen can open before any form has
+/// listed `source`, and an entry made from nothing would hold this one name,
+/// which a later failed listing would then offer as the whole shelf.
+pub(super) fn recache(app: &mut App, cache: &mut Cache, source: &str, name: &str) {
+    if cache.get(source).is_some() {
+        cache_restocked(app, cache, source, name);
     }
 }
 

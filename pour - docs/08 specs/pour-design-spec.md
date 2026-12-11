@@ -43,6 +43,8 @@ Bypasses the dashboard and launches directly into a specific data-entry view.
 
 *[Deviation: not in the original vision. A first argument starting with `-` is a flag, not a module. `pour --version` (`-V`) prints `pour <version>`, and `pour --help` (`-h`) prints the usage text, both without loading the config or touching `~/.pour/`. Any other `-` first argument exits 1 before the config loads, so a module whose key starts with `-` opens only from the dashboard. Arguments after a module name are never treated as flags, so `pour habit water -8` still subtracts 8. The usage text is the `USAGE` constant in `src/main.rs` (#70).]*
 
+*[Deviation: not in the original vision. `pour shelf [<template>]` is a subcommand, not a module: it opens the shelf screen, where an archive-enabled template's options are archived and restocked and their logs read ([[pour-option-archive]] §8.3). A module keyed `shelf` opens only from the dashboard, where `a` opens the same screen.]*
+
 *[Deviation: not in the original vision. The capture form shows a read-only priors panel to its right, one column per similar earlier capture from the same module, each row on the same line as its form field. A narrower terminal drops columns, and below 74 columns the panel shrinks to a one-line hint. It resolves when the form opens and again when a match or `show_when` gate field changes, never on submit. Ctrl+R collapses it. A `create` or `update` module with no `[modules.<name>.priors]` block gets a zero-config panel when it has a frontmatter field to show; an `append` module gets a panel only with the block. TUI only. See [[pour-review-priors]].]*
 
 ### __2.3 Post-Execution Summary__

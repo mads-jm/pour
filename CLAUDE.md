@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**Pour** is a terminal-native (TUI) capture tool written in Rust that logs structured data into an Obsidian vault. It acts as a headless data-entry client driven entirely by a TOML config file (`~/.pour/config.toml`). All runtime state lives under `~/.pour/` (override with `POUR_HOME` env var). Users run `pour` for a dashboard or `pour <module>` (e.g., `pour me`, `pour coffee`) for fast direct entry. `pour init` writes a starter config, and `pour serve` runs the LAN server behind the mobile PWA (`web/`, embedded in the binary).
+**Pour** is a terminal-native (TUI) capture tool written in Rust that logs structured data into an Obsidian vault. It acts as a headless data-entry client driven entirely by a TOML config file (`~/.pour/config.toml`). All runtime state lives under `~/.pour/` (override with `POUR_HOME` env var). Users run `pour` for a dashboard or `pour <module>` (e.g., `pour me`, `pour coffee`) for fast direct entry. `pour init` writes a starter config, `pour serve` runs the LAN server behind the mobile PWA (`web/`, embedded in the binary), and `pour shelf [<template>]` opens the shelf screen, where an archive-enabled template's options are archived and restocked and their logs read.
 
 ## Build & Development Commands
 

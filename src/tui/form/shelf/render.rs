@@ -1,4 +1,4 @@
-//! Drawing the shelf prompts. The date and D7 prompts are small centred boxes
+//! Drawing the shelf prompts, over the form and over the shelf screen. The date and D7 prompts are small centred boxes
 //! like the callout-title prompt. The restock overlay is the sub-form's modal.
 
 use ratatui::{
@@ -13,7 +13,7 @@ use super::{ArchivedPrompt, DatePrompt, ShelfPrompt};
 use crate::tui::form::overlays::sub_form;
 
 /// Draw whichever shelf prompt is open.
-pub(in crate::tui::form) fn render(frame: &mut Frame, area: Rect, prompt: &ShelfPrompt) {
+pub(crate) fn render(frame: &mut Frame, area: Rect, prompt: &ShelfPrompt) {
     match prompt {
         ShelfPrompt::ArchiveDate(prompt) => render_date(frame, area, prompt),
         ShelfPrompt::Archived(prompt) => render_archived(frame, area, prompt),

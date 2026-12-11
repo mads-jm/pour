@@ -14,12 +14,12 @@ use crate::tui::form::FormAction;
 /// the typed text instead of opening the sub-form, and the restock overlay
 /// doesn't open. A modal already open when the terminal shrinks still draws,
 /// clamped to the terminal.
-pub(in crate::tui::form) const MIN_HEIGHT: u16 = 10;
-pub(in crate::tui::form) const MIN_WIDTH: u16 = 30;
+pub(crate) const MIN_HEIGHT: u16 = 10;
+pub(crate) const MIN_WIDTH: u16 = 30;
 
 /// Whether the terminal is at least [`MIN_WIDTH`] by [`MIN_HEIGHT`]. When its
 /// size can't be read, as in tests, it counts as 80 by 24.
-pub(in crate::tui::form) fn terminal_fits() -> bool {
+pub(crate) fn terminal_fits() -> bool {
     let (width, height) = crossterm::terminal::size().unwrap_or((80, 24));
     height >= MIN_HEIGHT && width >= MIN_WIDTH
 }
