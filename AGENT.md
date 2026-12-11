@@ -6,6 +6,8 @@ This file helps LLM agents (Claude, GPT, Copilot, etc.) assist users in creating
 
 Pour is a TUI capture tool that writes structured data into an Obsidian vault. All behavior is defined in `~/.pour/config.toml` (`POUR_CONFIG` overrides the file, `POUR_HOME` the whole state directory). There is no hardcoded module logic — the config IS the product.
 
+`pour` opens the dashboard and `pour <module>` opens a module's form. `pour init`, `pour serve` and `pour shelf [<template>]` are subcommands. `pour --help` prints every form, and `pour --version` the version. `pour shelf` opens the shelf screen, where the options of a template with an `archive` table (below) are archived, restocked and checked.
+
 ## Config Schema (v0.5.0)
 
 ### Top-Level Structure
@@ -19,7 +21,7 @@ base_path = "/absolute/path/to/vault"
 api_port = 27124                                    # optional
 api_key = "key"                                     # optional, or POUR_API_KEY env var
 
-[modules.<name>]          # each becomes a `pour <name>` command
+[modules.<name>]          # `pour <name>` opens it, unless <name> is init, serve or shelf, or starts with -
 [templates.<name>]        # inline creation templates referenced by dynamic_select fields
 [sound]                   # optional; on_save = true plays a tone when a TUI capture saves
 ```
@@ -77,6 +79,14 @@ post_create_command = "templater:run"  # fires Obsidian command after note creat
 
 **Source folder**: Must exist in the vault. Pour lists `.md` files and strips extensions to get option names. Subdirectories are excluded.
 
+**Option order** (`order`, only on `static_select` and `dynamic_select`):
+
+- `"listing"`: the folder's order, or the order of `options` on a `static_select`. The default, except on an archive-enabled field.
+- `"shelf"`: on-shelf notes oldest first by the template's `archive.order` dates, with an age hint. The default on a `dynamic_select` whose `create_template` has an `archive` table, and refused anywhere else, so never on a `static_select`.
+- `"recent"`: the options this field last picked first, newest first, then the rest. Picks are kept per machine in `~/.pour/cache/recent_options.json`.
+
+Any other value fails to load, and so does `order` on any other field type. Template fields and `composite_array` sub-fields have no `order` key.
+
 ### Conditional Visibility (show_when)
 
 ```toml
@@ -105,6 +115,40 @@ prompt = "Roaster"
 - Template field names cannot be `date` or `name` (auto-generated).
 - `path` must contain `{{name}}`. Can also interpolate template field values: `{{category}}`.
 - Template path must not contain `..` traversal.
+- `format = "date"` is valid only on a `text` template field (not a module field, not `number` or `static_select`), and `"date"` is its only value. The field then takes a real date written `YYYY-MM-DD` or nothing. A `default` on such a field must itself be a valid date with no surrounding spaces.
+
+### Archive Table (option archive)
+
+A template can carry an archive table. Every `dynamic_select` whose `create_template` names the template becomes archive-enabled; nothing goes on the field itself. Notes it creates start with a log of bags, and an option that runs out is moved into an archive folder beside the others instead of being deleted.
+
+```toml
+[templates.bean.archive]
+folder  = "archive"                           # required: one child folder name, e.g. Coffee/Beans/archive/
+restock = ["roast_date", "price"]             # required: template fields copied into each log row; [] allowed
+heading = "## Log"                            # optional, default "## Log"
+labels  = { roast_date = "roast" }            # optional column headers, keyed by restock field, added or removed
+order   = ["roast_date", "last_added", "date"]   # optional shelf order, default [last_added key, "date"]
+
+[templates.bean.archive.keys]                 # optional, every entry too
+status       = "status"                       # default
+shelf        = "shelf"                        # value written into status on restock
+archived     = "archived"                     # value written into status on archive
+count        = "stocked"                      # default
+last_added   = "last_added"                   # default
+last_removed = "last_removed"                 # default
+```
+
+Load refuses a table that breaks these rules:
+
+- `folder` is one folder name: not empty, no `/` or `\`, not starting with `.`, and nothing a filename can't hold, such as `CON`, `con.old`, a `:`, a trailing `.` or surrounding spaces.
+- Each `restock` entry is a field of the same template, listed once.
+- `heading` is one Markdown heading line: 1 to 6 `#`, then a space, a tab or the end of the line. `#Log` is a tag, not a heading.
+- `labels` keys are restock fields, `added` or `removed`. No label is empty, and no two columns get the same header.
+- Every `keys` entry is non-empty with no surrounding spaces. The four key names (`status`, `count`, `last_added`, `last_removed`) differ from each other, from `date` and `name`, and from the template's fields. `shelf` and `archived` differ from each other.
+- The four key names and every `restock` field must be frontmatter keys Pour can find again after writing them: no `:`, no line break, and no leading `#` or `-`.
+- `order`, if present, is non-empty with no entry twice. An entry other than `date`, the `last_added` or `last_removed` key, or a `format = "date"` field of the template loads with a warning, since Pour only sorts by `YYYY-MM-DD` values.
+
+A field whose `source` isn't the folder of its template's `path` loads with a warning, since notes the template creates wouldn't be listed there. Other keys in the table are ignored. A config that uses the table should declare `config_version = "0.5.0"`. Pour v1.2.0 then refuses it instead of ignoring the table. v1.0.0 and earlier check only the major version, so they still load it and ignore the table.
 
 ## Config Authoring Rules
 
@@ -237,6 +281,9 @@ Before presenting a config to the user, verify:
 - [ ] `post_create_command` requires `create_template`
 - [ ] Template paths contain `{{name}}`
 - [ ] Template field names are not `date` or `name`
+- [ ] `format = "date"` is only on `text` template fields
+- [ ] Every `[templates.<name>.archive]` has `folder` and `restock`, and every `restock` entry is a field of that template
+- [ ] `order` is only on `static_select` or `dynamic_select` fields, and `"shelf"` only where the field's `create_template` has an archive table
 - [ ] `module_order` lists module keys, not display names
 
 ## Reference Files

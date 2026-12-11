@@ -7,7 +7,7 @@ aliases:
   - design spec
   - pour spec
 date created: Tuesday, March 31st 2026, 12:14:29 am
-date modified: Saturday, October 3rd 2026, 6:47:15 am
+date modified: Friday, December 11th 2026
 ---
 
 # Project Pour — Design Specification (V0.2)
@@ -45,6 +45,8 @@ Bypasses the dashboard and launches directly into a specific data-entry view.
 
 *[Deviation: not in the original vision. `pour shelf [<template>]` is a subcommand, not a module: it opens the shelf screen, where an archive-enabled template's options are archived and restocked and their logs read ([[pour-option-archive]] §8.3). A module keyed `shelf` opens only from the dashboard, where `a` opens the same screen.]*
 
+*[Deviation: not in the original vision. The shelf screen also checks each note against its folder and its log. A note whose `status` key doesn't match its folder, an archived note whose last bag is still open, an on-shelf note with no open bag, the same name in both folders, an unreadable log and a few date mismatches get a `!` and a line naming the problem. Where a fix exists, `f` runs it: close the last row, set the status key, or finish a move that failed. Each fix reads the note again first and writes nothing if it changed since the shelf opened ([[pour-option-archive]] §8.3, step 8b).]*
+
 *[Deviation: not in the original vision. The capture form shows a read-only priors panel to its right, one column per similar earlier capture from the same module, each row on the same line as its form field. A narrower terminal drops columns, and below 74 columns the panel shrinks to a one-line hint. It resolves when the form opens and again when a match or `show_when` gate field changes, never on submit. Ctrl+R collapses it. A `create` or `update` module with no `[modules.<name>.priors]` block gets a zero-config panel when it has a frontmatter field to show; an `append` module gets a panel only with the block. TUI only. See [[pour-review-priors]].]*
 
 ### __2.3 Post-Execution Summary__
@@ -75,7 +77,7 @@ __API Authentication:__ The REST API plugin requires a Bearer token. Pour resolv
 
 ### __3.2 Dynamic Data Fetching & Caching__
 
-3-tier fallback with async background refresh. *[Deviation: there is no background refresh. The form waits for `fetch_options`, which tries the transport first and reads the cache only when the listing errors; an empty listing is an answer (#40). See ADR-003.]* The three data source tiers are: (1) transport layer (API or FS scan), (2) JSON cache (`~/.pour/cache/state.json`), (3) empty vector — which causes the field to accept freetext. Freetext is a UI mode, not a data source, which is why the count is three rather than four. See also [[The-3-Tier-Data-Fallback]].
+3-tier fallback with async background refresh. *[Deviation: there is no background refresh. The form waits for `fetch_options`, which tries the transport first and reads the cache only when the listing errors; an empty listing is an answer (#40). See ADR-003.]* *[Deviation: the options aren't always in listing order. A select can set `order`. On a `dynamic_select` whose `create_template` has an archive table the default is `"shelf"`, which, when the listing answered, reads each listed note's dates as the form opens and lists the oldest first with an age hint. `"recent"` puts the options the field last picked first, from `~/.pour/cache/recent_options.json`, on a `static_select` or a `dynamic_select`. `"listing"` keeps the folder's order, or the config's on a `static_select` ([[pour-option-archive]] §8.2).]* The three data source tiers are: (1) transport layer (API or FS scan), (2) JSON cache (`~/.pour/cache/state.json`), (3) empty vector — which causes the field to accept freetext. Freetext is a UI mode, not a data source, which is why the count is three rather than four. See also [[The-3-Tier-Data-Fallback]].
 
 #### Inline Creation (`allow_create`)
 
@@ -88,6 +90,8 @@ When a `dynamic_select` field has `create_template` referencing a `[templates.<n
 An optional `post_create_command` fires an Obsidian plugin command (e.g. `templater:run`) via the REST API's `/commands/` endpoint after note creation. This bridges Pour's structured data capture with Obsidian's plugin ecosystem — Pour handles frontmatter, the plugin handles body/presentation. The command is best-effort: silently skipped on filesystem transport. *[Deviation: command execution via REST API was not in original spec.]*
 
 *[Deviation: neither a bare stub nor a templated note replaces a note already at its path. Since v1.2.0 Pour reads the path first on both transports, because an API create is a PUT that would overwrite. A bare stub that finds a note writes nothing, and the capture saves with a warning (#65). A templated note that finds one keeps the TUI sub-form open with an error, and on `pour serve` the capture saves with a warning (#34).]*
+
+*[Deviation: options are never deleted. A template with a `[templates.<name>.archive]` table gives every note it creates a log of bags, and an option that runs out is archived: `Ctrl+D` in the dropdown closes its log row and moves the note into the archive folder beside it, such as `Beans/archive/`. A typed name that matches an archived note is never created again. The TUI offers a restock, which moves the note back and adds a row, or a use once, and `pour serve` links it as a use once with an `option_archived` warning. `Ctrl+E` shows the archived options in the dropdown ([[pour-option-archive]]).]*
 
 ### __3.3 Conditional Field Visibility (`show_when`)__
 
@@ -119,7 +123,7 @@ __Keybindings:__
 - `Left/Right` on the preset selector row — cycle through `<none>` and saved presets
 - `Ctrl+Left/Right` — reorder presets
 
-*[Deviation: delete works only with the preset row focused, where plain `d` does the same as `Ctrl+D`. Plain `s` on the preset row or the submit button also opens the save dialog. When the module sets `preset_axes`, Left/Right does not cycle and `p` opens the hierarchical picker instead. Full list in [[keyboard-shortcuts]].]*
+*[Deviation: delete works only with the preset row focused, with plain `d`. `Ctrl+D` did the same there until v1.3.0, which made `Ctrl+D` archive an option from an open dropdown and do nothing on the preset row. The per-field preset picker of a `composite_array` still deletes the highlighted field preset with `Ctrl+D`. Plain `s` on the preset row or the submit button also opens the save dialog. When the module sets `preset_axes`, Left/Right does not cycle and `p` opens the hierarchical picker instead. Full list in [[keyboard-shortcuts]].]*
 
 A preset selector row appears at the top of every form. Applying a preset is deterministic: fields present in the preset are populated; fields absent from the preset reset to their config defaults.
 
@@ -189,7 +193,7 @@ config_version = "1.0.0"
 | `0.3.0` | Added `mobile_visible` module-level key. Bumped alongside `/api/v1/config` (Step B). |
 | `1.0.0` | *[Deviation: never a real schema. No config declared it, and v1.1.0 reset the constant to `0.4.0`. The row records what the constant read at The Freeze.]* Major-version freeze marker. No on-disk schema additions or removals; existing `0.x.y` configs load unchanged. Foundation work shipped under this version: 18 atomic-write blocks collapsed via `Config::edit`, generic `JsonStore<T>` introduced, three god-modules decomposed, and the Open Bugs list from `[[v1.0.0-pre-release-assessment]]` closed (path traversal, Windows atomicity, char-indexed cursor, strftime injection, expect discipline, surfaced silent persistence failures). See `[[pour-v1-decomposition]]` and `[[ADR-006-V1-Lock-In-Patterns]]`. |
 | `0.4.0` | v1.1.0. Module roots and write hooks: module-level `base_path` and `[modules.<name>.platform]`, `[modules.<name>.frontmatter]`, `frontmatter_date_format`, `post_write_shell`, `post_write_shell_on_serve`, and the `{{slug}}` / `{{slug_or_time}}` path tokens. Habit capture in the same release: `mode = "update"`, the `toggle` and `counter` field types, and the counter-only `unit` and `goal` keys. `[vault.platform]` landed shortly before, while configs still declared `0.3.0`. |
-| `0.5.0` | Unreleased, aimed at v1.3.0. `[templates.<name>.archive]` starts changing what Pour writes: autocreate through an archive-enabled template seeds the note's log, and a typed value that names an archived note is linked instead of created (see [[pour-option-archive]]). The table itself loaded under `0.4.0`, where it changed nothing. |
+| `0.5.0` | Unreleased, aimed at v1.3.0. `[templates.<name>.archive]` starts changing what Pour writes: autocreate through an archive-enabled template seeds the note's log, and a typed value that names an archived note is linked instead of created (see [[pour-option-archive]]). The table itself loaded under `0.4.0`, where it changed nothing. The field `order` key and `archive.order` came in the same version. |
 
 ### __4.2 File-Size Budget (CI-enforced)__
 
@@ -234,10 +238,10 @@ The following are explicitly __in scope__ for v0.1:
 
 The following are explicitly __in scope__ for v0.2:
 
-- Template-driven [[Inline-Note-Creation|inline creation]] with [[Sub-Form-Overlay|sub-form overlay]] (`create_template` + `[templates]`)
+- Template-driven [[Inline-Note-Creation|inline creation]] with [[Inline-Note-Creation#Sub-Form Overlay|sub-form overlay]] (`create_template` + `[templates]`)
 - Post-creation command hook (`post_create_command`) for Obsidian plugin integration
 - Command execution via REST API transport (`/commands/{commandId}/`)
-- [[Conditional-Visibility|Conditional field visibility]] (`show_when`) — gates field rendering, navigation, validation, and output on another field's value
+- [[field-types|Conditional field visibility]] (`show_when`) — gates field rendering, navigation, validation, and output on another field's value
 
 The following are explicitly __deferred__:
 
@@ -298,6 +302,8 @@ Nine endpoints under `/api/v1/`, all responding with `Cache-Control: no-store`. 
 The submit handler is the same call sequence as the TUI's `handle_submit` — `autocreate` → `write_create` / `write_append` → `History::record` — driven by JSON request body instead of TUI state.
 
 *[Deviation: the write step also dispatches `write_update` for `update` modules, and runs `post_write_shell` after the write only when the module sets `post_write_shell_on_serve = true`. See `src/server/handlers/submit/write_step.rs`.]*
+
+*[Deviation: not every write failure is a 500. A `create` capture whose path already holds something gets `409 note_exists`, and a capture whose filename renders to a Windows device name gets `422 invalid_path`, in any mode. Both are final: the same capture gets the same answer, so the PWA drops a queued capture that drains into `note_exists` and keeps one that gets `invalid_path` for the user to edit. Every other write failure is still `500 write_error` ([[pour-api-contract]] rounds 12 and 13, #67, #78).]*
 
 ### __7.4 Embedded PWA__
 
