@@ -31,9 +31,15 @@ This fallback behavior is part of the broader [[System-Architecture-Overview]].
 
 *Note: Options are the stems of the folder's `.md` notes. Subfolders (such as an `archive/` folder) and other files are not options. Both backends produce this shape through `list_directory_entries`, so cached values match whichever backend fetched them.*
 
+## The Archive Folder and the Cache
+
+The archive folder of an archive-enabled field doesn't go through these tiers, and nothing caches it. Pour lists it in three places: `Ctrl+E` in the dropdown, a value that would otherwise be created as a new note, and the shelf screen. Archive and restock also read the one note's path in the archive folder, to catch a name that's in both folders. A missing archive folder, or a 404 over the API, reads as empty. Any other failure is an error, never a cue to fall back.
+
+Archive and restock keep the on-shelf entry in `state.json` current. An archive from the dropdown removes the name from the entry for the field's `source`, and a restock from the dropdown adds it, creating the entry if there isn't one. The shelf screen never reads the cache. Its archive removes the name from the entry for each spelling of the shelf's `source`, since two fields can write the same folder differently, such as `Coffee/Beans` and `Coffee/Beans/`. `f` does the same when it finishes a move into the archive folder. A restock from the archive folder on the shelf screen adds the name only to entries that already exist. The screen can open before any form has listed the folder, and an entry it made would hold that one name, which a later failed listing would offer as the whole shelf.
+
 ## Output Side: Inline Creation
 
-When `allow_create = true` on a `dynamic_select` field, the fallback pipeline gains a write path. Novel values entered via freetext (at any tier) trigger auto-creation of bare notes on form submit, seeding the cache for future sessions. See [[Inline-Note-Creation]] for details.
+When `allow_create = true` on a `dynamic_select` field, the fallback pipeline gains a write path. Novel values entered via freetext (at any tier) trigger auto-creation of bare notes on form submit, seeding the cache for future sessions. See [[Inline-Note-Creation]] for details. On a field whose template has an archive table, a value that names a note in the archive folder isn't novel. Pour links the archived note, after a restock or as a use once, and creates nothing. See [[Inline-Note-Creation#Archived Options]].
 
 
 

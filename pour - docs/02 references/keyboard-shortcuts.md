@@ -36,7 +36,7 @@ The main screen reached by running `pour` with no arguments.
 | `n` | Add a new module |
 | `r` | Refresh transport (re-probe API connection). Only shown in the footer when not on the API, but works either way |
 | `o` | Open vault in Obsidian (fires `obsidian://` URL) |
-| `a` | Open the shelf screen: its picker, or with one shelf, that shelf. Only when a `dynamic_select`'s `create_template` has an archive table; otherwise it does nothing, and its footer hint (`a shelf`) and help line are hidden |
+| `a` | Open the shelf screen: its picker, or with one shelf, that shelf. Only when the config has a shelf, a `dynamic_select` whose `create_template` has an archive table and whose `source` isn't the vault root (a lone `\`); otherwise it does nothing, and its footer hint (`a shelf`) and help line are hidden |
 | `s` | Serve the PWA. The TUI suspends and the server runs in the terminal on port 8421 until you press `Ctrl+C`. With no request open, the dashboard comes back at once. A request still open 5 s after `Ctrl+C` is stopped, and the dashboard comes back with a warning that a capture sent just before may already be saved |
 | `q` | Quit |
 | `?` | Toggle help overlay |
