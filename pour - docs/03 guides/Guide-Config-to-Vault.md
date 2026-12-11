@@ -437,8 +437,8 @@ date: 2026-12-11
 name: Northfold - Hill Lot 7
 roaster: Northfold
 roast_date: 2026-11-28
-bag_weight_g: "250"
-price: "19"
+bag_weight_g: 250
+price: 19
 status: shelf
 bags: 1
 last_added: 2026-12-11
@@ -465,8 +465,8 @@ date: 2026-12-11
 name: Northfold - Hill Lot 7
 roaster: Northfold
 roast_date: 2026-11-28
-bag_weight_g: "250"
-price: "19"
+bag_weight_g: 250
+price: 19
 status: archived
 bags: 1
 last_added: 2026-12-11
@@ -495,8 +495,8 @@ date: 2026-12-11
 name: Northfold - Hill Lot 7
 roaster: Northfold
 roast_date: 2026-12-05
-bag_weight_g: "250"
-price: "21"
+bag_weight_g: 250
+price: 21
 status: shelf
 bags: 2
 last_added: 2026-12-11

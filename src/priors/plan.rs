@@ -30,6 +30,10 @@ pub enum MatchMode {
 pub struct MatchKey {
     pub field: String,
     pub mode: MatchMode,
+    /// Whether the field is a `number` field. An `Equality` key on one
+    /// compares values as numbers, so a stored `18` agrees with a form's
+    /// `18.0` (#83).
+    pub numeric: bool,
 }
 
 /// Aggregation for a number row in the opt-in summary column (§6). Only the
@@ -187,6 +191,10 @@ fn zero_config_match_keys(module: &ModuleConfig) -> Vec<MatchKey> {
                     } else {
                         MatchMode::Equality
                     },
+                    // Only `wikilink` number fields get here, and `Wikilink`
+                    // never reads `numeric`. Set for the same shape as the
+                    // other two builders.
+                    numeric: f.field_type == FieldType::Number,
                 })
             } else {
                 None
@@ -215,6 +223,7 @@ fn gate_keys(module: &ModuleConfig) -> Vec<MatchKey> {
             } else {
                 MatchMode::Equality
             },
+            numeric: g.field_type == FieldType::Number,
         })
         .collect()
 }
@@ -258,7 +267,12 @@ fn resolve_match_key(module: &ModuleConfig, m: &MatchOn) -> MatchKey {
             }
         }
     };
-    MatchKey { field, mode }
+    let numeric = field_type(module, &field) == Some(FieldType::Number);
+    MatchKey {
+        field,
+        mode,
+        numeric,
+    }
 }
 
 fn resolve_show_column(module: &ModuleConfig, s: &ShowField) -> ShowColumn {

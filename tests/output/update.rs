@@ -199,6 +199,28 @@ async fn floats_are_allowed_and_integral_results_stay_bare() {
     );
 }
 
+/// A counter on a note create wrote (`water: 16`, bare) adds to the same
+/// number as on one written before #83 (`water: "16"`, quoted).
+#[tokio::test]
+async fn counter_adds_to_a_bare_or_quoted_number_alike() {
+    for current in ["16", "\"16\""] {
+        let note = DAILY_NOTE.replace("water: null", &format!("water: {current}"));
+        let (dir, config) = fixture(Some(&note));
+        let transport = fs_transport(&dir);
+
+        let outcome = capture(&dir, &config, &transport, &[("water", "8")])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            outcome.echoes,
+            vec!["water: 24/96 oz".to_string()],
+            "{current}"
+        );
+        assert!(note_after(&dir).contains("water: 24\n"), "{current}");
+    }
+}
+
 #[tokio::test]
 async fn toggle_writes_a_bare_boolean() {
     let (dir, config) = fixture(Some(DAILY_NOTE));

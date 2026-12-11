@@ -4,6 +4,7 @@
 //! externally-edited YAML the reader must not crash on.
 
 use pour::data::frontmatter_read::{FrontmatterValue, parse_frontmatter};
+use pour::output::frontmatter::FrontmatterValue as Written;
 use pour::output::frontmatter::generate_frontmatter;
 
 fn scalar<'a>(fm: &'a pour::data::frontmatter_read::Frontmatter, key: &str) -> Option<&'a str> {
@@ -24,9 +25,24 @@ fn round_trips_pour_writer_output() {
     // Feed the hand-rolled writer's output back through the reader. This is the
     // reader/writer round-trip fidelity check (ADR-007).
     let fields = vec![
-        ("roaster".to_string(), "Onyx: Coffee".to_string(), false), // colon → quoted
-        ("bean".to_string(), "Ethiopia, Guji".to_string(), false),  // comma, not a list
-        ("tags".to_string(), "a, b, c".to_string(), true),          // list = true → sequence
+        // colon → quoted
+        (
+            "roaster".to_string(),
+            Written::Text("Onyx: Coffee".to_string()),
+            false,
+        ),
+        // comma, not a list
+        (
+            "bean".to_string(),
+            Written::Text("Ethiopia, Guji".to_string()),
+            false,
+        ),
+        // list = true → sequence
+        (
+            "tags".to_string(),
+            Written::Text("a, b, c".to_string()),
+            true,
+        ),
     ];
     let written = generate_frontmatter(&fields, &[], "2026-07-13", &[]);
 
@@ -41,6 +57,25 @@ fn round_trips_pour_writer_output() {
         fm.get("tags").and_then(FrontmatterValue::as_list),
         Some(["a".to_string(), "b".to_string(), "c".to_string()].as_slice())
     );
+}
+
+/// A bare number or boolean, as create writes one now, reads as the same
+/// scalar as the quoted form notes written before it hold.
+#[test]
+fn a_bare_number_or_boolean_reads_as_its_quoted_form_does() {
+    let fields = vec![
+        ("rating".to_string(), Written::Number(18.0), false),
+        ("dose".to_string(), Written::Number(15.5), false),
+        ("cannabis".to_string(), Written::Bool(true), false),
+    ];
+    let bare = parse_frontmatter(&generate_frontmatter(&fields, &[], "2026-07-13", &[]));
+    let quoted = parse_frontmatter(
+        "---\ndate: 2026-07-13\nrating: \"18\"\ndose: \"15.5\"\ncannabis: \"true\"\n---\n",
+    );
+    for (key, value) in [("rating", "18"), ("dose", "15.5"), ("cannabis", "true")] {
+        assert_eq!(scalar(&bare, key), Some(value), "{key}");
+        assert_eq!(scalar(&quoted, key), Some(value), "{key}");
+    }
 }
 
 #[test]

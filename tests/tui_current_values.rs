@@ -37,8 +37,14 @@ const NOTE: &str = "---\ndone: true  # checked by hand\nglasses: 3  # water\ntit
 /// A habit form over a temp vault holding `NOTE`, with its current values
 /// fetched.
 async fn fetched(dir: &tempfile::TempDir) -> App {
+    fetched_from(dir, NOTE).await
+}
+
+/// A habit form over a temp vault holding `note`, with its current values
+/// fetched.
+async fn fetched_from(dir: &tempfile::TempDir, note: &str) -> App {
     std::fs::create_dir_all(dir.path().join("daily")).unwrap();
-    std::fs::write(dir.path().join("daily/today.md"), NOTE).unwrap();
+    std::fs::write(dir.path().join("daily/today.md"), note).unwrap();
     let toml = TOML.replace(
         "/replaced/at/runtime",
         &dir.path().to_string_lossy().replace('\\', "\\\\"),
@@ -100,4 +106,21 @@ async fn the_first_save_drops_the_seeded_toggles_comment() {
         NOTE.replace("done: true  # checked by hand", "done: true")
             .replace("glasses: 3  # water", "glasses: 4")
     );
+}
+
+/// The bare `true` and `3` create writes since #83 seed and show the same
+/// values as the quoted forms older notes hold.
+#[tokio::test]
+async fn a_bare_or_quoted_toggle_and_counter_read_alike() {
+    for (done, glasses) in [("true", "3"), ("\"true\"", "\"3\""), ("false", "3")] {
+        let dir = tempfile::tempdir().unwrap();
+        let note = format!("---\ndone: {done}\nglasses: {glasses}\n---\n");
+        let app = fetched_from(&dir, &note).await;
+
+        let fs = app.form_state.as_ref().unwrap();
+        let flag = done.trim_matches('"');
+        assert_eq!(fs.field_values["done"], flag, "{note}");
+        assert_eq!(fs.current_values["done"], flag, "{note}");
+        assert_eq!(fs.current_values["glasses"], "3", "{note}");
+    }
 }

@@ -706,10 +706,10 @@ fn templated_content_all_fields_present() {
     values.insert("rating".to_string(), "9".to_string());
 
     let content = build_templated_note_content(&template, "Ethiopia Guji", &values, "2026-04-02");
-    // "9" is quoted because format_value quotes numeric-looking strings for YAML safety
+    // `rating` is a number field, so "9" lands bare.
     assert_eq!(
         content,
-        "---\ndate: 2026-04-02\nname: Ethiopia Guji\norigin: Guji Zone\nroast: Light\nrating: \"9\"\n---\n"
+        "---\ndate: 2026-04-02\nname: Ethiopia Guji\norigin: Guji Zone\nroast: Light\nrating: 9\n---\n"
     );
 }
 
@@ -723,7 +723,7 @@ fn a_template_without_an_archive_table_writes_the_note_it_always_wrote() {
     let content = new_note_content(&template, "Ethiopia Guji", &values, "2026-04-02").unwrap();
     assert_eq!(
         content,
-        "---\ndate: 2026-04-02\nname: Ethiopia Guji\norigin: Guji Zone\nroast: Medium\nrating: \"9\"\n---\n"
+        "---\ndate: 2026-04-02\nname: Ethiopia Guji\norigin: Guji Zone\nroast: Medium\nrating: 9\n---\n"
     );
 }
 

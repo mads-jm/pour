@@ -6,9 +6,10 @@
 /// the main module output.
 use crate::config::{
     Config, FieldConfig, FieldFormat, FieldType, ModuleConfig, TemplateConfig, TemplateFieldConfig,
+    TemplateFieldType,
 };
 use crate::data::cache::Cache;
-use crate::output::frontmatter::format_value;
+use crate::output::frontmatter::{FrontmatterValue, format_value};
 use crate::output::template::{escape_nonspecifier_percent, try_format};
 use crate::transport::{NoteExists, Transport, TransportReadError};
 use chrono::{DateTime, Local};
@@ -261,6 +262,8 @@ pub async fn run(
 /// 2. `name` — the raw user-typed value, always second
 /// 3. Each template field in declaration order — using the submitted value,
 ///    falling back to the field's default. Fields with neither are omitted.
+///    A `number` field that reads as a finite number is written bare and
+///    normalized ([`FrontmatterValue::number_or_text`]).
 pub fn build_templated_note_content(
     template: &TemplateConfig,
     name: &str,
@@ -274,7 +277,8 @@ pub fn build_templated_note_content(
 
     for field in &template.fields {
         if let Some(val) = template_value(field, field_values) {
-            lines.push(format!("{}: {}", field.name, format_value(val)));
+            let yaml = template_frontmatter_value(field, val).to_yaml();
+            lines.push(format!("{}: {yaml}", field.name));
         }
     }
 
@@ -282,6 +286,22 @@ pub fn build_templated_note_content(
     let mut result = lines.join("\n");
     result.push('\n');
     result
+}
+
+/// `value` as a templated note's frontmatter holds it for `field`, as
+/// autocreate and restock both write it. A `number` field's value is a
+/// [`FrontmatterValue::number_or_text`], so one that reads as a number lands
+/// bare and normalized. Every other type is text.
+pub(crate) fn template_frontmatter_value(
+    field: &TemplateFieldConfig,
+    value: &str,
+) -> FrontmatterValue {
+    match field.field_type {
+        TemplateFieldType::Number => FrontmatterValue::number_or_text(value),
+        TemplateFieldType::Text | TemplateFieldType::StaticSelect => {
+            FrontmatterValue::Text(value.to_string())
+        }
+    }
 }
 
 /// The value a templated note's frontmatter gets for `field`: the submitted
@@ -310,8 +330,9 @@ fn template_value<'a>(
 /// Without an archive table, that's [`build_templated_note_content`]. With
 /// one, the note also gets its log from the start (option-archive spec §6.4):
 /// see [`crate::shelf::seed_new_note`]. Row 1's `added` is `today`, the date
-/// the `date` key gets, and each restock cell holds the value the frontmatter
-/// got for that field, or is blank.
+/// the `date` key gets, and each restock cell holds the field's value as
+/// typed, or its `default`, or is blank. A cell is text for people, so a
+/// typed `18.0` stays `18.0` there while the frontmatter key reads `18`.
 pub fn new_note_content(
     template: &TemplateConfig,
     name: &str,

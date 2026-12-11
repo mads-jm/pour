@@ -225,10 +225,11 @@ fn edits(note: &OptionNote, date: &str, values: &[(String, String)]) -> NoteEdit
     }
     table.push(TableEdit::AppendRow(row));
 
-    // `Text` is written with `format_value`, as create writes template fields.
+    // Typed as create types template fields: a `number` that reads as one is
+    // written bare and normalized. The new row above keeps the value as typed.
     let mut frontmatter: Vec<(String, FrontmatterValue)> = values
         .iter()
-        .map(|(field, value)| (field.clone(), FrontmatterValue::Text(value.clone())))
+        .map(|(field, value)| (field.clone(), note.frontmatter_value(field, value)))
         .collect();
     frontmatter.extend(note.summary(keys.shelf(), rows + 1, keys.last_added(), date));
     // A bag was closed, so the latest `removed` date is this one.

@@ -483,10 +483,10 @@ async fn a_new_note_has_its_log_in_the_first_write_before_the_command_fires() {
         .iter()
         .find(|(path, _)| path == "/vault/Beans/Dusk Washed.md")
         .expect("the note was PUT");
-    // `price` comes from its default, in the key and in the cell.
+    // `price` comes from its default, in the key, bare, and in the cell.
     assert_eq!(
         undated(first, &days),
-        "---\ndate: {today}\nname: Dusk Washed\nroaster: Harbour\nroast_date: 2026-11-20\nprice: \"18\"\nstatus: shelf\nstocked: 1\nlast_added: {today}\n---\n\n## Log\n\n| added | roast_date | price | removed |\n| --- | --- | --- | --- |\n| {today} | 2026-11-20 | 18 |  |\n"
+        "---\ndate: {today}\nname: Dusk Washed\nroaster: Harbour\nroast_date: 2026-11-20\nprice: 18\nstatus: shelf\nstocked: 1\nlast_added: {today}\n---\n\n## Log\n\n| added | roast_date | price | removed |\n| --- | --- | --- | --- |\n| {today} | 2026-11-20 | 18 |  |\n"
     );
     assert_eq!(&run.after["Beans/Dusk Washed.md"], first);
 

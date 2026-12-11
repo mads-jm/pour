@@ -36,12 +36,12 @@ async fn restock_on(
 }
 
 /// [`LOGGED`]'s keys after restocking [`new_bag`] on 2026-12-01 with `rows`
-/// rows in the log.
+/// rows in the log. The `number` keys were quoted, and come back bare.
 fn restocked_keys(note: &str, rows: usize) -> String {
     note.replace("status: archived\n", "status: shelf\n")
         .replace("roast_date: 2026-08-20\n", "roast_date: 2026-11-20\n")
-        .replace("bag_weight_g: \"340\"\n", "bag_weight_g: \"250\"\n")
-        .replace("price: \"19\"\n", "price: \"21\"\n")
+        .replace("bag_weight_g: \"340\"\n", "bag_weight_g: 250\n")
+        .replace("price: \"19\"\n", "price: 21\n")
         .replace("source: market\n", "source: web\n")
         .replace("bags: 5\n", &format!("bags: {rows}\n"))
         .replace("last_added: 2026-08-25\n", "last_added: 2026-12-01\n")
@@ -118,8 +118,8 @@ fn seeded_from_no_body(extra_keys: &str, removed: &str) -> String {
         .strip_suffix("---\n")
         .unwrap()
         .replace("roast_date: 01.28.2026\n", "roast_date: 2026-11-20\n")
-        .replace("bag_weight_g: \"300\"\n", "bag_weight_g: \"250\"\n");
-    let keys = "price: \"21\"\nsource: web\nstatus: shelf\nbags: 2\nlast_added: 2026-12-01\n";
+        .replace("bag_weight_g: \"300\"\n", "bag_weight_g: 250\n");
+    let keys = "price: 21\nsource: web\nstatus: shelf\nbags: 2\nlast_added: 2026-12-01\n";
     let row_one = format!("| 2026-02-11 | 01.28.2026 | 300 |  |  | {removed} |");
     let log = seeded(&[&row_one, NEW_ROW]);
     format!("{front}{keys}{extra_keys}---\n\n{log}\n")
@@ -275,6 +275,81 @@ async fn values_are_written_as_create_writes_them() {
         run.after[SHELF]
             .contains("| 2026-12-01 | 2026-11-20 | 250 | 21.50 | Shop: \"web\" #2 |  |\n")
     );
+}
+
+/// A key line of `note`.
+fn key_line<'a>(note: &'a str, key: &str) -> &'a str {
+    note.lines()
+        .find(|l| l.starts_with(&format!("{key}:")))
+        .unwrap_or_else(|| panic!("no {key} in:\n{note}"))
+}
+
+#[tokio::test]
+async fn a_hand_written_bare_number_comes_back_bare() {
+    let note = LOGGED.replace("price: \"19\"\n", "price: 19\n");
+    for from in [SHELF, ARCHIVED] {
+        let run = restock_on(&files(&[(from, &note)]), "2026-12-01", &new_bag()).await;
+        assert_ok(&run);
+        assert_eq!(key_line(&run.after[SHELF], "price"), "price: 21", "{from}");
+    }
+}
+
+#[tokio::test]
+async fn a_number_is_normalized_in_its_key_and_kept_as_typed_in_its_cell() {
+    let bag = values(&[
+        ("roast_date", "2026-11-20"),
+        ("bag_weight_g", "1e3"),
+        ("price", "18.0"),
+        ("source", "web"),
+    ]);
+    let run = restock_on(&files(&[(SHELF, LOGGED)]), "2026-12-01", &bag).await;
+    assert_ok(&run);
+    let after = &run.after[SHELF];
+    assert_eq!(key_line(after, "bag_weight_g"), "bag_weight_g: 1000");
+    assert_eq!(key_line(after, "price"), "price: 18");
+    assert!(
+        after.contains("| 2026-12-01 | 2026-11-20 | 1e3 | 18.0 | web |  |\n"),
+        "{after}"
+    );
+}
+
+#[tokio::test]
+async fn a_text_field_that_looks_like_a_number_or_boolean_stays_quoted() {
+    for source in ["62", "true"] {
+        let mut bag = new_bag();
+        bag.insert("source".to_string(), source.to_string());
+        let run = restock_on(&files(&[(SHELF, LOGGED)]), "2026-12-01", &bag).await;
+        assert_ok(&run);
+        let after = &run.after[SHELF];
+        assert_eq!(key_line(after, "source"), format!("source: \"{source}\""));
+        assert!(
+            after.contains(&format!("| 21 | {source} |  |\n")),
+            "{after}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_number_that_does_not_parse_is_written_as_text_as_before() {
+    // No submit check on a template `number`, so this reaches the writer. It
+    // is a plain YAML string, which the writer leaves unquoted, while `inf`
+    // reads as a string to YAML and keeps its quotes.
+    for (typed, written) in [
+        ("about 250", "about 250"),
+        ("1-2", "1-2"),
+        ("inf", "\"inf\""),
+    ] {
+        let mut bag = new_bag();
+        bag.insert("bag_weight_g".to_string(), typed.to_string());
+        let run = restock_on(&files(&[(SHELF, LOGGED)]), "2026-12-01", &bag).await;
+        assert_ok(&run);
+        let after = &run.after[SHELF];
+        assert_eq!(
+            key_line(after, "bag_weight_g"),
+            format!("bag_weight_g: {written}")
+        );
+        assert!(after.contains(&format!("| {typed} | 21 |")), "{after}");
+    }
 }
 
 #[tokio::test]

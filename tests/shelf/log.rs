@@ -315,6 +315,20 @@ async fn restock_defaults_are_the_current_values_except_dates() {
     );
 }
 
+/// A bare number, as create and restock write one now, starts restock's prompt
+/// at the same value as the quoted form older notes hold.
+#[tokio::test]
+async fn restock_defaults_read_a_bare_number_as_its_quoted_form() {
+    let bare = LOGGED
+        .replace("bag_weight_g: \"340\"\n", "bag_weight_g: 340\n")
+        .replace("price: \"19\"\n", "price: 19\n");
+    let (.., quoted) = found(&[(SHELF, LOGGED)]).await;
+    let (.., unquoted) = found(&[(SHELF, &bare)]).await;
+    assert_eq!(unquoted, quoted);
+    assert_eq!(unquoted[1], ("bag_weight_g".to_string(), "340".to_string()));
+    assert_eq!(unquoted[2], ("price".to_string(), "19".to_string()));
+}
+
 #[tokio::test]
 async fn refuses_before_reading_a_name_that_cannot_be_a_file_or_a_template_with_no_table() {
     use pour::shelf::Refusal;

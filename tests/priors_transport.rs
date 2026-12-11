@@ -26,6 +26,7 @@ fn builder_never_interpolates_user_value_into_query_structure() {
     let key = MatchKey {
         field: "roaster".to_string(),
         mode: MatchMode::Equality,
+        numeric: false,
     };
     let predicate = build_predicate(&[(&key, hostile)]);
 
@@ -53,6 +54,7 @@ fn builder_uses_frontmatter_accessor_shape() {
     let key = MatchKey {
         field: "method".to_string(),
         mode: MatchMode::Equality,
+        numeric: false,
     };
     let predicate = build_predicate(&[(&key, "V60")]);
     let accessor = &predicate["and"][0]["=="][0];
@@ -64,6 +66,7 @@ fn wikilink_key_matches_both_bare_and_wrapped_forms() {
     let key = MatchKey {
         field: "roaster".to_string(),
         mode: MatchMode::Wikilink,
+        numeric: false,
     };
     let predicate = build_predicate(&[(&key, "Onyx")]);
     // An `or` over bare "Onyx" and "[[Onyx]]".
