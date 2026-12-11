@@ -8,6 +8,8 @@
 #[path = "../common/mod.rs"]
 mod common;
 mod entry;
+mod fixes;
+mod flags;
 mod history;
 mod keys;
 mod load;

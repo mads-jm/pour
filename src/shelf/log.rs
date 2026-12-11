@@ -76,3 +76,15 @@ pub fn read_log(content: &str, archive: &ArchiveConfig) -> Result<Log, String> {
             .collect(),
     })
 }
+
+/// The status key's value in the note `content`, without a trailing comment.
+/// `None` when the key is absent or blank, or the note has no frontmatter.
+///
+/// Pour writes this key but never reads it for state (spec D2). The shelf
+/// screen reads it only to flag a note whose key disagrees with its folder,
+/// and the status fix to check the key still does.
+pub fn read_status(content: &str, archive: &ArchiveConfig) -> Option<String> {
+    read_frontmatter_uncommented(content)?
+        .remove(archive.keys().status())
+        .filter(|value| !value.is_empty())
+}

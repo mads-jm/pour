@@ -2,7 +2,7 @@
 
 use pour::shelf::{Location, Log, read_log};
 use pour::tui::shelf_screen::history::{
-    Ends, NumberColumn, Total, bag_count, format_number, number_columns, option_rollup, rows,
+    Ends, NumberColumn, Total, format_number, number_columns, option_rollup, row_count, rows,
     shelf_rollup,
 };
 use pour::tui::shelf_screen::load::load;
@@ -136,10 +136,10 @@ fn no_log_shows_the_seed_row_open_on_the_shelf_and_unknown_in_the_archive() {
 }
 
 #[test]
-fn bag_count_is_the_row_count_one_with_no_log_and_none_when_unreadable() {
-    assert_eq!(bag_count(&Ok(log_of(&archive_path(KESTREL)))), Some(3));
-    assert_eq!(bag_count(&Ok(log_of(&shelf_path(BLUE)))), Some(1));
-    assert_eq!(bag_count(&Err("unreadable".to_string())), None);
+fn row_count_is_the_row_count_one_with_no_log_and_none_when_unreadable() {
+    assert_eq!(row_count(&Ok(log_of(&archive_path(KESTREL)))), Some(3));
+    assert_eq!(row_count(&Ok(log_of(&shelf_path(BLUE)))), Some(1));
+    assert_eq!(row_count(&Err("unreadable".to_string())), None);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn the_option_rollup_skips_blank_and_non_numeric_cells_and_unknown_rows() {
     // unknown, so only the two closed rows count toward the average.
     let shown = rows(&log_of(&archive_path(KESTREL)), Location::Archive, TODAY);
     let rollup = option_rollup(&shown, &columns());
-    assert_eq!(rollup.bags, 3);
+    assert_eq!(rollup.rows, 3);
     assert_eq!(rollup.totals, [total("g", 550.0), total("$", 26.0)]);
     assert_eq!(rollup.average_days, Some(25));
 }

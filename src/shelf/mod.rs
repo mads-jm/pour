@@ -5,22 +5,25 @@
 //! stay on the shelf. [`archive`] closes the open row and moves the note into
 //! the archive folder. [`restock`] adds a row and, from the archive, moves the
 //! note back. Each is at most one [`Transport::rewrite_note`] and one
-//! [`Transport::move_note`].
+//! [`Transport::move_note`]. The shelf screen's fixes ([`close_row`],
+//! [`set_status`], [`finish_move`]) are at most one of either.
 //!
 //! The TUI dropdown's archive and restock prompts call them (`tui::shelf`).
-//! They take today's date as an argument and use no TUI or server types, so
-//! the server can share them later. Every heading, column and key comes from
+//! Archive, restock and [`close_row`] take today's date as an argument. None
+//! of them uses TUI or server types, so the server can share them later. Every heading, column and key comes from
 //! the template's [`ArchiveConfig`].
 //!
 //! [`seed_new_note`] is the one piece autocreate calls: it gives a note created
 //! through an archive-enabled template its log from the start (§6.4).
 
 mod archive;
+mod fix;
 mod log;
 mod restock;
 
 pub use archive::{ArchiveError, archive};
-pub use log::{Log, read_log};
+pub use fix::{FixError, close_row, finish_move, set_status};
+pub use log::{Log, read_log, read_status};
 pub(crate) use restock::AFTER_MOVE_WAITS;
 pub use restock::{RestockError, restock};
 
@@ -371,6 +374,9 @@ pub enum Refusal {
     NoOpenRow { heading: String, removed: String },
     /// The removal or `added` date was refused.
     Date(DateRefusal),
+    /// A shelf screen fix only: the note no longer has the state the fix is
+    /// for, because it changed after the screen read it. Says what changed.
+    Changed(String),
     /// Restock only: the values passed in have no entry for this restock
     /// field. An empty entry is how to blank its key.
     MissingValue { field: String },
@@ -420,7 +426,7 @@ impl std::fmt::Display for Refusal {
             ),
             Refusal::InBothFolders { archived } => write!(
                 f,
-                "the name is in both folders, here and at {archived}. Keep one of the two notes"
+                "the name is in both folders, here and at {archived}. Keep one of the two notes. Run pour shelf to see both"
             ),
             Refusal::NotFound => write!(
                 f,
@@ -434,6 +440,10 @@ impl std::fmt::Display for Refusal {
                 "the log under {heading:?} has no open row to close. Clear the last row's {removed:?} cell, or add a row"
             ),
             Refusal::Date(why) => write!(f, "{why}"),
+            Refusal::Changed(what) => write!(
+                f,
+                "the note was edited after the shelf was read, and {what}, so there is nothing to fix"
+            ),
             Refusal::MissingValue { field } => write!(
                 f,
                 "no value was given for restock field '{field}'. Pass an empty one to blank it"
