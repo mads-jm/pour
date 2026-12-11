@@ -136,6 +136,7 @@ Use a scratch vault, a temp `POUR_HOME` and `POUR_CONFIG`, and an Obsidian profi
 - [ ] A wrong `base_path` in API mode refuses to move anything
 - [ ] #65 and #66 against real Obsidian
 - [ ] #69: open the PWA on a real phone through the HTTPS route the banner prints (for example `tailscale serve`), stop `pour serve`, submit a capture, and see "Queued — will sync when online." Start the server again and check the capture drains
+- [ ] #78 on a real Android phone in Chrome, through the HTTPS route: queue a capture, make `pour serve` answer 5xx (or stop it), and check the server log shows retries spaced minutes apart, not back to back. A capture whose path renders `CON.md` stays queued with `invalid_path` and can be edited
 - [ ] `pour serve` with an archived name submitted. It gets linked, the `option_archived` warning comes back, and nothing is created
 
 ## Risks
