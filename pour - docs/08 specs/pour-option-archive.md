@@ -6,7 +6,7 @@ aliases:
   - shelf
   - bag log
 date created: Tuesday, November 10th 2026, 4:29:24 pm
-status: draft — in progress (§12 steps 1 to 7, 8a and 8b done)
+status: draft — in progress (§12 steps 1 to 7, 8a, 8b and 9 done; 8c open)
 date modified: Tuesday, November 10th 2026, 6:39:52 pm
 ---
 
@@ -456,13 +456,16 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
    - 8a. ~~The shelf screen: `pour shelf [<template>]`, the picker, the dashboard's `a`, the lists, the history pane with `days`, the rollups, and `a`/`r` there.~~ Done, with the changes noted in §8.3.
    - 8b. ~~The flags and their one-key fixes.~~ Done, with the changes noted in §6.1, §8.3 and §10.
    - 8c. `/ filter`, scoped after 8b.
-9. Docs: [[field-types]], [[Inline-Note-Creation]], [[The-3-Tier-Data-Fallback]], [[System-Architecture-Overview]], README, and the bean Templater template note in §6.4.
+9. ~~Docs: [[field-types]], [[Inline-Note-Creation]], [[The-3-Tier-Data-Fallback]], [[System-Architecture-Overview]], README, and the bean Templater template note in §6.4.~~ Done. [[Guide-Config-to-Vault]] has a section that walks one shelf from config to daily use, including notes that predate the table, with notes copied from a filesystem run. README has an archive config example. [[field-types]] gained the shelf screen, the lazy seed, what archive and restock refuse, and dropped comments under Archive Table, plus the restock check on `format` and the Templater heading rule. [[The-3-Tier-Data-Fallback]] says how the archive folder and the `state.json` cache relate. `resources/POUR.md` has the `order` key, `format = "date"` and the archive table. [[Inline-Note-Creation]] and [[keyboard-shortcuts]] were checked against `src`, and [[keyboard-shortcuts]]'s dashboard `a` row now leaves out a field whose `source` is the vault root. The Templater note in §6.4 is met by the guide's Templater section and the rule in [[field-types#How Pour Templates Relate to Obsidian Templater]]. [[System-Architecture-Overview]] was kept current by steps 3 to 8b, and the release docs pass checks it.
 
 ## 13. Open questions
 
 1. Final key choices for §8.1 and the dashboard shelf entry, checked against the keymap. *[Answered for `Ctrl+D` in step 6a. It had no binding of its own in the form. Before, it reached the `d` delete-preset key on the preset row and typed a `d` into fields and search buffers. Now the form catches it first, so it does neither. The shelf entry is still open.]* *[Answered for archived options in step 6b: `Ctrl+E`, not the proposed `Ctrl+O`. See the deviation note in §8.1.]* *[Answered for the shelf entry in step 8a: `a` on the dashboard.]*
 2. Should `labels` default to something shorter than field names, or is naming them in config enough? *[Answered (step 8a): naming them in config is enough. A shorter default would change `header_row` for every config that leaves `labels` out, and every log already written would stop matching its columns, which `rewrite_note` refuses.]*
 3. Does archiving want an optional undo toast, given that restock already reverses it but adds a row? Current answer: no, fix it in the shelf screen. *[Answered: no toast. The shelf screen's `r` restocks from the archive (step 8a).]*
+4. Should config load refuse a `source` that starts with `\`? Validation refuses a leading `/` but accepts `\` and `\Beans`, and a lone `\` normalizes to the vault root, which `pour shelf` leaves out and explains (§8.3, step 8b). Refusing it at load is a one-way door: a config that loads today would stop loading on upgrade. Left for the user (8b's Q3).
+5. Should `f move into <folder>/` stay? Step 8b gives an on-shelf note marked `archived` with its last row closed that fix, which reads the status key to choose a direction, where D2 says the folder decides and Pour never reads `status` (§10). A note moved back to the shelf by hand looks the same on disk, and the pane offers `r` for it. The main session answered 8b's Q1 this way overnight, and it is for the user to confirm.
+6. Step 8c, `/ filter` on the shelf screen, isn't scoped. Two calls from 8b carry over to its scoping: in the filter line, `Enter` keeps the filter and `Esc` clears it, and the header counts and the rollup line ignore the filter.
 
 ## 14. Cross-references
 

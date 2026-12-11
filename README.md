@@ -177,7 +177,37 @@ Each of these is optional and documented in the [field and config reference](pou
 - **Eight field types.** `text`, `number`, `textarea`, `static_select`, `dynamic_select` (options read from a vault folder), `composite_array` (repeatable rows, like the stages of a pour-over recipe), `toggle`, and `counter`.
 - **Conditional fields.** `show_when` hides a field until another field has a given value. Hidden fields skip validation and stay out of the note.
 - **New notes from inside the form.** Type a bean that doesn't exist yet and `allow_create` opens a sub-form, writes `Coffee/Beans/<name>.md` from a template, and carries on with your brew.
-- **Finished bags leave the list.** Give the template an `archive` table and `Ctrl+D` in the bean dropdown archives the highlighted bean: it closes the bag's row in the note's log and moves the note into `Coffee/Beans/archive/`. The beans still on the shelf list oldest first, each with its age in days on the right, so the bag to finish first is at the top. Set `order = "recent"` on the field, or on any select, to list the ones you picked last at the top instead. `Ctrl+E` lists the archived beans under the rest, newest first with the date each ran out. Pick one with `Enter`, or type an archived bean's name, and pour asks whether to restock it, logging a new bag and putting it back on the shelf, or use it once for this brew. `pour shelf`, or `a` on the dashboard, shows the whole shelf: what's on it and what's archived, each bean's bags with the days each lasted, totals for the year, and `a` and `r` to archive and restock from there, including a new bag of a bean you haven't finished.
+- **Finished bags leave the list.** Give the template an `archive` table and `Ctrl+D` in the bean dropdown archives the highlighted bean: it closes the bag's row in the note's log and moves the note into `Coffee/Beans/archive/`. The beans still on the shelf list oldest first, each with its age in days on the right, so the bag to finish first is at the top. Set `order = "recent"` on the field, or on any select, to list the ones you picked last at the top instead. `Ctrl+E` lists the archived beans under the rest, newest first with the date each ran out. Pick one with `Enter`, or type an archived bean's name, and pour asks whether to restock it, logging a new bag and putting it back on the shelf, or use it once for this brew. `pour shelf`, or `a` on the dashboard, shows the whole shelf: what's on it and what's archived, each bean's bags with the days each lasted, totals for the year, and `a` and `r` to archive and restock from there, including a new bag of a bean you haven't finished. A bean whose note disagrees with its folder, say after you moved it by hand, gets a `!`, and `f` fixes it where there's a fix.
+
+  ```toml
+  [modules.coffee]
+  mode = "create"
+  path = "Coffee/Brews/%Y-%m-%d-%H%M%S.md"
+
+  [[modules.coffee.fields]]
+  name = "bean"
+  field_type = "dynamic_select"
+  prompt = "Bean"
+  source = "Coffee/Beans"
+  allow_create = true
+  wikilink = true
+  create_template = "bean"       # the template with the archive table
+
+  [templates.bean]
+  path = "Coffee/Beans/{{name}}.md"
+
+  [templates.bean.archive]
+  folder = "archive"             # finished beans move to Coffee/Beans/archive/
+  restock = ["roast_date"]       # asked again for each new bag, kept in the log
+
+  [[templates.bean.fields]]
+  name = "roast_date"
+  field_type = "text"
+  prompt = "Roast date"
+  format = "date"                # YYYY-MM-DD only
+  ```
+
+  The table needs `config_version = "0.5.0"`.
 - **Presets.** `Ctrl+S` saves the current form, `←`/`→` cycles through saved ones. Set `preset_axes` and `p` opens a picker instead, drilling down by method, then bean. Composite fields keep their own presets, so a favorite recipe can be replayed on its own.
 - **Paths that fill themselves in.** strftime tokens, `{{field_name}}`, and `{{slug}}` in the filename: `inbox/%Y%m%d-%H%M%S{{slug}}.md`.
 - **Fixed frontmatter per module.** `tags`, `cssclasses`, a custom `date` format.

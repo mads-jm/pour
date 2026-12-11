@@ -44,7 +44,7 @@ User-typed values are sanitized before becoming filenames:
 
 Duplicate detection is __case-insensitive__ and checks the raw typed value against existing options first, then its sanitized form. A value listed as typed matches before it is sanitized, so selecting an existing `CON.txt` (a note made on Linux) creates nothing and prints nothing. Matching never tries the stem an older Pour would have made: with `Foo-..md` on the shelf, typing `Foo:.` creates `Foo.md`.
 
-A module `path` gets the same filename rules for its last segment. There a device name fails the write instead of being skipped; see `path` in [[field-types#Module Config Keys]].
+A module `path` cleans the filename part of its rendered path with fewer of these rules. There `/` and `\` separate folders, a leading or trailing `-` stays, only `.` and spaces at the very end of the filename are dropped, after the `.md` when the path has one, and a device name fails the write instead of being skipped. See `path` in [[field-types#Module Config Keys]].
 
 ## Archived Options
 

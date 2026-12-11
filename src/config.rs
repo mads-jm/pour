@@ -749,8 +749,10 @@ impl Config {
     /// changes what Pour writes: autocreate through an archive-enabled template
     /// seeds the note's log, and a typed value naming an archived note is
     /// linked instead of created. An older binary ignores the table without a
-    /// word, so a config that relies on it declares `0.5.0` and older builds
-    /// refuse it.
+    /// word, so a config that relies on it declares `0.5.0`. Pour 1.1 and 1.2
+    /// refuse that, since they compare the minor while the major is 0. Pour
+    /// 1.0.0 and 0.2.x compare only the major, so they load it and still
+    /// ignore the table.
     ///
     /// The schema stays on 0.x deliberately. Under semver, 0.x makes minor the
     /// breaking axis, and that matches reality here: a new `WriteMode` or
