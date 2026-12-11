@@ -48,9 +48,13 @@ pub mod error_codes {
     pub const PAYLOAD_TOO_LARGE: &str = "payload_too_large";
     pub const TRANSPORT_ERROR: &str = "transport_error";
     pub const WRITE_ERROR: &str = "write_error";
-    /// 409 on a `create` submit whose path already holds a note. Final:
+    /// 409 on a `create` submit whose path already holds something: a note,
+    /// or on the filesystem a folder or a file that isn't UTF-8. Final:
     /// resending the same capture gets it again.
     pub const NOTE_EXISTS: &str = "note_exists";
+    /// 422 on a submit whose rendered filename is a Windows device name, in
+    /// any mode. Final, like `NOTE_EXISTS`.
+    pub const INVALID_PATH: &str = "invalid_path";
     pub const INTERNAL_ERROR: &str = "internal_error";
 }
 

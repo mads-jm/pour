@@ -104,12 +104,16 @@ impl FsWriter {
     /// refuses the create rather than being followed.
     pub fn create_file(&self, relative_path: &str, content: &str) -> Result<()> {
         let full_path = self.resolve_path_validated(relative_path)?;
-        let exists = || NoteExists {
+        // The create never follows a symlink, but one pointing at a folder
+        // is named a folder in the message, so the user looks for the
+        // right thing.
+        let exists = |kind: std::fs::FileType| NoteExists {
             vault_path: relative_path.to_string(),
+            folder: kind.is_dir() || (kind.is_symlink() && full_path.is_dir()),
         };
 
-        if occupied(&full_path)? {
-            return Err(exists().into());
+        if let Some(kind) = occupant(&full_path)? {
+            return Err(exists(kind).into());
         }
 
         if let Some(parent) = full_path.parent() {
@@ -119,15 +123,15 @@ impl FsWriter {
         }
 
         let tmp_path = write_temp_beside(&full_path, content)?;
-        let placed = match occupied(&full_path) {
-            Ok(false) => crate::util::atomic_replace(&tmp_path, &full_path).with_context(|| {
+        let placed = match occupant(&full_path) {
+            Ok(None) => crate::util::atomic_replace(&tmp_path, &full_path).with_context(|| {
                 format!(
                     "FS: failed to rename {} to {}",
                     tmp_path.display(),
                     full_path.display()
                 )
             }),
-            Ok(true) => Err(exists().into()),
+            Ok(Some(kind)) => Err(exists(kind).into()),
             Err(e) => Err(e),
         };
         if placed.is_err() {
@@ -597,13 +601,13 @@ pub(super) fn file_mtime(
         })
 }
 
-/// Whether anything is at `path`, a dangling symlink included. Not
-/// `Path::exists`, which says `false` both for a dangling symlink and when it
-/// isn't allowed to look.
-fn occupied(path: &Path) -> Result<bool> {
+/// The type of whatever is at `path`, a dangling symlink included, or `None`
+/// when nothing is. A symlink is not followed. Not `Path::exists`, which says
+/// `false` both for a dangling symlink and when it isn't allowed to look.
+fn occupant(path: &Path) -> Result<Option<std::fs::FileType>> {
     match std::fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Ok(meta) => Ok(Some(meta.file_type())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(anyhow::anyhow!(
             "FS: can't tell whether {} exists: {e}",
             path.display()

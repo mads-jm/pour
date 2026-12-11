@@ -45,18 +45,22 @@ impl std::error::Error for TransportReadError {}
 ///
 /// Every create refusal gives this, on either backend: the read before the
 /// write in [`crate::autocreate::create_new_note`], and both checks in
-/// [`FsWriter::create_file`]. Callers find it with `downcast_ref` on the
-/// `anyhow::Error`, not by its text. It holds the vault-relative path, never a
-/// path on disk.
+/// [`FsWriter::create_file`]. On the filesystem that something can be a
+/// folder, or a file that isn't UTF-8 (#78). Callers find it with
+/// `downcast_ref` on the `anyhow::Error`, not by its text. It holds the
+/// vault-relative path, never a path on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoteExists {
     /// Where the create would have written, relative to the vault root.
     pub vault_path: String,
+    /// The path holds a folder, so the message doesn't call it a note.
+    pub folder: bool,
 }
 
 impl std::fmt::Display for NoteExists {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "a note already exists at {}", self.vault_path)
+        let what = if self.folder { "folder" } else { "note" };
+        write!(f, "a {what} already exists at {}", self.vault_path)
     }
 }
 

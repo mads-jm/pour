@@ -1,7 +1,7 @@
 use crate::config::ModuleConfig;
 use crate::output::{CompositeData, render_composite_table};
 use crate::visibility::visible_field_indices;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use chrono::{DateTime, Local, TimeZone};
 use std::collections::{HashMap, HashSet};
 use std::fmt::{Display, Write};
@@ -319,11 +319,11 @@ fn replace_bridging_quotes(haystack: &str, placeholder: &str, value: &str) -> St
 /// escape pass makes every template formattable, so this is a guard that
 /// turns a future escaper bug into a failed write instead of a panic.
 ///
-/// Also returns an error, naming the rendered path, when the rendered
-/// filename is a Windows device name judged on the text before its first `.`
-/// (`Coffee/CON.md`, `con.txt.md`, `Notes/CON`). Create, append and update
-/// all render through here, so the write fails in every mode. Folder parts
-/// are not checked.
+/// Also returns a [`DeviceNamePath`], naming the rendered path, when the
+/// rendered filename is a Windows device name judged on the text before its
+/// first `.` (`Coffee/CON.md`, `con.txt.md`, `Notes/CON`). Create, append and
+/// update all render through here, so the write fails in every mode. Folder
+/// parts are not checked.
 pub fn render_path(
     template: &str,
     field_values: &HashMap<String, String>,
@@ -385,12 +385,40 @@ pub fn render_path(
     // the capture somewhere the user didn't ask for, so the write fails.
     let filename = path.rsplit('/').next().unwrap_or_default();
     if crate::autocreate::is_device_name(filename) {
-        bail!(
-            "path {path:?} names its file {filename:?}, a Windows device name that can't be a filename"
-        );
+        return Err(DeviceNamePath {
+            filename: filename.to_string(),
+            vault_path: path,
+        }
+        .into());
     }
     Ok(path)
 }
+
+/// [`render_path`] rendered a filename that is a Windows device name, so
+/// nothing can be written there. Resending the capture renders the same name.
+///
+/// Callers find it with `downcast_ref` on the `anyhow::Error`, not by its
+/// text, as with [`crate::transport::NoteExists`]. It holds the rendered
+/// vault-relative path, never a path on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceNamePath {
+    /// The rendered path, relative to the vault root.
+    pub vault_path: String,
+    /// Its last part, the device name.
+    pub filename: String,
+}
+
+impl Display for DeviceNamePath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "path {:?} names its file {:?}, a Windows device name that can't be a filename",
+            self.vault_path, self.filename
+        )
+    }
+}
+
+impl std::error::Error for DeviceNamePath {}
 
 /// Render an append-mode template by replacing `{{field}}` placeholders
 /// with values from the supplied map.
