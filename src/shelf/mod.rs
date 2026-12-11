@@ -21,6 +21,7 @@ mod restock;
 
 pub use archive::{ArchiveError, archive};
 pub use log::{Log, read_log};
+pub(crate) use restock::AFTER_MOVE_WAITS;
 pub use restock::{RestockError, restock};
 
 use chrono::NaiveDate;
@@ -140,19 +141,9 @@ impl OptionNote<'_> {
         self.archive.header_row().pop().unwrap_or_default()
     }
 
-    /// Row 1 for a note with no log: `added` from the `date` key, each restock
-    /// cell from its top-level key, blank where a key is absent, then
-    /// `removed`.
+    /// Row 1 for a note with no log. See [`Log::seed_row`].
     fn seed_row(&self, removed: &str) -> Vec<String> {
-        std::iter::once(self.log.date.clone().unwrap_or_default())
-            .chain(
-                self.log
-                    .restock
-                    .iter()
-                    .map(|(_, value)| value.clone().unwrap_or_default()),
-            )
-            .chain(std::iter::once(removed.to_string()))
-            .collect()
+        self.log.seed_row(removed)
     }
 
     /// The status, count and date keys both operations set. See [`summary`].
@@ -321,7 +312,7 @@ fn join(dir: &str, file: &str) -> String {
 }
 
 /// `value` as a date, if it is a real one written `YYYY-MM-DD`.
-fn iso_date(value: &str) -> Option<NaiveDate> {
+pub(crate) fn iso_date(value: &str) -> Option<NaiveDate> {
     if !is_iso_date(value) {
         return None;
     }

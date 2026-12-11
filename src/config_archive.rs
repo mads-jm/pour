@@ -300,7 +300,9 @@ fn template_folder(path: &str) -> String {
         .map_or(String::new(), |(folder, _)| folder.to_string())
 }
 
-fn normalize_folder(path: &str) -> String {
+/// A folder as Pour compares two of them: `\` read as `/`, trailing `/`
+/// trimmed.
+pub(crate) fn normalize_folder(path: &str) -> String {
     path.replace('\\', "/").trim_end_matches('/').to_string()
 }
 

@@ -16,6 +16,7 @@ Usage:
   pour <module> <field> [value]  Write one field of an update module, no form
   pour init                      Write a config (--force, --template <file>)
   pour serve                     Serve the phone app on the LAN (--port <port>)
+  pour shelf [<template>]        Archive and restock options on a shelf
   pour -h, --help                Print this help
   pour -V, --version             Print the version
 ";
@@ -163,13 +164,31 @@ async fn main() {
         }
     };
 
+    // `pour shelf [<template>]`: the shelves to start with, or exit 1 before
+    // anything connects. A module keyed `shelf` opens from the dashboard only.
+    let shelves = if fast_path_module.as_deref() == Some("shelf") {
+        match pour::tui::shelf_screen::entry(&config, &args[2..]) {
+            Ok(shelves) => Some(shelves),
+            Err(e) => {
+                eprintln!("pour shelf: {e}");
+                process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
+
     // Connect transport (auto-fallback from API to filesystem)
     let transport = pour::transport::Transport::connect(&config).await;
 
     // One-shot argv capture: `pour <module> <field> [value]` writes and exits
     // without ever entering the TUI (spec §5). `pour <module>` alone parses to
     // `None` and falls through to the fast path below, unchanged.
-    match pour::oneshot::parse(&args, &config) {
+    let oneshot = match shelves {
+        Some(_) => Ok(None),
+        None => pour::oneshot::parse(&args, &config),
+    };
+    match oneshot {
         Err(e) => {
             eprintln!("pour: {e}");
             process::exit(1);
@@ -206,7 +225,11 @@ async fn main() {
     let mut cache = Cache::load();
 
     // Fast path: validate module name and jump directly to form
-    if let Some(ref module_name) = fast_path_module {
+    if let Some(shelves) = shelves {
+        let today = chrono::Local::now().date_naive();
+        let origin = pour::tui::shelf_screen::Origin::Cli;
+        pour::tui::shelf_screen::enter(&mut app, shelves, origin, today).await;
+    } else if let Some(ref module_name) = fast_path_module {
         if !app.config.modules.contains_key(module_name) {
             eprintln!("pour: unknown module '{module_name}'");
             eprintln!("available modules: {}", app.module_keys.join(", "));

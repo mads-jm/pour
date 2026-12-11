@@ -60,22 +60,13 @@ pub(in crate::tui::form) fn handle_ctrl_d(
         return FormAction::None;
     };
 
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let field_name = field.name.clone();
-    let label = app
+    let today = chrono::Local::now().date_naive();
+    let prompt = app
         .config
         .field_archive(field)
-        .and_then(|archive| archive.header_row().pop())
-        .unwrap_or_default();
+        .map(|archive| DatePrompt::new(&field.name, &name, archive, today));
     if let Some(form_state) = app.form_state.as_mut() {
-        form_state.shelf_prompt = Some(ShelfPrompt::ArchiveDate(DatePrompt {
-            field_name,
-            name,
-            label,
-            cursor: today.chars().count(),
-            buffer: today,
-            error: None,
-        }));
+        form_state.shelf_prompt = prompt.map(ShelfPrompt::ArchiveDate);
     }
     FormAction::None
 }
@@ -85,37 +76,62 @@ pub(in crate::tui::form) fn handle_prompt_key(
     form_state: &mut FormState,
     key: KeyEvent,
 ) -> FormAction {
-    match form_state.shelf_prompt.as_mut() {
-        Some(ShelfPrompt::ArchiveDate(prompt)) => match date_key(prompt, key) {
-            Some(Close) => close(form_state),
-            None if key.code == KeyCode::Enter => FormAction::Shelf(ShelfAction::Archive {
+    if let Some(ShelfPrompt::Archived(prompt)) = form_state.shelf_prompt.as_ref() {
+        let parts = prompt_parts(prompt);
+        return archived_key(form_state, parts, key);
+    }
+    let Some(prompt) = form_state.shelf_prompt.as_mut() else {
+        return FormAction::None;
+    };
+    match edit_prompt(prompt, key) {
+        PromptKey::Handled => FormAction::None,
+        PromptKey::Close => close(form_state),
+        PromptKey::Confirm(action) => FormAction::Shelf(action),
+    }
+}
+
+/// What a key did to the date prompt or the restock overlay.
+pub(crate) enum PromptKey {
+    /// Edited it, moved in it, or did nothing.
+    Handled,
+    /// `Esc`: close it, writing nothing.
+    Close,
+    /// Confirmed: run this operation.
+    Confirm(ShelfAction),
+}
+
+/// One key on the date prompt or the restock overlay, as the form and the
+/// shelf screen both handle it. The D7 prompt's keys are the form's own, so
+/// a key there does nothing here.
+pub(crate) fn edit_prompt(prompt: &mut ShelfPrompt, key: KeyEvent) -> PromptKey {
+    match prompt {
+        ShelfPrompt::ArchiveDate(prompt) => match date_key(prompt, key) {
+            Some(Close) => PromptKey::Close,
+            None if key.code == KeyCode::Enter => PromptKey::Confirm(ShelfAction::Archive {
                 field_name: prompt.field_name.clone(),
                 name: prompt.name.clone(),
                 removed: prompt.buffer.clone(),
             }),
-            None => FormAction::None,
+            None => PromptKey::Handled,
         },
-        Some(ShelfPrompt::Archived(prompt)) => {
-            let parts = prompt_parts(prompt);
-            archived_key(form_state, parts, key)
-        }
+        ShelfPrompt::Archived(_) => PromptKey::Handled,
         // A `Ctrl` letter types nothing into a row, as in the date prompt.
         // `Ctrl` with `Alt` is let through: Windows reports AltGr characters
         // such as `@`, `€` and `{` that way.
-        Some(ShelfPrompt::Restock(_))
+        ShelfPrompt::Restock(_)
             if key.modifiers.contains(KeyModifiers::CONTROL)
                 && !key.modifiers.contains(KeyModifiers::ALT)
                 && matches!(key.code, KeyCode::Char(_)) =>
         {
-            FormAction::None
+            PromptKey::Handled
         }
-        Some(ShelfPrompt::Restock(overlay)) => {
+        ShelfPrompt::Restock(overlay) => {
             match sub_form::edit_rows(&mut overlay.form, &overlay.rows, key) {
-                RowKey::Handled => FormAction::None,
-                RowKey::Cancel => close(form_state),
+                RowKey::Handled => PromptKey::Handled,
+                RowKey::Cancel => PromptKey::Close,
                 RowKey::Confirm => {
                     let (added, values) = overlay.values();
-                    FormAction::Shelf(ShelfAction::Restock {
+                    PromptKey::Confirm(ShelfAction::Restock {
                         field_name: overlay.field_name.clone(),
                         name: overlay.name.clone(),
                         added,
@@ -124,7 +140,6 @@ pub(in crate::tui::form) fn handle_prompt_key(
                 }
             }
         }
-        None => FormAction::None,
     }
 }
 

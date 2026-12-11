@@ -6,7 +6,7 @@ aliases:
   - shelf
   - bag log
 date created: Tuesday, November 10th 2026, 4:29:24 pm
-status: draft — in progress (§12 steps 1 to 7 done)
+status: draft — in progress (§12 steps 1 to 7 and 8a done)
 date modified: Tuesday, November 10th 2026, 6:39:52 pm
 ---
 
@@ -329,7 +329,11 @@ Recent picks go in a new `~/.pour/cache/recent_options.json`, keyed `"<module>.<
 
 ### 8.3 Shelf screen
 
-Entry: `pour shelf [<template>]`. With one archive-enabled template it opens that one directly. With several and no argument, it shows a picker. A dashboard key is TBD, since `s` is taken by serve.
+Entry: `pour shelf [<template>]`. With one archive-enabled template it opens that one directly. With several and no argument, it shows a picker. A dashboard key is TBD, since `s` is taken by serve. *[Answered (step 8a): the dashboard key is `a`.]*
+
+*[Deviation (step 8a): a shelf is a template and a folder, not a template. The shelves are every distinct pair of an archive-enabled template and the `source` of a `dynamic_select` whose `create_template` names it, folders compared as `archive_source_warnings` compares them (`\` read as `/`, trailing `/` trimmed). A shelf lists `<source>/` and `<source>/<archive.folder>/`, the folders the dropdown, `data::find_archived` and the 6a prompts use. A template no field names isn't a shelf, and nor is a field whose `source` normalizes to the vault root (validation refuses `/`, so only a lone `\` does). The picker and the header label a shelf with its template name, and with the template name and folder (`bean · Beans`) when the template has more than one shelf.]*
+
+*[As built (step 8a): `pour shelf` with one shelf in the config opens it, and with several shows the picker, sorted by template then folder. `pour shelf <template>` opens that template's shelf when it has one and shows the picker narrowed to its shelves when it has several. A name that isn't a template with a shelf exits 1 and lists the templates that have one. A second argument exits 1 and points at `pour --help`. A config with no shelf exits 1 and says no template with an archive table is named by a field. These checks run after config load and before the transport connects. A config that fails to load exits 1 with the load error, as `pour <module>` does. A module keyed `shelf` no longer opens as `pour shelf`, only from the dashboard. On the dashboard, `a` opens the picker, or the one shelf, and its footer hint (`a shelf`) and help line show only when the config has a shelf. `q` or `Esc` on a shelf goes back to the picker when there is one, and otherwise, like `q` on the picker, to the dashboard or out of Pour, wherever the screen started. The picker sends no vault request.]*
 
 ```
  Shelf · bean                                        4 on shelf · 4 archived
@@ -368,6 +372,22 @@ The mockup uses your real shelf as of 2026-11-10, assuming Homestar has been res
   Each flag offers one fix where one exists, such as "set status to match folder" or "close row with date…". The same name in both folders has no automatic fix.
 
 Cost: one listing per folder plus one read per note, capped at 500 like priors. That's fine for an explicit screen and would not be fine at form open.
+
+*[As built (step 8a): opening a shelf lists its folder and its archive folder over the active transport, then reads each listed note with `read_file`, one at a time, before the screen draws (ADR-003). Over the API that is 2 + min(N, 500) + min(M, 500) requests for N on-shelf and M archived notes. At most 500 notes are read per folder. A note past that, or after a read that found the API unreachable in that folder, shows `—` in every column its content would fill. A missing folder, or a 404, is an empty list. Any other listing failure shows its message in place of the lists. A note whose read fails shows its name with `—`, and the pane says the read failed. The screen never reads the `state.json` cache, and viewing writes nothing.]*
+
+*[As built (step 8a): the on-shelf list is in shelf order (`data::shelf_order`), whatever `order` a field sets, each row with its bag count, the last row's `added` and the age hint as the dropdown draws it. The archived list is by `last_removed`, newest first, as `Ctrl+E` sorts them, each with its bag count and that key's date or `—`. The archived date comes from the key, not the log, so the screen and the dropdown agree. A name in both folders shows in both lists. `Up`/`Down` move one highlight through both. Lists longer than the screen scroll with `▲`/`▼`, and a narrow terminal drops the right-hand columns before it cuts a name.*
+
+*The bag count is the log's row count, 1 for a note with no log, and `—` for a log `read_log` can't read.*
+
+*The history pane follows the highlight, so the mockup's `enter history` is gone. It shows the log's rows oldest first under the log's header row (so `labels` apply) plus `days`: `removed − added`, or `today − added` for the open last row of an on-shelf note. A blank `removed` above the last row, or on an archived note's last row, shows `unknown` and its `days` is `—` (§6.2). A blank or non-`YYYY-MM-DD` `added` gives `—`. A note with no log shows the row the lazy seed would write and says the first archive or restock writes it. An unparseable log shows `read_log`'s message, with the note's path, in place of the rows. When the pane is short, the newest rows show.*
+
+*The pane's first line: the bag count under the template's count key, the sum of each `number` restock column's numeric cells under the column header, and the average `days` of the closed rows with both dates, rounded to whole days and left out when no row has them. The footer: the rows across both lists whose `added` falls in today's calendar year (a note with no log counts its seed row), the same `number` totals over those rows, and the on-shelf count. Each shelf has its own footer, never a sum across a template's shelves.*
+
+*Keys: `a` on an on-shelf note that was read opens the 6a date prompt, and `r` on any note runs `shelf::find` and opens the 6a restock overlay. Both are the dropdown's own prompts, handled and drawn by the same code (`tui::form::shelf::edit_prompt`, `render_prompt`), so they refuse the same inputs with the same messages. `r` on an on-shelf note closes its open row and appends one, with no move (§6.2). After an operation the note is read again where it now is, over the API with restock's waits for a 404, and shown in that folder's list, highlighted, with the row just written. It leaves the other list, so a listing that lags a move never shows it twice. Partial outcomes follow 6a: after `MaybeWritten` or `NotMoved` an archived note stays on the shelf, and after `NoRow` or `MaybeWritten` a restocked one shows there, each with the operation's message on the status line. An archive drops the name from the `state.json` entry for each spelling of the shelf's `source`, and a restock from the archive adds it to each entry that exists. It makes no entry, since the screen can open before any form has listed the folder, and an entry holding one name would be offered as the whole shelf when a later listing fails. `r` in a terminal smaller than 30 by 10 opens nothing and says so on the status line, as the dropdown's prompt does. The footer lists the keys that act on the highlighted row: `a archive` (on-shelf notes that were read), `r restock`, `q back`. The mockup's `/ filter` is step 8b.*
+
+*No `src` text names a domain: the title, columns, keys and folders come from the template, the field's `source` and the archive table. "bags" in the mockup is the bean config's `count` key.]*
+
+*[Deviation (step 8a): the flags and their fixes are step 8b, with `/ filter`. 8a draws every note those flags will mark without hiding it.]*
 
 ## 9. Server and parity
 
@@ -424,14 +444,16 @@ The PWA gets no archive UI in v1 (D9), but the server shares the vault, so it mu
 7. Split in two:
    - 7a. ~~Shelf order (`archive.order`, the age hint, the `order` key with `"shelf"` and `"listing"`), with #63's overflow-hint fix.~~ Done, with the changes noted in §5, §8.2 and §9.
    - 7b. ~~`order = "recent"` on `static_select` and `dynamic_select`, and `recent_options.json`.~~ Done, with the changes noted in §5, §8.2 and §9.
-8. Shelf screen.
+8. Split in two:
+   - 8a. ~~The shelf screen: `pour shelf [<template>]`, the picker, the dashboard's `a`, the lists, the history pane with `days`, the rollups, and `a`/`r` there.~~ Done, with the changes noted in §8.3.
+   - 8b. The flags, their one-key fixes, and `/ filter`. Scoped after 8a.
 9. Docs: [[field-types]], [[Inline-Note-Creation]], [[The-3-Tier-Data-Fallback]], [[System-Architecture-Overview]], README, and the bean Templater template note in §6.4.
 
 ## 13. Open questions
 
-1. Final key choices for §8.1 and the dashboard shelf entry, checked against the keymap. *[Answered for `Ctrl+D` in step 6a. It had no binding of its own in the form. Before, it reached the `d` delete-preset key on the preset row and typed a `d` into fields and search buffers. Now the form catches it first, so it does neither. The shelf entry is still open.]* *[Answered for archived options in step 6b: `Ctrl+E`, not the proposed `Ctrl+O`. See the deviation note in §8.1.]*
-2. Should `labels` default to something shorter than field names, or is naming them in config enough?
-3. Does archiving want an optional undo toast, given that restock already reverses it but adds a row? Current answer: no, fix it in the shelf screen.
+1. Final key choices for §8.1 and the dashboard shelf entry, checked against the keymap. *[Answered for `Ctrl+D` in step 6a. It had no binding of its own in the form. Before, it reached the `d` delete-preset key on the preset row and typed a `d` into fields and search buffers. Now the form catches it first, so it does neither. The shelf entry is still open.]* *[Answered for archived options in step 6b: `Ctrl+E`, not the proposed `Ctrl+O`. See the deviation note in §8.1.]* *[Answered for the shelf entry in step 8a: `a` on the dashboard.]*
+2. Should `labels` default to something shorter than field names, or is naming them in config enough? *[Answered (step 8a): naming them in config is enough. A shorter default would change `header_row` for every config that leaves `labels` out, and every log already written would stop matching its columns, which `rewrite_note` refuses.]*
+3. Does archiving want an optional undo toast, given that restock already reverses it but adds a row? Current answer: no, fix it in the shelf screen. *[Answered: no toast. The shelf screen's `r` restocks from the archive (step 8a).]*
 
 ## 14. Cross-references
 

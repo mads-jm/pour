@@ -230,7 +230,7 @@ fn archive_folder(field: &FieldConfig, archive: &ArchiveConfig) -> Option<String
 
 /// Keep the notes from a directory listing, as stems. Subfolders (such as
 /// `archive/`) are not options.
-fn note_stems(entries: Vec<VaultEntry>) -> Vec<String> {
+pub(crate) fn note_stems(entries: Vec<VaultEntry>) -> Vec<String> {
     entries
         .into_iter()
         .filter(|e| !e.is_dir && !e.name.is_empty())

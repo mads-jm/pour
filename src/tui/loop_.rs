@@ -331,6 +331,11 @@ pub async fn run_loop(
                     tui::handle_shelf_action(app, cache, action).await;
                 }
 
+                tui::Action::ShelfScreen(action) => {
+                    let today = chrono::Local::now().date_naive();
+                    tui::shelf_screen::handle_action(app, cache, action, today).await;
+                }
+
                 tui::Action::CreateFromTemplate {
                     field_name,
                     template_name,

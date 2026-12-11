@@ -311,6 +311,10 @@ pub fn render(app: &App, frame: &mut Frame) {
     }
     footer_spans.push(Span::styled("o", Style::default().fg(Color::Yellow)));
     footer_spans.push(Span::raw(" open  "));
+    if has_shelf(app) {
+        footer_spans.push(Span::styled("a", Style::default().fg(Color::Yellow)));
+        footer_spans.push(Span::raw(" shelf  "));
+    }
     footer_spans.push(Span::styled("s", Style::default().fg(Color::Yellow)));
     footer_spans.push(Span::raw(" serve  "));
     footer_spans.push(Span::styled("?", Style::default().fg(Color::Yellow)));
@@ -323,19 +327,19 @@ pub fn render(app: &App, frame: &mut Frame) {
 
     // Overlays — rendered on top of everything else
     if app.help_open {
-        render_help_overlay(frame, area);
+        render_help_overlay(frame, area, has_shelf(app));
     } else if !app.startup_warnings.is_empty() {
         render_warnings_overlay(app, frame, area);
     }
 }
 
 /// Render a centered help overlay listing all dashboard keybindings.
-fn render_help_overlay(frame: &mut Frame, area: Rect) {
+fn render_help_overlay(frame: &mut Frame, area: Rect, shelf: bool) {
     let key_style = Style::default().fg(Color::Yellow);
     let desc_style = Style::default().fg(Color::White);
     let dim = Style::default().fg(Color::DarkGray);
 
-    let lines = vec![
+    let mut lines = vec![
         Line::from(""),
         Line::from(vec![
             Span::styled("  ↑↓        ", key_style),
@@ -384,6 +388,20 @@ fn render_help_overlay(frame: &mut Frame, area: Rect) {
             Span::styled("close", dim),
         ]),
     ];
+    if shelf {
+        // After `o`, the other key that opens something besides a module.
+        let after_o = lines
+            .iter()
+            .position(|l| l.spans.first().is_some_and(|s| s.content.trim() == "o"))
+            .map_or(lines.len(), |i| i + 1);
+        lines.insert(
+            after_o,
+            Line::from(vec![
+                Span::styled("  a         ", key_style),
+                Span::styled("shelf screen", desc_style),
+            ]),
+        );
+    }
 
     let overlay_height = (lines.len() as u16 + 2).min(area.height.saturating_sub(4)); // +2 for border
     let overlay_width = 40u16.min(area.width);
@@ -446,6 +464,11 @@ fn render_warnings_overlay(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(overlay, overlay_area);
 }
 
+/// Whether the config has a shelf, which is when `a` acts.
+fn has_shelf(app: &App) -> bool {
+    !super::shelf_screen::shelves(&app.config).is_empty()
+}
+
 /// Return a centered `Rect` of the given width and height within `area`.
 fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
     let x = area.x + area.width.saturating_sub(width) / 2;
@@ -476,6 +499,8 @@ pub enum DashboardAction {
     OpenInObsidian,
     /// Suspend the TUI and run the PWA server inline (handoff).
     Serve,
+    /// Open the shelf screen's picker, or its one shelf.
+    Shelf,
 }
 
 /// Handle a key event while on the dashboard.
@@ -558,6 +583,8 @@ pub fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> DashboardAc
         KeyCode::Char('o') => DashboardAction::OpenInObsidian,
         // s — suspend TUI and run the PWA server inline
         KeyCode::Char('s') => DashboardAction::Serve,
+        // a — the shelf screen, when the config has a shelf
+        KeyCode::Char('a') if has_shelf(app) => DashboardAction::Shelf,
 
         KeyCode::Up => {
             if !app.module_keys.is_empty() {

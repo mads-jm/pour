@@ -86,13 +86,17 @@ fn version_and_help_flags_succeed_without_a_config() {
                     "pour <module>",
                     "pour init",
                     "pour serve",
+                    "pour shelf [<template>]",
                     "--version",
                     "--help",
                     "Open the dashboard",
                 ] {
                     assert!(text.contains(form), "help lacks {form:?}:\n{text}");
                 }
-                assert!(!text.contains("shelf"), "help mentions shelf:\n{text}");
+                for line in text.lines() {
+                    let width = line.chars().count();
+                    assert!(width <= 80, "{width} columns, wraps at 80: {line:?}");
+                }
             }
 
             let written: Vec<_> = std::fs::read_dir(home.path()).unwrap().collect();
@@ -164,4 +168,121 @@ fn a_dash_argument_after_a_module_is_a_value_not_a_flag() {
     );
     let written = std::fs::read_to_string(&note).unwrap();
     assert!(written.contains("water: 2\n"), "note after -8:\n{written}");
+}
+
+// ── `pour shelf` arguments ──────────────────────────────────────────────────
+//
+// Each case exits 1 before the TUI opens, so the child never needs a
+// terminal. The vault path is never reached.
+
+const SHELF_CONFIG: &str = r#"
+[vault]
+base_path = "/nonexistent/vault"
+
+[modules.brew]
+mode = "create"
+path = "Brews/brew.md"
+
+[[modules.brew.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+source = "Beans"
+allow_create = true
+create_template = "bean"
+
+[[modules.brew.fields]]
+name = "grinder"
+field_type = "dynamic_select"
+prompt = "Grinder"
+source = "Grinders"
+allow_create = true
+create_template = "grinder"
+
+[templates.bean]
+path = "Beans/{{name}}.md"
+
+[[templates.bean.fields]]
+name = "price"
+field_type = "number"
+prompt = "Price"
+
+[templates.bean.archive]
+folder = "archive"
+restock = ["price"]
+
+[templates.grinder]
+path = "Grinders/{{name}}.md"
+
+[[templates.grinder.fields]]
+name = "brand"
+field_type = "text"
+prompt = "Brand"
+"#;
+
+/// Run `pour shelf <args>` against `toml`, expecting exit 1 and nothing on
+/// stdout. Returns stderr.
+fn shelf_fails(toml: &str, args: &[&str]) -> String {
+    let configs = tempfile::tempdir().unwrap();
+    let config = configs.path().join("config.toml");
+    std::fs::write(&config, toml).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut all = vec!["shelf"];
+    all.extend_from_slice(args);
+    let out = pour(&all, home.path(), &config);
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(1), "pour {all:?}: {err}");
+    assert_eq!(stdout(&out), "", "pour {all:?}");
+    err
+}
+
+#[test]
+fn shelf_refuses_a_name_that_is_not_a_template_with_a_shelf() {
+    // Not a template at all, and a template with no archive table.
+    for name in ["nope", "grinder"] {
+        let err = shelf_fails(SHELF_CONFIG, &[name]);
+        assert!(err.starts_with("pour shelf: "), "{err}");
+        assert!(err.contains(&format!("'{name}'")), "{err}");
+        assert!(err.contains("templates with a shelf: bean"), "{err}");
+    }
+}
+
+#[test]
+fn shelf_refuses_a_second_argument() {
+    let err = shelf_fails(SHELF_CONFIG, &["bean", "extra"]);
+    assert!(err.contains("'extra'"), "{err}");
+    assert!(err.contains("pour --help"), "{err}");
+}
+
+#[test]
+fn shelf_with_no_shelf_in_the_config_says_why() {
+    let toml = SHELF_CONFIG.replace("[templates.bean.archive]", "[templates.bean.unused]");
+    let err = shelf_fails(&toml, &[]);
+    assert!(
+        err.contains("no template with an archive table is named by"),
+        "{err}"
+    );
+}
+
+#[test]
+fn shelf_with_a_config_that_fails_to_load_prints_the_load_error() {
+    let configs = tempfile::tempdir().unwrap();
+    for config in broken_configs(configs.path()) {
+        let home = tempfile::tempdir().unwrap();
+        let out = pour(&["shelf"], home.path(), &config);
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        assert!(err.starts_with("pour: "), "{err}");
+        assert!(!err.contains("pour shelf:"), "{err}");
+    }
+}
+
+#[test]
+fn shelf_wins_over_a_module_keyed_shelf() {
+    // `pour shelf` is the screen, so a module named `shelf` isn't opened,
+    // even when the config has no shelf to show.
+    let toml = SHELF_CONFIG.replace("[templates.bean.archive]", "[templates.bean.unused]")
+        + "\n[modules.shelf]\nmode = \"create\"\npath = \"Shelf/s.md\"\n\n[[modules.shelf.fields]]\nname = \"note\"\nfield_type = \"text\"\nprompt = \"Note\"\n";
+    let err = shelf_fails(&toml, &[]);
+    assert!(err.contains("pour shelf: no shelf to show"), "{err}");
 }

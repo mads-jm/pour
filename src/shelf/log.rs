@@ -36,6 +36,20 @@ impl Log {
     pub fn is_open(&self) -> bool {
         self.open_row().is_some()
     }
+
+    /// Row 1 for a note with no log, as the lazy seed writes it: `added` from
+    /// the `date` key, each restock cell from its top-level key, blank where
+    /// a key is absent, then `removed`.
+    pub fn seed_row(&self, removed: &str) -> Vec<String> {
+        std::iter::once(self.date.clone().unwrap_or_default())
+            .chain(
+                self.restock
+                    .iter()
+                    .map(|(_, value)| value.clone().unwrap_or_default()),
+            )
+            .chain(std::iter::once(removed.to_string()))
+            .collect()
+    }
 }
 
 /// Read the log of the note `content` under `archive`'s heading and columns.

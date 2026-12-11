@@ -18,7 +18,7 @@ use crate::transport::{RewriteError, Transport, TransportMode};
 /// the rename from its file watcher, and until it has, it doesn't serve the
 /// note at its new path. Five attempts in all, with 400 ms of waiting between
 /// them.
-const AFTER_MOVE_WAITS: [Duration; 4] = [
+pub(crate) const AFTER_MOVE_WAITS: [Duration; 4] = [
     Duration::from_millis(40),
     Duration::from_millis(80),
     Duration::from_millis(120),

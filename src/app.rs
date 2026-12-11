@@ -28,6 +28,8 @@ pub enum Screen {
     Form,
     Summary,
     Configure,
+    /// The shelf screen and its picker (`pour shelf`, dashboard `a`).
+    Shelf,
 }
 
 /// Which field of the preset-save overlay currently has focus.
@@ -454,6 +456,8 @@ pub struct App {
     pub summary_state: Option<SummaryState>,
     /// Configure state, present when `screen == Screen::Configure`.
     pub configure_state: Option<ConfigureState>,
+    /// Shelf screen state, present when `screen == Screen::Shelf`.
+    pub shelf: Option<crate::tui::shelf_screen::ShelfState>,
     /// Sorted module keys for deterministic ordering in the dashboard.
     pub module_keys: Vec<String>,
     /// Path validation warnings collected at startup; shown as a dashboard overlay until dismissed.
@@ -502,6 +506,7 @@ impl App {
             form_state: None,
             summary_state: None,
             configure_state: None,
+            shelf: None,
             module_keys,
             startup_warnings: Vec::new(),
             history,

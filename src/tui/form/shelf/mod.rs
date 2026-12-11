@@ -13,9 +13,14 @@ pub mod archived;
 pub(super) mod key;
 pub(super) mod render;
 
+pub(crate) use crate::tui::form::overlays::sub_form::{MIN_HEIGHT, MIN_WIDTH, terminal_fits};
+pub(crate) use key::{PromptKey, edit_prompt};
 pub use key::{VAULT_UNAVAILABLE, too_small};
+pub(crate) use render::render as render_prompt;
 
 use std::collections::HashMap;
+
+use chrono::NaiveDate;
 
 use crate::app::{FormState, SubFormState};
 use crate::config::{
@@ -52,6 +57,22 @@ pub struct DatePrompt {
     pub cursor: usize,
     /// Why archive refused the last date confirmed.
     pub error: Option<String>,
+}
+
+impl DatePrompt {
+    /// The prompt for archiving `name`: labelled with the log's `removed`
+    /// header, holding `today` with the cursor at its end.
+    pub fn new(field_name: &str, name: &str, archive: &ArchiveConfig, today: NaiveDate) -> Self {
+        let buffer = today.format("%Y-%m-%d").to_string();
+        DatePrompt {
+            field_name: field_name.to_string(),
+            name: name.to_string(),
+            label: archive.header_row().pop().unwrap_or_default(),
+            cursor: buffer.chars().count(),
+            buffer,
+            error: None,
+        }
+    }
 }
 
 /// The D7 prompt, for a typed name that matched an archived note.
