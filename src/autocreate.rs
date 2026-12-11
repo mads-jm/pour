@@ -521,15 +521,24 @@ pub fn resolve_template_path(
 /// module's path can render to a note an earlier capture wrote (#65, #66).
 ///
 /// A refusal is a [`NoteExists`], whichever check made it.
+///
+/// The filesystem writer refuses anything at the path on its own, so that
+/// backend skips the read. A folder, or a file that isn't UTF-8, fails a read
+/// but is still something at the path, and the writer calls it `NoteExists`
+/// (#78).
 pub async fn create_new_note(
     transport: &Transport,
     vault_path: &str,
     content: &str,
 ) -> anyhow::Result<()> {
+    if let Transport::Fs(writer) = transport {
+        return writer.create_file(vault_path, content);
+    }
     match transport.read_file(vault_path).await {
         Err(TransportReadError::NotFound) => transport.create_file(vault_path, content).await,
         Ok(_) => Err(NoteExists {
             vault_path: vault_path.to_string(),
+            folder: false,
         }
         .into()),
         Err(e) => Err(e.into()),

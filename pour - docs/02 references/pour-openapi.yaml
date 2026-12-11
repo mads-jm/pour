@@ -492,10 +492,13 @@ paths:
             Two codes, told apart by `error.code`, not by status.
             `idempotency_replay_in_flight`: the same `Idempotency-Key` is
             currently being processed; worth retrying after a short delay.
-            `note_exists`: a `create` module's rendered path already holds a
-            note, on either transport. Nothing is written, `message` names the
-            vault-relative path, and there are no `details`. Final: the same
-            capture gets it again, so don't retry it (contract §6.4, round 12).
+            `note_exists`: a `create` module's rendered path already holds
+            something: a note or a file that isn't UTF-8 on either transport,
+            or a folder over the filesystem. Nothing is written, `message`
+            names the vault-relative path, and there are no `details`. For a
+            folder the message says "folder", not "note". Final: the same
+            capture gets it again, so don't retry it (contract §6.4, rounds 12
+            and 13).
           content:
             application/json:
               schema:
@@ -511,6 +514,26 @@ paths:
                     error:
                       code: note_exists
                       message: "A note already exists at Coffee/20260425.md."
+                note_exists_folder:
+                  value:
+                    error:
+                      code: note_exists
+                      message: "A folder already exists at Coffee/20260425.md."
+        "422":
+          description: >
+            `invalid_path`: the rendered filename is a Windows device name
+            (`CON`, `nul.md`), in any mode, on either transport. Nothing is
+            written, `message` names the vault-relative path, and there are no
+            `details`. Final: the same capture renders the same name, so don't
+            retry it unchanged (contract §6.4, round 13).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error:
+                  code: invalid_path
+                  message: "Can't save to Coffee/CON.md: CON.md is a Windows device name, which can't be a filename."
         "413":
           description: Request body exceeds the 1 MiB limit.
           content:
@@ -534,9 +557,11 @@ paths:
         "500":
           description: >
             `write_error` when the engine write fails, including transport
-            failures and a missing target note in `update` mode. A `create`
-            capture whose path already holds a note gets `409 note_exists`
-            instead. This endpoint never returns 502. `internal_error` when
+            failures, a missing target note in `update` mode, and a missing
+            note or heading in `append` mode. A `create` capture whose path
+            already holds something gets `409 note_exists` instead, and a
+            rendered filename that is a Windows device name gets
+            `422 invalid_path`. This endpoint never returns 502. `internal_error` when
             the request body cannot be read.
           content:
             application/json:
@@ -2019,6 +2044,7 @@ components:
             - internal_error
             - idempotency_replay_in_flight
             - note_exists
+            - invalid_path
             - read_error
           description: >
             Machine-readable error slug. Sub-codes of `validation_failed`
