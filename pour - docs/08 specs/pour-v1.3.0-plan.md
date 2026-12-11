@@ -71,7 +71,7 @@ Made 2026-12-09.
 | B. Create collisions | #59, #67, #68 | `src/transport/`, `src/output/mod.rs`, `src/server/handlers/submit/write_step.rs`, `src/server/dto/`, `web/sw.js`, `web/app.js`, API contract, OpenAPI | M | merged in `v1-3-wave-2` |
 | C. Table editor cursor | #64 | `src/tui/form/key/mod.rs`, `src/app.rs` | S | merged in `v1-3-wave-2` |
 | D. Names and values | #61, #71, #72 | `src/autocreate.rs`, `src/output/template.rs`, `src/output/update.rs`, `src/tui/loop_.rs` | S | merged in `v1-3-wave-2` |
-| #78: PWA endless retries | #78 | `web/sw.js`, `src/server/handlers/submit/`, API contract, OpenAPI | S–M | open |
+| #78: PWA endless retries | #78 | `web/sw.js`, `src/server/handlers/submit/`, API contract, OpenAPI | S–M | merged `ca4ca0c` |
 | Archive step 8: shelf screen | #39 | new screen, `src/main.rs` | L | open |
 | Archive step 9: docs | #39 | `pour - docs/`, `README.md` | M | after step 8 |
 | Docs pass | none | `pour - docs/`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md` | M | after every cycle above |
