@@ -4,7 +4,7 @@ tags:
   - pwa
   - serve
 date created: Friday, October 2nd 2026, 10:40:00 pm
-date modified: Thursday, December 10th 2026, 12:00:00 pm
+date modified: Friday, December 11th 2026
 ---
 
 # Guide: Capturing From Your Phone
@@ -31,7 +31,15 @@ pour serve            # default port 8421
 pour serve --port 9000
 ```
 
-On startup pour prints a QR code and the raw URL, plus a line saying that address has no offline queue, with a link to this guide's HTTPS section. The URL carries your token as a query parameter for the first visit. The PWA strips it from the address bar, keeps it in the browser's local storage, and sends it as an `Authorization` header from then on.
+On startup pour prints a QR code, then a box with the raw URL and the transport mode. Three more lines in the box say that address has no offline queue and link to this guide:
+
+```
+  This http:// address has no offline queue. The queue needs HTTPS.
+  To set up HTTPS, see:
+    https://pour.madigan.app/03-guides/guide-phone-capture.html
+```
+
+The link opens the top of this page. The HTTPS part is [[#Offline Capture Over HTTPS]]. The raw URL, and the QR code, carry your token as a query parameter for the first visit. The PWA strips it from the address bar, keeps it in the browser's local storage, and sends it as an `Authorization` header from then on.
 
 The capture path:
 
@@ -65,11 +73,11 @@ The first `pour serve` generates a `mobile_token` and writes it to `~/.pour/secr
 
 ## Offline Capture Over HTTPS
 
-Browsers run the PWA's service worker, and with it the offline queue, only on a page served over HTTPS or from `localhost`. `pour serve` speaks plain HTTP, so its banner says the address it prints has no queue and links here. To get the queue, put an HTTPS reverse proxy in front of `pour serve` and open the PWA through the proxy. Nothing in pour changes. Tailscale and Caddy both work.
+Browsers run the PWA's service worker, and with it the offline queue, only on a page served over HTTPS or from `localhost`. `pour serve` speaks plain HTTP, so its banner says the address it prints has no queue and links to this guide. To get the queue, put an HTTPS reverse proxy in front of `pour serve` and open the PWA through the proxy. Nothing in pour changes. Tailscale and Caddy both work.
 
 ### Tailscale
 
-You need HTTPS certificates turned on for your tailnet, on the DNS page of the Tailscale admin console, which also needs MagicDNS on. The phone needs the Tailscale app, signed in to the same tailnet.
+You need HTTPS certificates turned on for your tailnet, on the DNS page of the Tailscale admin console, which also needs MagicDNS on. The phone needs the Tailscale app, signed in to the same tailnet. On Linux, `tailscaled` runs as root, so the `tailscale serve` commands below need `sudo` unless your user is the operator. Run `sudo tailscale set --operator=$USER` once and they work without it. Tailscale's [CLI reference](https://tailscale.com/kb/1080/cli) says the operator can manage Serve port targets. Only serving a file, folder or Unix socket still needs root, and `pour serve` forwards a port.
 
 ```bash
 pour serve                   # one terminal

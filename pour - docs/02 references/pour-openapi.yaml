@@ -188,6 +188,19 @@ paths:
         A listing that succeeds is the answer even when it holds no notes, so an
         empty source folder returns `tier: transport` with `options: []`. The
         cache answers only when the listing errors.
+
+        `options` follows the field's `order` (contract §6.3). Shelf order, the
+        default on a field whose `create_template` has an archive table, lists
+        the on-shelf notes oldest first by the template's `archive.order` date
+        keys, undated notes last. To sort, the server reads each listed note one
+        at a time, up to 500, so over the API a call costs 1 + min(N, 500)
+        requests to Obsidian; the `cache` and `empty` tiers send no reads and
+        keep the listing order. Recent order (`order = "recent"`) lists the
+        options the field last picked first, newest first, from the server
+        host's `~/.pour/cache/recent_options.json`, then the rest in listing
+        order, on the `transport` and `cache` tiers, with no read beyond the
+        listing. Every other field, and `order = "listing"`, keeps the listing
+        order. The response carries names only, with no dates.
       parameters:
         - name: module
           in: path
