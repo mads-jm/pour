@@ -11,12 +11,14 @@
 //! overlay (`tui::form::shelf`), and the operations run through
 //! [`crate::shelf`] ([`handle_action`]). A note that disagrees with its
 //! folder or its log is flagged ([`flags`]), and `f` runs the one fix its
-//! flags offer, through [`crate::shelf`] too.
+//! flags offer, through [`crate::shelf`] too. `/` opens a line that narrows
+//! both lists to the notes whose name holds the typed text ([`filter`]).
 //!
 //! The screen reads the vault and never the `state.json` cache. After an
 //! archive or restock it updates the cache entry as the dropdown does.
 
 mod action;
+pub mod filter;
 pub mod flags;
 pub mod history;
 mod key;
@@ -246,8 +248,12 @@ pub struct OpenShelf {
     pub today: NaiveDate,
     /// The two lists, or why a folder couldn't be listed.
     pub view: Result<Lists, String>,
-    /// The highlight: an index into the on-shelf list, then the archived one.
+    /// The highlight: an index into the on-shelf list, then the archived
+    /// one. A note the filter hides isn't highlighted
+    /// ([`OpenShelf::highlight`]).
     pub selected: usize,
+    /// The filter line's text, and whether it is open.
+    pub filter: filter::Filter,
     /// The date prompt or restock overlay, open over the screen.
     pub prompt: Option<ShelfPrompt>,
 }

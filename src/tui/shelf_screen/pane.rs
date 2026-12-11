@@ -71,7 +71,20 @@ pub(super) fn pane(
     archive: &ArchiveConfig,
     columns: &[NumberColumn],
 ) -> Pane {
-    let Some((note, location)) = lists.get(open.selected) else {
+    pane_at(lists, open, open.highlight(), archive, columns)
+}
+
+/// The pane for the note at `index`, highlighted or not. The layout sizes
+/// the pane from the note under `open.selected` even when the filter hides
+/// it, so typing to no match doesn't make the lists taller.
+pub(super) fn pane_at(
+    lists: &Lists,
+    open: &OpenShelf,
+    index: Option<usize>,
+    archive: &ArchiveConfig,
+    columns: &[NumberColumn],
+) -> Pane {
+    let Some((note, location)) = index.and_then(|i| lists.get(i)) else {
         return Pane::Empty;
     };
     let name = Span::styled(format!(" {}", note.name), bold());

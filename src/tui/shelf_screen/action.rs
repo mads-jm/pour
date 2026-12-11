@@ -201,6 +201,7 @@ async fn open(app: &mut App, index: usize, today: NaiveDate) {
             today,
             view,
             selected: 0,
+            filter: Default::default(),
             prompt: None,
         });
     }

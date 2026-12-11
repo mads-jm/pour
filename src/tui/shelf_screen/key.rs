@@ -32,15 +32,18 @@ pub enum ShelfKey {
 /// - **Picker.** `Up`/`Down` move, `Enter` opens the highlighted shelf, and
 ///   `q`/`Esc` leave.
 /// - **Shelf.** `Up`/`Down` move through the on-shelf list, then the
-///   archived one. `a` on an on-shelf note that was read opens the date
-///   prompt, holding the screen's today. `r` on any note asks the loop to
-///   find it and open the restock overlay. `f` runs the highlighted note's
-///   fix ([`flags::fix`]): closing a row opens the date prompt, and the other
-///   fixes go straight to the loop. `q`/`Esc` go back to the picker when
-///   there is one, or leave.
+///   archived one, over the rows the filter shows. `a` on an on-shelf note
+///   that was read opens the date prompt, holding the screen's today. `r` on
+///   any note asks the loop to find it and open the restock overlay. `f`
+///   runs the highlighted note's fix ([`flags::fix`]): closing a row opens
+///   the date prompt, and the other fixes go straight to the loop. `/` opens
+///   the filter line, which takes every key while open ([`super::filter`]).
+///   `Esc` with a filter kept clears it. Otherwise `q`/`Esc` go back to the
+///   picker when there is one, or leave.
 ///
 /// Leaving returns to the dashboard when the screen started there, and quits
-/// when it started from `pour shelf`. A key with `Ctrl` does nothing.
+/// when it started from `pour shelf`. A key with `Ctrl` does nothing outside
+/// the filter line.
 pub fn handle_key(app: &mut App, key: KeyEvent) -> ShelfKey {
     let Some(state) = app.shelf.as_mut() else {
         return ShelfKey::None;
@@ -67,7 +70,20 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> ShelfKey {
             }
         };
     }
+    if let Some(open) = state.open.as_mut()
+        && open.filter.typing
+    {
+        open.filter_key(key);
+        return ShelfKey::None;
+    }
     if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return ShelfKey::None;
+    }
+    if let Some(open) = state.open.as_mut()
+        && key.code == KeyCode::Esc
+        && !open.filter.text.is_empty()
+    {
+        open.clear_filter();
         return ShelfKey::None;
     }
     match (state.open.is_some(), key.code) {
@@ -96,15 +112,16 @@ fn shelf_key(state: &mut ShelfState, config: &Config, code: KeyCode) -> ShelfKey
     let Ok(lists) = &open.view else {
         return ShelfKey::None;
     };
-    let highlighted = lists.get(open.selected);
+    let highlighted = open.highlight().and_then(|i| lists.get(i));
     let archive = config
         .templates
         .as_ref()
         .and_then(|t| t.get(&open.shelf.template))
         .and_then(|t| t.archive.as_ref());
     match code {
-        KeyCode::Up => open.selected = open.selected.saturating_sub(1),
-        KeyCode::Down if open.selected + 1 < lists.len() => open.selected += 1,
+        KeyCode::Up => open.step(false),
+        KeyCode::Down => open.step(true),
+        KeyCode::Char('/') => open.start_filter(),
         KeyCode::Char('a' | 'A') => {
             if let Some((note, Location::Shelf)) = highlighted
                 && note.content().is_some()

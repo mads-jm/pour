@@ -1,13 +1,14 @@
 //! The shelf screen (`pour shelf`, dashboard `a`; option-archive spec §8.3):
 //! which shelves there are, what opening one reads, the lists, the history
 //! pane and the rollups, archive and restock from it over the filesystem and
-//! the stand-in Obsidian, and drawing at every size.
+//! the stand-in Obsidian, the filter line, and drawing at every size.
 //!
 //! Names, dates and values are invented. Every date counts to [`TODAY`].
 
 #[path = "../common/mod.rs"]
 mod common;
 mod entry;
+mod filter;
 mod fixes;
 mod flags;
 mod history;
