@@ -89,8 +89,10 @@ impl FsWriter {
     /// Create a new file at `relative_path` with the given content.
     ///
     /// The note is written to a temp file beside the target and renamed into
-    /// place, so the path holds the whole note or nothing (#59). The temp name
-    /// starts with `.` and ends in `.tmp`, so neither listing offers one a
+    /// place, so a process killed mid-create leaves the whole note at the path
+    /// or nothing (#59). Nothing is flushed before the rename, so a power cut
+    /// shortly after a create can still leave an empty note there. The temp
+    /// name starts with `.` and ends in `.tmp`, so neither listing offers one a
     /// killed process left behind. Parent directories are created as needed.
     ///
     /// Fails with [`NoteExists`] when anything is at the path, a dangling
