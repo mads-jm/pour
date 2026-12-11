@@ -38,7 +38,7 @@ async fn the_screen_at_80_by_24() {
     has("2026-10-11 2026-10-01 250 22 web 60");
     // The shelf's rollup and the keys.
     has("2026: 7 bags · 1730 g · 99 $ · 3 on shelf");
-    has("a archive r restock q back");
+    has("a archive r restock / filter q back");
 }
 
 #[tokio::test]
@@ -97,7 +97,7 @@ async fn an_unknown_removed_shows_as_unknown_with_no_days() {
     has("2026-02-01 14 web 2026-02-20 19");
     has("2026-05-01 300 n/a web 2026-06-01 31");
     // `a` doesn't act on an archived note, so it isn't offered.
-    has("r restock q back");
+    has("r restock / filter q back");
 }
 
 #[tokio::test]
@@ -169,9 +169,12 @@ async fn key_hints_shorten_only_below_30_by_10() {
     f.open_beans().await;
     f.select(AMBER);
     let last = |f: &Fixture, w, h| f.text(w, h).last().unwrap().clone();
+    // `/ filter` gives way before `q back` does (8c review, Minor 2).
     assert_eq!(last(&f, 30, 10), "a archive r restock q back");
-    assert_eq!(last(&f, 29, 10), "a r q");
-    assert_eq!(last(&f, 30, 9), "a r q");
+    assert_eq!(last(&f, 38, 10), "a archive r restock q back");
+    assert_eq!(last(&f, 39, 10), "a archive r restock / filter q back");
+    assert_eq!(last(&f, 29, 10), "a r / q");
+    assert_eq!(last(&f, 30, 9), "a r / q");
 }
 
 #[tokio::test]

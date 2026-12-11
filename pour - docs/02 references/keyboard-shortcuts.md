@@ -282,15 +282,16 @@ The on-shelf options, then the archived ones, with the highlighted option's log 
 
 | Key | Action |
 |-----|--------|
-| `Up` / `Down` | Move through the on-shelf list, then the archived one. The history pane follows |
+| `Up` / `Down` | Move through the on-shelf list, then the archived one. The history pane follows. Under a filter, only the rows it shows |
 | `a` | Archive the highlighted option: opens the archive date prompt. On-shelf options that were read only |
 | `r` | Restock the highlighted option: opens the restock overlay. On an archived option it comes back to the shelf; on an on-shelf one, its open bag is closed on the new `added` date and a new row is added. In a terminal smaller than 30 by 10 the status line says so and nothing opens |
 | `f` | Run the highlighted option's fix, when it is flagged and one exists. The footer names it: `f close the last row` (an archived option whose last row is open: opens the date prompt, titled `Close the last row of '…'`, then writes what an archive writes, without moving it), `f set status to …` (writes the status key to the folder's value), or `f move into archive/` (an on-shelf option marked archived with its last row closed: moves it, writing nothing else; if you moved it back to the shelf yourself, press `r` instead). If the note changed since the shelf opened, nothing is written and the status line says what changed. Elsewhere it does nothing |
-| `q` / `Esc` | Back to the picker, or with no picker, to the dashboard or out of Pour, wherever the screen started. The footer says `q quit` where it leaves Pour, and `q back` everywhere else |
+| `/` | Open the filter line, above the footer. Both lists narrow to the options whose name holds the typed text, ignoring case. Every printable key types into the line, `a`, `r`, `f`, `q` and `/` included, and `Backspace` removes the last character, up to 100 characters. `Up` / `Down` move through the rows that match. `Enter` keeps the filter and closes the line, and `Esc` clears it and closes the line. `/` with a filter kept opens the line holding it. With no match nothing is highlighted, and `a`, `r` and `f` do nothing. The header counts and the rollup line ignore the filter, and leaving the shelf drops it |
+| `q` / `Esc` | Back to the picker, or with no picker, to the dashboard or out of Pour, wherever the screen started. With a filter kept, the first `Esc` clears it and the shelf stays open, and a second `Esc` goes back. `q` goes back with or without a filter. The footer says `q quit` where it leaves Pour, and `q back` everywhere else |
 
 A flagged option has a `!` before its name, and the panel below lists its flags in words. An on-shelf option with no open row and nothing else to fix has `r` as its fix, and the panel says so. A flag with no fix says what to change by hand.
 
-The date prompt and the restock overlay are the same ones the dropdown opens, with the same keys. A `Ctrl` letter does nothing on the shelf.
+The date prompt and the restock overlay are the same ones the dropdown opens, with the same keys. A `Ctrl` letter does nothing on the shelf, except in the filter line, where `Ctrl` with `Alt` types its character, as AltGr does on Windows. `Ctrl+C` still quits.
 
 ---
 

@@ -5,8 +5,10 @@
 //! keep the highlight in view and mark hidden rows with
 //! [`render_overflow_hints`]. A flagged note has the flag mark before its
 //! name. A row too narrow for its name and its columns drops columns from the
-//! right before the name is cut. The key hints
-//! shorten only below [`MIN_WIDTH`] by [`MIN_HEIGHT`].
+//! right before the name is cut. The filter line, while open or holding
+//! text, takes the row above the key hints, clear of the status line that
+//! covers the last row. The key hints shorten only below [`MIN_WIDTH`] by
+//! [`MIN_HEIGHT`].
 
 use ratatui::{
     Frame,
@@ -16,6 +18,7 @@ use ratatui::{
     widgets::{Paragraph, Wrap},
 };
 
+use super::filter::{self, NO_MATCH};
 use super::flags::{self, MARK};
 use super::history;
 use super::load::{Lists, Note};
@@ -196,28 +199,42 @@ fn render_shelf(
     leave: &'static str,
 ) {
     let columns = history::number_columns(template, archive);
-    let pane = match &open.view {
-        Ok(lists) => pane::pane(lists, open, archive, &columns),
-        Err(_) => pane::Pane::Empty,
+    let (pane, layout_len) = match &open.view {
+        Ok(lists) => {
+            let pane = pane::pane(lists, open, archive, &columns);
+            let len = match open.highlight() {
+                Some(_) => pane.len(),
+                None => pane::pane_at(lists, open, Some(open.selected), archive, &columns).len(),
+            };
+            (pane, len)
+        }
+        Err(_) => (pane::Pane::Empty, 0),
     };
     // The keys take the last row and the title the first. Between them, a
     // rule, the lists, then a rule, the pane, a rule and the shelf's rollup.
-    // The pane gets at most half of the rows the fixed ones leave. Below
-    // five rows between, the lists take them all.
+    // The pane gets at most half of the rows the fixed ones leave. Below five
+    // rows between, the lists take them all. The filter line, while shown,
+    // sits above the keys and takes the pane's last row, or the lists' when
+    // the pane has none. The pane is sized from the note under the highlight
+    // even when the filter hides it. Together these keep the lists' height,
+    // and so the columns they drop, the same with and without a filter.
     let ([title], middle, keys) = split(area, [1], 1);
-    let pane_height = u16::try_from(pane.len())
+    let shown = u16::from(open.filter.shown());
+    let pane_height = u16::try_from(layout_len)
         .unwrap_or(u16::MAX)
         .min(middle.height.saturating_sub(5) / 2);
-    let (rule_1, list, [rule_2, pane_area, rule_3, totals]) = if middle.height < 5 {
+    let (rule_1, list, [rule_2, pane_area, rule_3, totals], filter_row) = if middle.height < 5 {
+        let ([], list, filter_row) = split(middle, [], shown);
         let none = Rect {
             height: 0,
             ..middle
         };
-        (none, middle, [none; 4])
+        (none, list, [none; 4], filter_row)
     } else {
-        let ([rule_1], list, bottom) = split(middle, [1], pane_height + 3);
-        let (parts, _, _) = split(bottom, [1, pane_height, 1, 1], 0);
-        (rule_1, list, parts)
+        let steal = shown.min(pane_height);
+        let ([rule_1], list, bottom) = split(middle, [1], pane_height + 3 + shown - steal);
+        let (parts, _, filter_row) = split(bottom, [1, pane_height - steal, 1, 1], shown);
+        (rule_1, list, parts, filter_row)
     };
 
     render_title(frame, title, open);
@@ -235,6 +252,9 @@ fn render_shelf(
         }
         Ok(lists) => {
             render_lists(frame, list, lists, open, archive);
+            if open.filter.shown() {
+                filter::render(frame, filter_row, &open.filter);
+            }
             pane::render(frame, pane_area, pane);
             let rollup = history::shelf_rollup(lists, &columns, open.today);
             frame.render_widget(Paragraph::new(pane::shelf_line(&rollup, archive)), totals);
@@ -265,15 +285,20 @@ fn render_title(frame: &mut Frame, area: Rect, open: &OpenShelf) {
 
 /// The keys that act on the highlighted row: `a` on an on-shelf note that
 /// was read, `r` on any note, `f` and the fix's name on a note with a fix,
-/// and `q` always, with what it does from here.
+/// then `/` on a listed shelf, and `q` always, with what it does from here.
+/// While the filter line is open, its own keys instead.
 fn key_line(
     area: Rect,
     open: &OpenShelf,
     archive: &ArchiveConfig,
     leave: &'static str,
 ) -> Line<'static> {
+    if open.filter.typing {
+        let pairs = [("↑↓", "move"), ("Enter", "keep"), ("Esc", "clear")];
+        return hints(area, &pairs.map(|(k, what)| (k, what.to_string())));
+    }
     let lists = open.view.as_ref().ok();
-    let highlighted = lists.and_then(|l| l.get(open.selected));
+    let highlighted = open.highlight().and_then(|i| lists?.get(i));
     let mut pairs = Vec::new();
     if let Some((note, Location::Shelf)) = highlighted
         && note.content().is_some()
@@ -289,7 +314,17 @@ fn key_line(
             pairs.push((FIX_KEY, flags::fix_name(&fix, archive)));
         }
     }
-    pairs.push(("q", leave.to_string()));
+    let quit = ("q", leave.to_string());
+    if lists.is_some() {
+        // `/ filter` shows only where `q` still fits after it: the key that
+        // leaves matters more than the hint for one that narrows.
+        let mut with = pairs.clone();
+        with.extend([("/", "filter".to_string()), quit.clone()]);
+        if hints(area, &with).width() <= usize::from(area.width) {
+            pairs.push(("/", "filter".to_string()));
+        }
+    }
+    pairs.push(quit);
     hints(area, &pairs)
 }
 
@@ -436,6 +471,9 @@ fn render_lists(
         ])
     };
 
+    // Only the rows the filter matches are drawn. Everything above is worked
+    // out from every note, so typing never moves a column.
+    let highlight = open.highlight();
     let mut lines = Vec::new();
     let mut at = 0;
     let mut index = 0;
@@ -454,11 +492,16 @@ fn render_lists(
         ),
     ] {
         lines.push(heading(title, heads));
-        if rows.is_empty() {
+        if !rows.iter().any(|(name, _, _)| open.filter.matches(name)) {
+            let empty = if rows.is_empty() { empty } else { NO_MATCH };
             lines.push(Line::from(Span::styled(format!("   {empty}"), dim())));
         }
         for (name, cells, flagged) in rows.iter() {
-            let selected = index == open.selected;
+            let selected = Some(index) == highlight;
+            index += 1;
+            if !open.filter.matches(name) {
+                continue;
+            }
             if selected {
                 at = lines.len();
             }
@@ -483,7 +526,6 @@ fn render_lists(
                 Span::styled(pad(name, name_width), style),
                 Span::styled(columns(cells), dim()),
             ]));
-            index += 1;
         }
     }
     let offset = scroll(at, lines.len(), usize::from(area.height));

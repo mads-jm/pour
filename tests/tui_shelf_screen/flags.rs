@@ -253,7 +253,7 @@ async fn the_mark_and_the_words_for_every_flag_at_80_by_24() {
                 "! in Beans/archive/, but the last row has no finished",
                 "press f to close the last row",
             ],
-            "r restock f close the last row q back",
+            "r restock f close the last row / filter q back",
         ),
         (
             GALE,
@@ -266,7 +266,7 @@ async fn the_mark_and_the_words_for_every_flag_at_80_by_24() {
                 // A hand restore looks the same on disk as a failed move.
                 "moved it back yourself? press r to keep it on the shelf",
             ],
-            "a archive r restock f move into archive/ q back",
+            "a archive r restock f move into archive/ / filter q back",
         ),
         (
             HERON,
@@ -276,7 +276,7 @@ async fn the_mark_and_the_words_for_every_flag_at_80_by_24() {
                 "! status is \"archived\", not \"shelf\" as in Beans/",
                 "press f to set status to shelf",
             ],
-            "a archive r restock f set status to shelf q back",
+            "a archive r restock f set status to shelf / filter q back",
         ),
         (
             IRIS,
@@ -286,7 +286,7 @@ async fn the_mark_and_the_words_for_every_flag_at_80_by_24() {
                 "! in Beans/, but no row of the log is open",
                 "press r to add a row",
             ],
-            "a archive r restock q back",
+            "a archive r restock / filter q back",
         ),
         (
             LARK,
@@ -297,14 +297,14 @@ async fn the_mark_and_the_words_for_every_flag_at_80_by_24() {
                 "! the log can't be read: fix the table under \"## Bags\" by hand",
                 "once that's done by hand, f fixes the rest",
             ],
-            "a archive r restock q back",
+            "a archive r restock / filter q back",
         ),
         (
             MOSS,
             Shelf,
             "▸ ! Moss Gate 1 2026-10-05 66d~",
             &["! in both Beans/ and Beans/archive/: keep one of the two notes by hand"],
-            "a archive r restock q back",
+            "a archive r restock / filter q back",
         ),
         (
             MOSS,
@@ -314,7 +314,7 @@ async fn the_mark_and_the_words_for_every_flag_at_80_by_24() {
                 "! in both Beans/ and Beans/archive/: keep one of the two notes by hand",
                 "once that's done by hand, f fixes the rest",
             ],
-            "r restock q back",
+            "r restock / filter q back",
         ),
         (
             NETTLE,
@@ -328,7 +328,7 @@ async fn the_mark_and_the_words_for_every_flag_at_80_by_24() {
                 "! 2026-03-10 250 10 web 2026-03-01 -9",
                 "Nettle Rise · 2 bags · 500 g · 20 $ · avg 20 days",
             ],
-            "r restock q back",
+            "r restock / filter q back",
         ),
         (
             OAK,
@@ -338,7 +338,7 @@ async fn the_mark_and_the_words_for_every_flag_at_80_by_24() {
                 "! status is \"shelf\", not \"archived\" as in Beans/archive/",
                 "press f to set status to archived",
             ],
-            "r restock f set status to archived q back",
+            "r restock f set status to archived / filter q back",
         ),
     ];
     for (name, location, row, words, footer) in cases {
@@ -418,8 +418,8 @@ async fn key_hints_with_a_fix_shorten_only_below_30_by_10() {
     select_in(&mut f, HERON, Location::Shelf);
     let last = |f: &Fixture, w, h| f.text(w, h).last().unwrap().clone();
     assert!(last(&f, 30, 10).starts_with("a archive r restock f set"));
-    assert_eq!(last(&f, 29, 10), "a r f q");
-    assert_eq!(last(&f, 30, 9), "a r f q");
+    assert_eq!(last(&f, 29, 10), "a r f / q");
+    assert_eq!(last(&f, 30, 9), "a r f / q");
 }
 
 #[tokio::test]
@@ -464,12 +464,21 @@ async fn q_quit_where_q_quits_and_q_back_everywhere_else() {
     let mut f = Fixture::fs(&crate::beans());
     // `pour shelf tea`: one shelf, no picker, so `q` leaves Pour.
     f.start(&["tea"], Origin::Cli).await;
-    assert_eq!(f.text(80, 24).last().unwrap(), "a archive r restock q quit");
+    assert_eq!(
+        f.text(80, 24).last().unwrap(),
+        "a archive r restock / filter q quit"
+    );
     // From the dashboard, `q` goes back there.
     f.start(&["tea"], Origin::Dashboard).await;
-    assert_eq!(f.text(80, 24).last().unwrap(), "a archive r restock q back");
+    assert_eq!(
+        f.text(80, 24).last().unwrap(),
+        "a archive r restock / filter q back"
+    );
     // From the picker, `q` goes back to it.
     f.start(&[], Origin::Cli).await;
     f.run(ScreenAction::Open(2)).await;
-    assert_eq!(f.text(80, 24).last().unwrap(), "a archive r restock q back");
+    assert_eq!(
+        f.text(80, 24).last().unwrap(),
+        "a archive r restock / filter q back"
+    );
 }
