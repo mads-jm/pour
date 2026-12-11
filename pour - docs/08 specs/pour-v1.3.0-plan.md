@@ -73,7 +73,8 @@ Made 2026-12-09.
 | D. Names and values | #61, #71, #72 | `src/autocreate.rs`, `src/output/template.rs`, `src/output/update.rs`, `src/tui/loop_.rs` | S | merged in `v1-3-wave-2` |
 | #78: PWA endless retries | #78 | `web/sw.js`, `src/server/handlers/submit/`, API contract, OpenAPI | S–M | merged `ca4ca0c` |
 | Archive step 8a: shelf screen | #39 | `src/tui/shelf_screen/`, `src/main.rs`, `src/tui/dashboard.rs` | L | merged `959befe` |
-| Archive step 8b: shelf screen flags, fixes, `/ filter` | #39 | `src/tui/shelf_screen/` | M | open |
+| Archive step 8b: shelf screen flags and fixes | #39 | `src/shelf/fix.rs`, `src/tui/shelf_screen/` | M | merged `06ec3d6` |
+| Archive step 8c: shelf screen `/ filter` | #39 | `src/tui/shelf_screen/` | S | open, not yet scoped |
 | Archive step 9: docs | #39 | `pour - docs/`, `README.md` | M | after step 8b |
 | #83: create mode quotes `number` fields | #83 | `src/output/frontmatter.rs`, every create path's tests | S–M | open, not yet scoped |
 | Docs pass | none | `pour - docs/`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md` | M | after every cycle above |
@@ -86,6 +87,7 @@ Cycle notes:
 - **A.** Must merge before step 8. `--help` lists `shelf` once it exists, and step 8 adds that line.
 - **B.** One typed "a note already exists" error from both transports, used by #59's no-clobber rename and by #67's final status. #68's #66 test then asserts the new code. Bump the shell cache (`CACHE_VERSION` `v6` to `v7`).
 - **8a.** Left for 8b's scoping: `q back` on a lone shelf started from `pour shelf` quits; `bag_count`/`OptionRollup::bags` name the domain; a dead API costs a timeout per folder, not one; closed rows with `removed` before `added` show negative days, for the flags to catch; a lone `\` `source` normalizes to the vault root and gets no shelf and no message, which validation could refuse instead.
+- **8b.** Its four open questions were answered by the main session overnight on 2026-12-11, on the user's behalf, and are for the user to confirm (`.claude/cycles/archive/shelf-flags/brief.md`, Resolved). Q1: an on-shelf note marked `archived` with its last row closed gets `f move into archive/`, which reads the status key to pick a direction, against D2's "the folder decides"; a hand restore looks the same, so the pane also offers `r`. Q3: validation still accepts a `source` starting with `\`; refusing it is a one-way door left to the user. Q4: `/ filter` split out as 8c.
 - **#83.** Filed from 8a's review as a restock bug, but `generate_frontmatter` quotes any numeric value in every create path, so it's older and wider than the archive. Decide whether it ships in 1.3.0 or 1.3.x, and what the CHANGELOG says about vaults that already hold quoted values.
 - **D.** The #61 escaper has to pass through every chrono specifier the current paths use (decision 4). #71 can change names: test it against names that exist today.
 
