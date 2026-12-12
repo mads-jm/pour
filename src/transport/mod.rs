@@ -1,12 +1,17 @@
 pub mod api;
 pub(crate) mod atomic; // implementation detail; re-exported via pour::util::atomic_replace
 pub mod fs;
+pub mod move_note;
+pub mod rewrite_note;
 
 use crate::config::Config;
+use crate::output::note_edit::NoteEdits;
 use anyhow::Result;
 
 use api::ApiClient;
 use fs::FsWriter;
+pub use move_note::MoveError;
+pub use rewrite_note::RewriteError;
 
 /// Typed error for `Transport::read_file`.
 ///
@@ -35,6 +40,31 @@ impl std::fmt::Display for TransportReadError {
 }
 
 impl std::error::Error for TransportReadError {}
+
+/// A create found something already at its vault path, and wrote nothing.
+///
+/// Every create refusal gives this, on either backend: the read before the
+/// write in [`crate::autocreate::create_new_note`], and both checks in
+/// [`FsWriter::create_file`]. On the filesystem that something can be a
+/// folder, or a file that isn't UTF-8 (#78). Callers find it with
+/// `downcast_ref` on the `anyhow::Error`, not by its text. It holds the
+/// vault-relative path, never a path on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoteExists {
+    /// Where the create would have written, relative to the vault root.
+    pub vault_path: String,
+    /// The path holds a folder, so the message doesn't call it a note.
+    pub folder: bool,
+}
+
+impl std::fmt::Display for NoteExists {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let what = if self.folder { "folder" } else { "note" };
+        write!(f, "a {what} already exists at {}", self.vault_path)
+    }
+}
+
+impl std::error::Error for NoteExists {}
 
 /// Typed error for [`Transport::patch_frontmatter`].
 ///
@@ -114,7 +144,9 @@ impl std::fmt::Display for TransportMode {
 /// Unified transport layer that delegates to either the API client or
 /// the filesystem writer.
 pub enum Transport {
-    Api(ApiClient),
+    /// The API client, plus the vault's own folder on disk. The Local REST API
+    /// can't move a note, so [`Transport::move_note`] renames it there.
+    Api(ApiClient, FsWriter),
     Fs(FsWriter),
 }
 
@@ -125,15 +157,16 @@ impl Transport {
     /// The API path is tried when both `api_port` and `api_key` are
     /// present in the config AND `check_connection()` succeeds.
     pub async fn connect(config: &Config) -> Self {
+        let vault = FsWriter::new(std::path::PathBuf::from(config.vault.effective_base_path()));
+
         if let (Some(port), Some(api_key)) = (config.vault.api_port, config.vault.api_key.as_ref())
             && let Ok(client) = ApiClient::new(port, api_key.clone())
             && client.check_connection().await
         {
-            return Transport::Api(client);
+            return Transport::Api(client, vault);
         }
 
-        let base_path = std::path::PathBuf::from(config.vault.effective_base_path());
-        Transport::Fs(FsWriter::new(base_path))
+        Transport::Fs(vault)
     }
 
     /// A transport scoped to a module that overrides the vault root, or `None`
@@ -158,15 +191,19 @@ impl Transport {
     /// Return which transport mode is currently active.
     pub fn mode(&self) -> TransportMode {
         match self {
-            Transport::Api(_) => TransportMode::Api,
+            Transport::Api(..) => TransportMode::Api,
             Transport::Fs(_) => TransportMode::FileSystem,
         }
     }
 
-    /// Create (or overwrite) a file at the given vault-relative path.
+    /// Create a file at the given vault-relative path.
+    ///
+    /// Over the API this is a plain PUT, which replaces a note already at the
+    /// path. The filesystem backend refuses with [`NoteExists`]. Call
+    /// [`crate::autocreate::create_new_note`] to refuse on both.
     pub async fn create_file(&self, vault_path: &str, content: &str) -> Result<()> {
         match self {
-            Transport::Api(client) => client.create_file(vault_path, content).await,
+            Transport::Api(client, _) => client.create_file(vault_path, content).await,
             Transport::Fs(writer) => writer.create_file(vault_path, content),
         }
     }
@@ -186,7 +223,7 @@ impl Transport {
         shallow: bool,
     ) -> Result<()> {
         match self {
-            Transport::Api(client) => {
+            Transport::Api(client, _) => {
                 client
                     .append_under_heading(vault_path, heading, content, shallow)
                     .await
@@ -204,7 +241,7 @@ impl Transport {
     /// `.md` file stems only. Callers should handle both shapes.
     pub async fn list_directory(&self, vault_dir_path: &str) -> Result<Vec<String>> {
         match self {
-            Transport::Api(client) => client.list_directory(vault_dir_path).await,
+            Transport::Api(client, _) => client.list_directory(vault_dir_path).await,
             Transport::Fs(writer) => writer.list_directory(vault_dir_path),
         }
     }
@@ -215,8 +252,23 @@ impl Transport {
     /// For files, only `.md` files are included and names are returned without extension.
     pub async fn list_directory_entries(&self, vault_dir_path: &str) -> Result<Vec<VaultEntry>> {
         match self {
-            Transport::Api(client) => client.list_directory_entries(vault_dir_path).await,
+            Transport::Api(client, _) => client.list_directory_entries(vault_dir_path).await,
             Transport::Fs(writer) => writer.list_directory_all(vault_dir_path),
+        }
+    }
+
+    /// [`Transport::list_directory_entries`], with a folder that isn't there
+    /// as `None`: a missing folder on disk, or a 404 from the API. The Local
+    /// REST API also answers 404 for a folder with no files under it at any
+    /// depth, so that reads as `None` too. Every other failure is an error.
+    pub async fn list_directory_entries_if_present(
+        &self,
+        vault_dir_path: &str,
+    ) -> Result<Option<Vec<VaultEntry>>> {
+        match self.list_directory_entries(vault_dir_path).await {
+            Ok(entries) => Ok(Some(entries)),
+            Err(e) if matches!(e.downcast_ref(), Some(TransportReadError::NotFound)) => Ok(None),
+            Err(e) => Err(e),
         }
     }
 
@@ -233,7 +285,7 @@ impl Transport {
         vault_path: &str,
     ) -> std::result::Result<String, TransportReadError> {
         match self {
-            Transport::Api(client) => client.read_file(vault_path).await,
+            Transport::Api(client, _) => client.read_file(vault_path).await,
             Transport::Fs(writer) => writer.read_file(vault_path),
         }
     }
@@ -261,8 +313,71 @@ impl Transport {
         value: &crate::output::frontmatter::FrontmatterValue,
     ) -> std::result::Result<(), TransportPatchError> {
         match self {
-            Transport::Api(client) => client.patch_frontmatter(vault_path, key, value).await,
+            Transport::Api(client, _) => client.patch_frontmatter(vault_path, key, value).await,
             Transport::Fs(writer) => writer.patch_frontmatter(vault_path, key, value),
+        }
+    }
+
+    /// Set several frontmatter keys and edit one table, in a single write.
+    ///
+    /// Either every edit lands or the note is left alone, with one exception:
+    /// [`RewriteError::MaybeWritten`], when Obsidian never confirmed the PUT.
+    /// The filesystem backend guards the write with the note's mtime, as
+    /// [`Transport::patch_frontmatter`] does. The API has no conditional write,
+    /// so a save in Obsidian between the GET and the PUT is lost.
+    pub async fn rewrite_note(
+        &self,
+        vault_path: &str,
+        edits: &NoteEdits,
+    ) -> std::result::Result<(), RewriteError> {
+        match self {
+            Transport::Api(client, vault) => {
+                // A `..` in the URL would reach a different API endpoint.
+                vault
+                    .resolve_path_validated(vault_path)
+                    .map_err(|e| RewriteError::Other(e.to_string()))?;
+                client.rewrite_note(vault_path, edits).await
+            }
+            Transport::Fs(writer) => writer.rewrite_note(vault_path, edits),
+        }
+    }
+
+    /// Move a note by renaming it on disk, whichever backend is active.
+    ///
+    /// Never overwrites and never copies. Over the API it first runs
+    /// [`Transport::check_same_vault`] and sends nothing but that check's GET.
+    pub async fn move_note(&self, from: &str, to: &str) -> std::result::Result<(), MoveError> {
+        self.check_same_vault(from).await?;
+        match self {
+            Transport::Api(_, vault) | Transport::Fs(vault) => vault.move_note(from, to),
+        }
+    }
+
+    /// Every check [`Transport::move_note`] makes before it renames, without
+    /// renaming: the same-vault check, a regular file at `from`, and nothing at
+    /// `to`. A caller that edits a note and then moves it asks this first, so a
+    /// move that would fail stops it before the edit.
+    ///
+    /// A file can still appear at `to` between this check and the move.
+    pub async fn check_move(&self, from: &str, to: &str) -> std::result::Result<(), MoveError> {
+        self.check_same_vault(from).await?;
+        match self {
+            Transport::Api(_, vault) | Transport::Fs(vault) => vault.check_move(from, to).map(drop),
+        }
+    }
+
+    /// Check that the note Pour would move on disk is the one Obsidian has.
+    ///
+    /// Over the API, the bytes of `vault_path` under the configured `base_path`
+    /// must equal what Obsidian returns for it. Changes nothing, so a caller
+    /// that rewrites a note before moving it can ask first. The filesystem
+    /// backend has only one vault to be right about and always passes.
+    pub async fn check_same_vault(&self, vault_path: &str) -> std::result::Result<(), MoveError> {
+        match self {
+            Transport::Api(client, vault) => {
+                move_note::check_same_vault(client, vault, vault_path).await
+            }
+            Transport::Fs(_) => Ok(()),
         }
     }
 
@@ -273,7 +388,7 @@ impl Transport {
     /// Obsidian REST API.
     pub async fn execute_command(&self, command_id: &str) -> Result<()> {
         match self {
-            Transport::Api(client) => client.execute_command(command_id).await,
+            Transport::Api(client, _) => client.execute_command(command_id).await,
             Transport::Fs(_) => Ok(()),
         }
     }

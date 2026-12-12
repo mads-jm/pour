@@ -5,13 +5,13 @@ aliases:
   - config hell
   - schema diet
 date created: Wednesday, December 9th 2026
-status: draft — not started, decisions proposed and not yet settled
-date modified: Wednesday, December 9th 2026
+status: draft — not started, targeting v1.4, decisions proposed and not yet settled
+date modified: Friday, December 11th 2026
 ---
 
 # Pour Config Authoring
 
-> Draft, targeting v1.3 alongside [[pour-option-archive]]. The decisions in §4 are proposals. Settle them in an interview before step 1 starts.
+> Draft, targeting v1.4 on `1-4-staging`. [[pour-option-archive]] goes ahead alone in v1.3.0 ([[pour-v1.3.0-plan]] decisions 1 and 2). The decisions in §4 are proposals. Settle them in an interview before step 1 starts.
 
 ## 1. Problem
 
@@ -42,7 +42,7 @@ The same sprawl makes the code expensive to extend. Adding one module-level bool
 - **What it covers.** The new-module screen asks for a key, display name, mode and path (`src/tui/configure/init.rs:287`), and the mode is a bare `append`/`create`/`update` toggle. Module settings cover 9 of the 19 module keys. These are missing: `append_template`, `preset_axes`, `base_path`, `platform`, `frontmatter`, `frontmatter_date_format`, `post_write_shell`, `post_write_shell_on_serve` and `priors`. Field settings cover 17 of 22 keys, with `list`, `unit`, `goal` and `format` missing. `[templates]` has no editor.
 - **`pour init`.** Prompts for the vault on stdin (`src/init.rs:166`), then writes the whole 408-line `resources/default_config.toml`, which has four modules (`me`, `todo`, `note`, `coffee`) and two templates.
 - **Error messages.** Parse errors are good: serde points at the line and lists valid enum values. Validation messages name the module and field in prose (`Field 'x' in module 'y' has ...`), with no line number and no key path.
-- **Versioning.** `CURRENT_CONFIG_VERSION` is `0.4.0`. While the major is 0, a config with a higher minor fails at load with "update Pour". Older versions always load.
+- **Versioning.** `CURRENT_CONFIG_VERSION` is `0.5.0`, which the option archive took in v1.3.0. While the major is 0, a config with a higher minor fails at load with "update Pour". Older versions always load.
 - **Mode choice.** [[Pour-Types]] already writes down the questions that pick a mode ("Will anything ever link to it?" and the two after it). The configure screen doesn't ask them.
 
 ## 3. Goals and non-goals
@@ -58,10 +58,10 @@ The same sprawl makes the code expensive to extend. Adding one module-level bool
 **Non-goals**
 
 - Replacing TOML. The file stays the source of truth, and the TUI is one way to write it.
-- TUI editing for every key. `priors`, `post_write_shell`, `platform`, `[modules.<n>.frontmatter]` and `[templates.<n>.archive]` stay TOML-only in v1.3. The TUI shows them read-only, so nothing set in the file is invisible (§6.4).
+- TUI editing for every key. `priors`, `post_write_shell`, `platform`, `[modules.<n>.frontmatter]` and `[templates.<n>.archive]` stay TOML-only in v1.4. The TUI shows them read-only, so nothing set in the file is invisible (§6.4).
 - Config authoring in the PWA.
 - An LLM in the loop.
-- Changing what any existing config writes. A 0.4.0 config produces the same bytes on a v1.3 binary (§5.2).
+- Changing what any existing config writes. A config declaring `0.5.0` or lower produces the same bytes on a v1.4 binary (§5.2).
 
 ## 4. Decisions (proposed)
 
@@ -74,7 +74,7 @@ The same sprawl makes the code expensive to extend. Adding one module-level bool
 | D5 | Editing from the TUI | One generic edit: set or remove the value at a key path with `toml_edit`, then reload and validate. The `*Updates` structs and `config_updates.rs` go away. |
 | D6 | New-module flow | Intent first. The flow asks the [[Pour-Types]] questions and picks the mode from the answers. The `mode` toggle stays in module settings for editing an existing module. |
 | D7 | Preview | The configure screen renders the note or line a module would write from sample values, using the real output code. The same renderer backs `pour config preview <module>`. |
-| D8 | Version | v1.3 ships one bump to `0.5.0`, covering the token change and the archive table together. |
+| D8 | Version | *Settled 2026-12-09 ([[pour-v1.3.0-plan]] decision 2).* The archive takes `0.5.0` alone in v1.3.0. The token change takes `0.6.0` in v1.4. |
 
 ## 5. Schema changes
 
@@ -117,9 +117,9 @@ Error and warning messages use the key path and the field name: `modules.coffee.
 
 `{{date:FMT}}` and `{{time:FMT}}` work wherever `{{date}}` and `{{time}}` do.
 
-A config that declares a version below `0.5.0` keeps the old meaning: `{{date}}` in `append_template` renders `%Y-%m-%d`. That is one version check in `render_append_template`, and it keeps the promise that older configs load and write what they wrote before. `pour config migrate` rewrites `{{date}}` to `{{date:%Y-%m-%d}}` in each `append_template` and sets `config_version = "0.5.0"`, so output stays byte-identical after the bump.
+A config that declares a version below `0.6.0` keeps the old meaning: `{{date}}` in `append_template` renders `%Y-%m-%d`. That is one version check in `render_append_template`, and it keeps the promise that older configs load and write what they wrote before. `pour config migrate` rewrites `{{date}}` to `{{date:%Y-%m-%d}}` in each `append_template` and sets `config_version = "0.6.0"`, so output stays byte-identical after the bump.
 
-The load-time token check is new for `path` and `append_template`. A 0.4.0 config with a stray token will start failing to load on v1.3. That is the point of the check, but the failure message has to name the token and the key so the fix takes one edit.
+The load-time token check is new for `path` and `append_template`. A 0.5.0 config with a stray token will start failing to load on v1.4. That is the point of the check, but the failure message has to name the token and the key so the fix takes one edit.
 
 ### 5.3 One field type
 
@@ -182,14 +182,14 @@ Keys whose table row says `ReadOnly` show in the settings list with their value 
 - `pour config preview <module>` (§6.3).
 - `pour config migrate` (§5.2). It edits in place through `toml_edit` and prints a diff first.
 
-## 7. Bundling with the option archive
+## 7. The option archive
 
-The archive work is at step 4 of 9 ([[pour-option-archive]] §12). Its config is in (`[templates.<n>.archive]`, `format = "date"`). Step 7 still adds `archive.order` and a field-level `order` key.
+[[pour-v1.3.0-plan]] decisions 1 and 2, made 2026-12-09, split the two pieces of work.
 
-- Step 1 below should land before archive step 7, so the `order` keys are born as rows in the key table and don't get hand-written checks.
-- The archive table's keys go into the key table as `ReadOnly` rows in v1.3.
-- One `config_version` bump to `0.5.0` covers both features (D8). Today a 0.4.0 binary ignores an archive table without a word. After the bump it refuses the config and says to update.
-- Archive steps 5 and 6 (operations, dropdown keys) don't touch config and can run in parallel with steps 1 to 4 here.
+- Config authoring is v1.4 work, on its own `1-4-staging`. Its steps 1, 3 and 4 rewrite the `config.rs` code that archive step 7 added keys to, and two streams in that file at once would have meant rework on both.
+- The archive goes out in v1.3.0 with all of its config: `[templates.<n>.archive]`, `archive.order` and the field-level `order` key, on top of `format = "date"` from v1.2.0.
+- Step 7's `order` keys landed on `1-3-staging` with hand-written checks. `field_order_error` in `src/config_archive.rs` checks the field `order` key, and `ArchiveConfig::validate` beside it checks `archive.order`. Step 1 here turns them into key-table rows, and the archive table's other keys go in as `ReadOnly` rows.
+- The archive takes `config_version` `0.5.0` alone. v1.1.0 and v1.2.0 refuse a config that declares `0.5.0`. v1.0.0 and earlier check only the major version, so they load it and ignore the archive table. v1.1.0 was never published, so v1.2.0 is the only installer build that refuses it. A config that still declares `0.4.0` loads on every older binary, which ignores its archive table. The token change takes `0.6.0` (§5.2, D8).
 
 ## 8. Build order
 
@@ -198,14 +198,14 @@ Each step ships on its own and leaves the tree green.
 1. **Key table and the `config/` split.** Add `config::keys`. Move the applicability rules into it. Split `config.rs` into files under 800 lines. Behavior doesn't change, and the existing `tests/config.rs` cases pass unchanged, which proves it.
 2. **`pour config check` and better messages.** Key paths in every validation message, unknown-key warnings with suggestions, and the CLI command. Warnings also go to the dashboard's startup overlay, which already shows the archive source warnings.
 3. **One field type** (§5.3).
-4. **Tokens and 0.5.0** (§5.2), with `pour config migrate`. Closes #41.
+4. **Tokens and 0.6.0** (§5.2), with `pour config migrate`. Closes #41.
 5. **Generic edits.** Configure rows come from the key table. Delete `ModuleUpdates`, `FieldUpdates`, `VaultUpdates`, `SubFieldUpdates` and `config_updates.rs`. Read-only rows (§6.4). Fix [#25](https://github.com/mads-jm/pour/issues/25) while the render code is open.
 6. **Preview** (§6.3) and `pour config preview`.
 7. **Intent-first new module and field recipes** (§6.1, §6.2).
 8. **`pour init` module picker** (§6.5).
 9. **Docs.** [[field-types]] (token table, key paths, the one field type), [[System-Architecture-Overview]] (`config/` module), [[pour-design-spec]], [[Guide-Config-to-Vault]], README, and backlog cleanup.
 
-Steps 1 to 5 are the cleanup. Steps 6 to 8 are the user-facing flow, and they get much cheaper once 1 to 5 are done. If v1.3 runs long, 6 to 8 can slip to v1.4 without stranding anything.
+Steps 1 to 5 are the cleanup. Steps 6 to 8 are the user-facing flow, and they get much cheaper once 1 to 5 are done. If v1.4 runs long, 6 to 8 can slip to the release after it without stranding anything.
 
 ## 9. Success checks
 
@@ -213,7 +213,7 @@ Steps 1 to 5 are the cleanup. Steps 6 to 8 are the user-facing flow, and they ge
 - `tagret = "body"` produces a warning naming `modules.coffee.fields[0] (bean).tagret` and suggesting `target`.
 - `path = "Coffee/{{baen}}.md"` fails at load, naming the token and suggesting `{{bean}}`.
 - Adding a new module-level bool key touches at most three source files.
-- Every 0.4.0 config in `resources/config_archive/` and `resources/` loads on v1.3 and writes identical output for the same input.
+- Every config in `resources/config_archive/` and `resources/`, at `0.5.0` or lower, loads on v1.4 and writes identical output for the same input.
 - `scripts/check-file-size.sh` passes with no `LINTOK` annotation in `src/config/`.
 
 ## 10. Open questions
@@ -229,7 +229,7 @@ Steps 1 to 5 are the cleanup. Steps 6 to 8 are the user-facing flow, and they ge
 
 - [[Pour-Types]]: the questions §6.1 asks.
 - [[field-types]]: the reference the key table checks against.
-- [[pour-option-archive]]: the other half of v1.3.
+- [[pour-option-archive]]: goes out alone in v1.3.0 (§7).
 - [[v1.1.0-Roots-Hooks-Habit]]: why unknown keys are tolerated.
 - [[pour-design-spec]]: config-driven design.
 - Backlog: "Configuration validation UI", "Config migration — aspirational or planned?", #41, #25.

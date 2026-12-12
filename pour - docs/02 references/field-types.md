@@ -4,7 +4,7 @@ tags:
   - config
   - fields
 date created: Wednesday, April 1st 2026, 10:49:25 pm
-date modified: Saturday, October 3rd 2026, 6:47:20 am
+date modified: Friday, December 11th 2026
 ---
 
 # Field Types Reference
@@ -31,7 +31,7 @@ Every module defined in `[modules.<name>]` supports these keys:
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
 | `mode` | string | yes | `"create"` (new file; the write fails if a note is already at the path), `"append"` (add to existing file), or `"update"` (mutate frontmatter on an existing file) |
-| `path` | string | yes | Vault-relative path template. Supports strftime tokens (`%Y`, `%m`, `%d`) and field placeholders (`{{field_name}}`). `%%` is a literal `%`, and a `%` that starts no chrono specifier stays a literal `%` (`100% off`, `%:q`). `%j`, `%q` and the padding modifiers (`%-d`, `%_d`, `%0d`) count as literal text too. `\` separates folders as `/` does. A folder name can't start with `%.f`, `%.3f`, `%.6f` or `%.9f`: those write a leading `.` (`.123`), and Obsidian hides notes in such a folder, so config load fails. Put text before it (`t%.3f`). |
+| `path` | string | yes | Vault-relative path template. Supports strftime tokens (`%Y`, `%m`, `%d`) and field placeholders (`{{field_name}}`). `%%` is a literal `%`, and a `%` that starts no chrono specifier stays a literal `%` (`100% off`, `%:q`). Every specifier chrono formats expands, `%j` (day of the year), `%q` (quarter) and a padding modifier before a number (`%-d`, `%_d`, `%0e`) included. A padding modifier before anything else (`%-a`, `%-D`) stays literal. `\` separates folders as `/` does. The filename part of the rendered path is cleaned: `:` `?` `*` `<` `>` `|` `"` and control characters become `-`, and a trailing `.` or space is dropped, so `Notes/{{title}}` with title `Done.` writes into a `Notes/Done/` folder, as `Done` does. A filename that is a Windows device name, judged on the text before its first `.` and ignoring case (`CON.md`, `con.txt.md`, `Notes/CON`), fails the write in every mode with an error naming the path. Folder parts are left as rendered. A folder name can't start with `%.f`, `%.3f`, `%.6f` or `%.9f`: those write a leading `.` (`.123`), and Obsidian hides notes in such a folder, so config load fails. Put text before it (`t%.3f`). |
 | `display_name` | string | no | Human-readable label shown on the dashboard. Defaults to the module key. |
 | `append_under_header` | string | conditional | Required for `append` mode. Markdown heading to insert content under. |
 | `append_template` | string | no | Template string for append-mode output. Supports `{{field}}`, `{{date}}`, `{{time}}`, `{{callout}}` placeholders. A multi-line value on a line that starts with `>` gets `> ` on every continuation line, blank lines included, so it stays inside the blockquote or callout. See [[#`textarea`]]. |
@@ -46,11 +46,11 @@ Every module defined in `[modules.<name>]` supports these keys:
 
 Declares a read-only review panel that shows your most similar prior captures beside the capture form, one column per prior, with each row on the same line as its form field (see [[pour-review-priors]]). __All keys are optional.__ Omitting the whole block yields a zero-config default. The panel never writes, never blocks submit, and resolves only at form-open and when a `match_on` field or a gate field changes.
 
-Before scoring, the panel applies a __hard filter__ that needs no config. Any field that another field's `show_when` names is a gate. When the form has a value for a gate, priors with a different value, or no value, for it are dropped. On coffee that keeps espresso brews off a pour-over form. Values in fields that `show_when` currently hides are ignored, as they are at submit, so a stale `brewer` left over from Pour Over doesn't affect an Espresso form.
+Before scoring, the panel applies a __hard filter__ that needs no config. Any field that another field's `show_when` names is a gate. When the form has a value for a gate, priors with a different value, or no value, for it are dropped. A gate on a `number` field compares numbers, so `18.0` on the form keeps a prior holding `18`. On coffee that keeps espresso brews off a pour-over form. Values in fields that `show_when` currently hides are ignored, as they are at submit, so a stale `brewer` left over from Pour Over doesn't affect an Espresso form.
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
-| `match_on` | array | no | Ordered list (most → least important) of fields that define "similar". Each prior scores one point per field that agrees with the form's current value. Fields left empty on the form don't count. Equal scores go to the prior that agrees on the earlier field. Each entry is a __bare string__ (equality, or wikilink when the referenced field has `wikilink = true`) or an __object__ `{ field, mode }`. Only `mode = "equality"` / `"wikilink"` are accepted; `"overlap"` / `"window"` are reserved for L2 and rejected at config-load. |
+| `match_on` | array | no | Ordered list (most → least important) of fields that define "similar". Each prior scores one point per field that agrees with the form's current value. Fields left empty on the form don't count. Equal scores go to the prior that agrees on the earlier field. Each entry is a __bare string__ (equality, or wikilink when the referenced field has `wikilink = true`) or an __object__ `{ field, mode }`. Equality on a `number` field compares the values as numbers when both parse as finite ones, so a form's `18.0` agrees with a stored `18` or `"18.0"`. Otherwise it compares the text. Only `mode = "equality"` / `"wikilink"` are accepted; `"overlap"` / `"window"` are reserved for L2 and rejected at config-load. |
 | `rank_by` | string | no | Tie-breaker between equally similar priors: `"<field> desc"` / `"<field> asc"`, `"recent"` (newest first), or `"none"` (scan order, newest name first). A prior missing the `rank_by` field sorts after the ones that have it, and its column renders dimmed. The `"<field> max"` / `"<field> min"` forms are reserved and rejected. Absent → `"recent"`. Recency always breaks the last tie, except under `"none"`. |
 | `show` | array | no | Which fields get a cell in each prior's column. Each entry is a __bare string__ or an __object__ `{ field, agg }`. `agg` ∈ `median` (default), `mean`, `max`, `min`, `latest`, and only matters for the summary column. Absent → every field except `textarea`, `composite_array`, and any field whose target is the body (cells come from frontmatter). A `show` you write is used as written, body fields included, and their rows stay blank. Rows for fields outside `show` stay blank. `composite_array` rows are always blank: presets are how you reuse recipe stages. |
 | `limit` | integer | no | How many priors to show, one column each. Must be `> 0`. Defaults to `3`. |
@@ -101,6 +101,7 @@ Every field in a module's `[[modules.<name>.fields]]` array supports these keys:
 | `preset_exclude` | bool | no | When `true`, this field is excluded from preset capture and application. Useful for notes/textarea fields whose values change every entry and shouldn't be part of a saved preset. Defaults to `false`. |
 | `unit` | string | no | Only valid on `counter`. Display-only suffix (e.g. `"oz"`) shown in the TUI and the one-shot echo. __Never written to YAML.__ |
 | `goal` | number | no | Only valid on `counter`. Reach-target rendered as `64/96`. __Config-only — pour never writes a goal into the vault.__ Obsidian-side progress rendering (Bases/Dataview) mirrors it in its own query. |
+| `order` | string | no | Only valid on `static_select` and `dynamic_select`. The order the dropdown lists its options in: `"shelf"` (oldest first by the template's `archive.order`, with an age hint, see [[#Archive Table]]), `"recent"` (the options this field last picked first, newest first, then the rest in listing order, or config order on a `static_select`) or `"listing"` (the order the folder lists them, or on a `static_select` the order of `options`). `"shelf"` needs a `create_template` whose template has an archive table, so a `static_select` can't take it. Absent, it is `"shelf"` on such a field and `"listing"` everywhere else. Recent picks are kept per machine in `~/.pour/cache/recent_options.json`, written after each save that has a recent field; a `pour serve` submit records on the server's host. A recent field shows no age hint. Template fields and `composite_array` sub-fields have no `order` key. |
 | `list` | bool | no | When `true`, values containing `", "` are split on that delimiter and emitted as a YAML sequence in frontmatter (e.g. `"a, b"` → `- a\n- b`). When `wikilink = true` is also set, each split item is individually wrapped in `[[...]]`. Defaults to `false` — value is treated as a literal string and properly escaped. Valid on `text`, `static_select`, and `dynamic_select`. |
 
 ## Output Target Defaults
@@ -245,11 +246,11 @@ default = "3"
 __TUI__: Inline text input, filtered to numeric characters only.
 __Output__: Depends on the write mode.
 
-- `create` modules write the value as a __quoted string__: `rating: "4"`, `dose_g: "15"`. A number field goes through the same scalar quoting as `text`, and that quoting wraps anything that parses as a number so YAML keeps it a string. This holds for the TUI and for `pour serve` captures alike, since both call the same create writer.
+- `create` modules write a bare YAML number, normalized the way update mode writes one: `rating: 4`, `dose_g: 15.5`. Integral values drop the `.0`, so a typed `18.0` is written `18`, and `1e3` is written `1000`, `007` is written `7`, and `" 12 "` from `pour serve` is written `12`. `inf` and `NaN` pass the submit check but stay quoted, since YAML reads them bare as strings. This holds for the TUI and for `pour serve` captures alike, since both call the same create writer. Notes created before Pour 1.3.0 hold the quoted form (`rating: "4"`), and Pour never rewrites them. See [[Data-and-Text]] for why frontmatter is normalized and body text is not.
 - `update` modules write a bare YAML number: `rating: 4`. Integral values drop the `.0`.
 - `append` modules substitute the value into the template text exactly as typed.
 
-Two related cases: `number` cells in a `composite_array` are written bare, and `number` fields in a `[templates.<name>]` sub-form are quoted like create-mode fields.
+Two related cases: `number` cells in a `composite_array`'s frontmatter rows are written bare and normalized the same way, while its Markdown table in the body keeps them as typed (`18.0` stays `18.0`). `number` fields in a `[templates.<name>]` sub-form are written bare and normalized like create-mode fields, in the note autocreate writes and in each restock. Template fields have no submit check, so a value that isn't a finite number reaches the writer and is written as text, as before: `about 250` and `1-2` as plain strings, and `inf` or `NaN` quoted, since YAML reads those bare as strings.
 __Validation__: Non-numeric characters are rejected as you type. On submit, a non-empty value must also parse as a number (`1-2` or `.` fails), in the TUI and over `pour serve` (`invalid_number`).
 
 ## `static_select`
@@ -303,11 +304,20 @@ date: YYYY-MM-DD
 
 __With `create_template`__ — a sub-form overlay appears in the TUI, prompting the user to fill in the template's fields. The created note gets full frontmatter from the template. See [[#Template-Driven Creation]] below.
 
-The filename is sanitized: characters invalid on any platform (`:`  `?`  `*`  `<`  `>`  `|`  `"`  `\`  `/`) are replaced with `-`, consecutive dashes are collapsed, and Windows reserved device names (`CON`, `NUL`, `COM1`–`COM9`, etc.) are rejected. If the value sanitizes to an empty or reserved string, auto-creation is skipped and a one-line note is printed to stderr after the TUI exits.
+The filename is sanitized: characters invalid on any platform (`:`  `?`  `*`  `<`  `>`  `|`  `"`  `\`  `/`) and control characters (a tab, a pasted newline) are replaced with `-`, consecutive dashes are collapsed, and leading dashes and any trailing run of `.`, spaces and dashes are trimmed, so `Ethiopia.` creates `Ethiopia.md`. Windows reserved device names (`CON`, `NUL`, `COM1`–`COM9`, etc.) are rejected with or without an extension, judged on the text before the first `.` and ignoring case: `CON.txt` is refused, `Console.txt` and `COM10` are not. If the value sanitizes to an empty or reserved string, auto-creation is skipped and a one-line note is printed to stderr after the TUI exits. A value that is already in the options list as typed is never checked this way, so selecting an existing `CON.txt` creates nothing and prints nothing. A module `path` cleans the filename part of its rendered path with fewer of these rules. There `/` and `\` separate folders, a leading or trailing `-` stays, only `.` and spaces at the very end of the filename are dropped, after the `.md` when the path has one, and a device name fails the write instead of being skipped. See the `path` row in [[#Module Config Keys]].
 
 The new entry is appended to the in-memory cache so the next dropdown opens with the value available immediately. Creation is best-effort — a transport failure is logged to stderr but does not block form submission.
 
 A bare stub never replaces a note, over the API or the filesystem. The options list can be stale: the TUI checks the options it loaded when the form opened, and `pour serve` can answer from the cache. So Pour checks the vault for `{source}/{sanitized_value}.md` right before it writes. If a note is already there, no stub is written and the failure is reported like any other: the capture still saves, the TUI summary lists no auto-created note, and `pour: auto-create failed for '<path>': a note already exists at <path>` prints to stderr after the TUI exits. On `pour serve` the 201 carries an `autocreate_failed` warning with that message, and the PWA shows "Saved, but note creation for '<field>' failed".
+
+__Archived names.__ When the field's `create_template` has an [[#Archive Table|archive table]], a value missing from the listing is checked against the archive folder before Pour creates anything. The folder is `{source}/{archive.folder}/`, read through the active transport, and the match follows the same rule as the listing: case and surrounding spaces don't count, and the sanitized filename counts too. Nothing is created for a match:
+
+- In the TUI, pressing `Enter` on the typed value opens a prompt instead of the sub-form, in a terminal of any size: `r` restock, `o` use once, `Esc` cancel. The same prompt opens on `Enter` over an archived option listed with `Ctrl+E` (see [[#Archive Table]]), with no further request. `o` fills the field with the archived note's name as the folder lists it and changes nothing in the vault. `r` opens the restock form and moves the note back to the shelf (see [[#Archive Table]]). `Esc` leaves the field and the typed text as they were. A value that reaches submit without the dropdown, from a preset for instance, is checked there and linked as a use once without asking, and the summary reads `'<name>' is archived; linked without restocking`.
+- On `pour serve`, a match is linked as a use once. The capture saves with the value as submitted, `auto_created` has no entry for the field, and the 201 carries a warning with code `option_archived` and the field's name. This is decided before `auto_create_inputs` are required, so a submit without them still links. Inputs that are sent are still validated.
+
+A missing archive folder, or a 404 over the API, means nothing is archived. Any other failure to read it, such as a network error, a 5xx or a permission error, means Pour can't rule out a duplicate, so it creates nothing. In the TUI the error shows on the status line and the typed text stays in the field's search, or at submit the summary shows it and the capture still saves. On `pour serve` the capture saves with an `autocreate_failed` warning. The archive folder is never read when a form opens, only when a value would otherwise be novel or on `Ctrl+E`, and a field without an archive table sends no extra request.
+
+Known limit: a template whose `path` routes notes into subfolders (`Brewers/{{category}}/{{name}}.md`) keeps one archive folder per subfolder, such as `Brewers/Pour Over/archive/`. The check reads only `{source}/{archive.folder}/`, so a name archived in a subfolder's archive still counts as novel and gets a new note.
 
 ### Combined Example (Bare Stub)
 
@@ -336,7 +346,7 @@ When `create_template` references a `[templates.<name>]` section, novel values t
 5. If `post_create_command` is set and the API is connected, the Obsidian command fires (e.g. Templater processes the new file to add body content).
 6. The parent form field is populated with the new value.
 
-`Esc` cancels the sub-form without creating anything. If the terminal is too small for the overlay (< 10 rows or < 30 cols), Pour falls back to bare stub creation.
+`Esc` cancels the sub-form without creating anything. If the terminal is too small for the overlay (< 10 rows or < 30 cols), Pour falls back to bare stub creation. If the terminal shrinks below that while the overlay is open, the overlay shrinks with it rather than disappearing: the rows scroll to keep the active one on screen, and the key hints shorten to `Esc cancel  Enter submit`.
 
 #### Combined Example (Template + Command Hook)
 
@@ -398,11 +408,13 @@ roaster: Onyx
 origin: Ethiopia
 process: Washed
 roast_level: Light
-bag_weight_g: "250"
+bag_weight_g: 250
 ---
 ```
 
-The `number` value comes out quoted, as it does for create-mode `number` fields (see [[#`number`]]).
+The `number` value comes out bare and normalized, as it does for create-mode `number` fields (see [[#`number`]]). `name` is always text, so a note named `2026` or `true` gets `name: "2026"` or `name: "true"`.
+
+If the template has an [[#Archive Table|archive table]], the note also starts with its log. The status key holds the `shelf` value, the count key holds `1`, and `last_added` holds the same date as `date`. Below the frontmatter come the log heading, the header row and one open row: `added` is that date, each restock column holds the field's value as typed or else its `default`, and `removed` is blank. The cell keeps the value as typed while the frontmatter key holds its normalized form, so a `number` field typed `18.0` reads `18.0` in the cell and `18` in the key: the log is text for people, the key is data (see [[Data-and-Text]]). A restock field with neither gets a blank cell and no key. The TUI and `pour serve` write the same bytes.
 
 Then `post_create_command` fires `templater:run`, which can add body content (brew log table, tasting notes section, metadata) via an Obsidian Templater template.
 
@@ -419,7 +431,7 @@ prompt = "Partaken?"
 
 __TUI__: Renders as `[x]` / `[ ]`; __space__ flips it, and the footer says so (`space flip`) whenever the row is focused. Typing does nothing — there is no text buffer. On an `update` module the checkbox is seeded from the note's current value when the form opens. If the note holds something that is *not* a boolean word (a hand-edit, a value from before the field existed), the field is left unseeded and renders `[?]`: pour will not guess `false` on your behalf, and an unflipped `[?]` is skipped on submit so the note's value survives.
 __One-shot__: `pour habit cannabis` sets `true`; `pour habit cannabis false` (or `off`) clears it. Also accepts `on`/`yes`/`1` and `no`/`0`.
-__Output__: On an `update` module, a bare YAML boolean: `cannabis: true`, never `"true"`. On a `create` module the value goes through the text quoting rules instead, so it is written as `cannabis: "true"`.
+__Output__: A bare YAML boolean, never `"true"`, on an `update` module and on a `create` module alike: `cannabis: true`. A token such as `yes`, `on` or `1` that `pour serve` accepts is written as the boolean it means, so `yes` lands as `true`. Notes created before Pour 1.3.0 hold `cannabis: "true"`, and Pour never rewrites them (see [[Data-and-Text]]).
 
 ## `counter`
 
@@ -445,7 +457,7 @@ __Semantics__ (`update` mode):
 
 __TUI__: Inline input filtered to digits, `.`, `-`, and `=`. The footer spells out which is which (`0-9 add`, `= set`) whenever the row is focused, since a bare number and an `=`-prefixed one do opposite things. On an `update` module the row also shows the note's current state — `now 64/96 oz` — read once when the form opens. A failed or slow read renders `now —/96 oz` rather than blocking the form.
 __Echo__: every write echoes the resulting state, `water: 64/96 oz`, which is simultaneously the confirmation, the correction prompt, and the progress display.
-__Output__: On an `update` module, a bare YAML number. On a `create` module the typed token is written as a quoted string (`water: "16"`), with no reading of a prior value.
+__Output__: A bare YAML number on an `update` module and on a `create` module alike. A create has no prior value to read, so `16` and `=16` both write `water: 16`, and `-8` writes `water: -8`. The count is normalized as a `number` is (`2.50` is written `2.5`), and a blank counter writes no key. Notes created before Pour 1.3.0 hold `water: "16"`, and Pour never rewrites them (see [[Data-and-Text]]).
 
 > [!note] Reserved for v2
 > `limit` and `limit_period` are reserved on `counter` for periodic stay-under targets (the inverse of `goal`). They are __not implemented__ — nothing reads them today.
@@ -478,7 +490,7 @@ options = ["g", "ml", "oz", "cups", "tbsp", "tsp"]
 ```
 
 __TUI__: Enter opens a bordered table editor overlay directly below the field's row, filling the space there up to 14 rows, or 15 when it shows a preset name or status. With fewer than 5 rows free under the row, it opens above the row instead and fills the space there, so the row stays visible. Navigate cells with arrow keys. Tab advances to next cell. Enter inserts a new row below the current one, and Delete removes the current row. Space cycles a `static_select` cell. Escape closes the overlay. Empty rows are stripped on output. Inside the overlay, `Ctrl+S` saves the current rows as a per-field preset, `Ctrl+L` opens a picker over saved presets, and `Ctrl+P` cycles through them in place. On the field's row with the overlay closed, bare `s`, `l` and `p` do the same without opening it. See "Per-field presets" below. Letters type into text cells, `s`, `l` and `p` included.
-__Output (frontmatter)__: Serialized as a YAML array of objects. Number sub-fields are written as unquoted YAML numbers. Other cells follow the text quoting rules, so plain words stay bare.
+__Output (frontmatter)__: Serialized as a YAML array of objects. Number sub-fields are written as bare YAML numbers, normalized as a `number` field is (`18.0` is written `18`), with `inf` and `NaN` quoted. The body table keeps each cell as typed. Other cells follow the text quoting rules, so plain words stay bare.
 
 ```yaml
 ingredients:
@@ -519,7 +531,7 @@ The PWA sub-form overlay (shipped in Phase 2, closed 2026-04-27) renders templat
 
 ### Template Fields and `allow_create`
 
-Template fields (`[[templates.<name>.fields]]`) support `allow_create = true` on `static_select` fields only. When set, typing a novel value in the sub-form is accepted; after the templated note is written successfully, the new value is appended to the template field's `options` array in `config.toml` so it appears next session. Without `allow_create`, the sub-form static_select remains locked to the configured cycle of options.
+Template fields (`[[templates.<name>.fields]]`) support `allow_create = true` on `static_select` fields only. When set, typing a novel value in the sub-form is accepted; after the templated note is written successfully, the new value is appended to the template field's `options` array in `config.toml` so it appears next session. The restock overlay (see [[#Archive Table]]) does the same once a restock writes its new row. A restock that is refused, that moves the note without writing the row, or that can't tell whether the row was written, adds nothing. Without `allow_create`, the sub-form static_select remains locked to the configured cycle of options.
 
 ### Sub-field Types
 
@@ -540,7 +552,7 @@ These keys are set on the module itself, not on individual fields:
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
 | `mode` | string | yes | `"create"` (new file per entry; the write fails if a note is already at the path), `"append"` (add to existing note), or `"update"` (mutate frontmatter keys on an existing note — see [[#`update` mode]]) |
-| `path` | string | yes | Vault-relative output path. Supports strftime tokens: `%Y`, `%m`, `%d`, `%H`, `%M`, `%S`. `%%` is a literal `%`, and a `%` that starts no chrono specifier stays a literal `%`. `\` separates folders as `/` does, and a folder name can't start with `%.f`, `%.3f`, `%.6f` or `%.9f`. See the `path` row in [[#Module Config Keys]]. |
+| `path` | string | yes | Vault-relative output path. Supports strftime tokens: `%Y`, `%m`, `%d`, `%H`, `%M`, `%S`. `%%` is a literal `%`, and a `%` that starts no chrono specifier stays a literal `%`. `%j`, `%q` and a padding modifier before a number (`%-d`) expand. `\` separates folders as `/` does, and a folder name can't start with `%.f`, `%.3f`, `%.6f` or `%.9f`. See the `path` row in [[#Module Config Keys]]. |
 | `fields` | array | yes | At least one field definition |
 | `display_name` | string | no | Human-readable name shown in the dashboard (defaults to module key) |
 | `append_under_header` | string | conditional | Required when `mode = "append"`. The Markdown heading to append under |
@@ -715,9 +727,9 @@ title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `config_version` | string | Optional semver string declaring the config schema version. Defaults to `"0.1.0"` when absent. Current version: `"0.4.0"`. It must be `major.minor.patch` with numeric segments and no leading zeros. A config newer than the build is rejected at load with an "update Pour" message. While the major is `0`, the minor decides that, so a `0.5.0` config fails on a `0.4.0` build. Older versions always load. The schema version is separate from the app version in `Cargo.toml`. |
+| `config_version` | string | Optional semver string declaring the config schema version. Defaults to `"0.1.0"` when absent. Current version: `"0.5.0"`. It must be `major.minor.patch` with numeric segments and no leading zeros. A config newer than the build is rejected at load with an "update Pour" message. While the major is `0`, the minor decides that, so a `0.6.0` config fails on a `0.5.0` build. Older versions always load. The schema version is separate from the app version in `Cargo.toml`. |
 | `[vault].base_path` | string | Absolute path to the Obsidian vault root |
-| `[vault.platform]` | table | Per-OS overrides for `base_path`, keyed by `std::env::consts::OS` (`linux`, `macos`, `windows`). A key matching the running OS wins; otherwise `base_path` is used. |
+| `[vault.platform]` | table | Per-OS overrides for `base_path`, keyed by `std::env::consts::OS` (`linux`, `macos`, `windows`). A key matching the running OS wins; otherwise `base_path` is used. Every value must be absolute, as `base_path` must. |
 | `[vault].api_port` | integer | REST API port (default: `27124`) |
 | `[vault].api_key` | string | Bearer token for API auth (overridden by `POUR_API_KEY` env var). Prefer `~/.pour/secrets.toml` over storing here. |
 | `[vault].date_format` | string | strftime format string used to expand the `{{date}}` placeholder in module `path` values. Also names the `daily_link` target and the file pour generates when a create-mode `path` has no extension. Defaults to `"%Y%m%d"` when absent. Example: `"%Y-%m-%d"` produces `2026-04-21`. It does not apply to `append_template`, where `{{date}}` is always `%Y-%m-%d`. A value chrono can't format, such as `%:x` or a trailing `%`, fails at load. |
@@ -766,8 +778,9 @@ Templates define the note structure created when a `dynamic_select` field with `
 
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
-| `path` | string | yes | Vault-relative output path for the created note. Must contain `{{name}}` (replaced with the user's typed value). Any template field's name works as a token too: `Brewers/{{category}}/{{name}}.md` files the note under the `category` the user picked. Supports strftime tokens (`%Y`, `%m`, `%d`). A `%` that starts no specifier, as in `100% off` or `%:x`, makes the create fail with an error and write no note; write `%%` for a literal `%`. Must not contain `..` path traversal. See [[#Field Tokens in the Path]]. |
+| `path` | string | yes | Vault-relative output path for the created note. Must contain `{{name}}` (replaced with the user's typed value). Any template field's name works as a token too: `Brewers/{{category}}/{{name}}.md` files the note under the `category` the user picked. Supports strftime tokens (`%Y`, `%m`, `%d`), read the way a module `path` reads them. A `%` that starts no specifier, as in `100% off` or `%:x`, stays a literal `%`, and `%%` is a literal `%` too. Must not contain `..` path traversal. See [[#Field Tokens in the Path]]. |
 | `fields` | array | yes | At least one field definition (see below) |
+| `archive` | table | no | Archive and restock settings for notes this template creates. See [[#Archive Table]]. |
 
 ### Template Field Keys
 
@@ -779,13 +792,75 @@ Templates define the note structure created when a `dynamic_select` field with `
 | `options` | string[] | conditional | Required for `static_select` |
 | `default` | string | no | Pre-filled value. If the user leaves a field empty and no default exists, the key is omitted from frontmatter. |
 | `allow_create` | bool | no | Only valid on `static_select` template fields. Accepts a typed value outside `options` and appends it to the field's `options` in `config.toml` after the note is written. See [[#Template Fields and `allow_create`]]. |
-| `format` | string | no | Only valid on `text` template fields, and only value is `"date"`. The field then takes a real calendar date written `YYYY-MM-DD` (`2026-09-11`). Empty still passes and the key is omitted. Surrounding whitespace is trimmed before the value is written. A bad value blocks the note: the TUI sub-form shows an error naming the field's prompt and keeps what you typed; `pour serve` returns 400 `validation_failed` with per-field code `invalid_date`. The PWA refuses it when you tap Confirm in the create overlay, with the message under the field, and reopens the overlay if a bad date reaches the server anyway. Not valid on module fields. |
+| `format` | string | no | Only valid on `text` template fields, and only value is `"date"`. The field then takes a real calendar date written `YYYY-MM-DD` (`2026-09-11`). Empty still passes and the key is omitted. Surrounding whitespace is trimmed before the value is written. A bad value blocks the note: the TUI sub-form shows an error naming the field's prompt and keeps what you typed; `pour serve` returns 400 `validation_failed` with per-field code `invalid_date`. The restock form (see [[#Archive Table]]) checks the value too, and a bad one keeps the form open with `<prompt>: enter a date as YYYY-MM-DD, e.g. 2026-09-11`. The PWA refuses it when you tap Confirm in the create overlay, with the message under the field, and reopens the overlay if a bad date reaches the server anyway. Not valid on module fields. |
+
+### Archive Table
+
+`[templates.<name>.archive]` sets up option archiving for every `dynamic_select` whose `create_template` names this template. Nothing goes on the field itself. See [[pour-option-archive]].
+
+A note created through the template starts with its log and summary keys (see [[#Template-Driven Creation]]), and a typed value that names a note in the archive folder is never created again (see [[#Auto-create Behavior]]).
+
+In the TUI, the field's dropdown archives and restocks (see [[keyboard-shortcuts#Select Fields]]):
+
+- **Archive.** `Ctrl+D` on the highlighted option opens a date prompt holding today. `Enter` closes the open log row on that date, sets the status, count and `last_removed` keys, and moves the note into the archive folder. The option leaves the dropdown and the cached listing. A date in the future, not written `YYYY-MM-DD`, or before the open row's `added` keeps the prompt open with the reason. When the dropdown's options came from the cache rather than the vault, `Ctrl+D` says the vault is unavailable and does nothing.
+- **Shelf order.** The on-shelf options list oldest first. Each sorts by the first key in `archive.order` that holds a `YYYY-MM-DD` date, after a trailing YAML comment is dropped (`roasted: 2026-04-02  # first bag` counts). Options with no such date, such as a legacy `03/05/26`, go last in listing order, and ties keep listing order. Each row shows its age on the right, dimmed: whole days since that date, `60d` when it came from the first key and `154d~` when it came from a later one, or `—` with no date. A date after today shows `0d`. When a row is too narrow for the name, a space and the hint, the hint is left off. The dates are read when the form opens, one on-shelf note at a time over the transport that listed them, up to 500 notes; notes past that, and notes whose read fails, sort last with `—`, and an unreachable Obsidian stops the reads. Archived notes are never read for this. Options from the cache, or none at all, keep the cached order with no hint. The order stays as it was for the rest of the form: an option restocked there goes to the end with no hint until the next form open. The options endpoint returns the same order, without the ages. `order = "listing"` on the field turns this off.
+- **Archived options.** `Ctrl+E` with the dropdown open lists the archive folder once per form and shows its notes after the on-shelf options, dimmed, newest `last_removed` first, each with that date on the right or `—` when the key is missing or isn't `YYYY-MM-DD`. The date key is the one `keys.last_removed` names. The first press reads up to 500 archived notes, one at a time, and the UI waits for it; notes past that list last with `—`. A name that is also on the shelf shows once, as on-shelf. With search text, the archived options are filtered the same way. `Up` and `Down` move onto them, but only `Enter` picks one, through the prompt below. Leaving the dropdown any other way puts back the value the field held before. With an empty or missing archive folder the dropdown says `no archived options`. Archived names never enter the cached listing. When the dropdown's options came from the cache, `Ctrl+E` says the vault is unavailable.
+- **Restock.** Typing an archived name and pressing `Enter`, or `Enter` on an archived option from `Ctrl+E`, then `r`, opens a form with `added`, holding today, and each `restock` field under its template prompt, holding the note's current value. A `format = "date"` field starts empty. Confirming moves the note back to the shelf, appends a row, sets each restock field's key, and links the name in the capture. A `number` field's key is written bare and normalized, as autocreate writes it, so a hand-written `price: 19` comes back `price: 21` rather than `price: "21"`, while the new row's cell keeps the value as typed. A `text` field that looks like a number stays quoted. A cleared field writes its key empty and its cell blank.
+- **When part of it fails.** If Obsidian doesn't confirm the rewrite, or the move fails after the rewrite, the note stays on the shelf and stays in the dropdown, and the status line says it may be, or is, marked archived. If a restock's move works and its rewrite doesn't, the note is back on the shelf without a new row, the name is linked anyway, and the status line says so. Over the API, a 404 right after restock's move is retried for up to 400 ms while Obsidian catches up.
+
+__Shelf screen.__ `pour shelf [<template>]`, or `a` on the dashboard, opens the shelf screen. A shelf is a template with an archive table plus the `source` of a `dynamic_select` whose `create_template` names it, so a template that two fields name with different `source` folders has two shelves, and a field whose `source` is the vault root gives none. With one shelf the screen opens on it. With several, a picker comes first. `pour shelf <template>` opens that template's shelf, or a picker of its shelves when it has more than one. The `a` key, and its footer hint, show on the dashboard only when the config has a shelf. The screen lists the on-shelf notes in shelf order and the archived ones newest `last_removed` first, shows the highlighted note's log with the days each row lasted, and archives and restocks with `a` and `r` through the dropdown's own prompts. A note that disagrees with itself or its folder has a `!` before its name, and `f` runs its fix where one exists. The keys are in [[keyboard-shortcuts#Shelf Screen]], and what the screen reads, every flag and every fix are in [[pour-option-archive]] §8.3.
+
+__Notes that were there first.__ Adding the table rewrites no note. A note already in the folder has no log and no status key, lists as before, counts as one row, and isn't flagged for the missing key. In shelf order, a date that isn't `YYYY-MM-DD`, such as `03/05/26`, counts as missing, so the note sorts by the next key in `archive.order` that holds a date, and its age shows `~`. Pour never rewrites that value. When the key is a restock field, a restock writes what you enter in its place. A note moved into the archive folder by hand counts as archived, since the folder decides: `Ctrl+E` lists it, with `—` when it has no `last_removed`, and the shelf screen shows its `removed` as `unknown`. The first archive or restock on a note with no log heading writes the log (the lazy seed): the heading, the header row and row 1, with `added` from the note's `date` key, blank without one, and each restock cell copied from the key of the same name, minus any trailing YAML comment. Archive closes row 1 on the removal date. A restock on the shelf closes it on the new `added` and appends a row. A restock from the archive folder leaves row 1's `removed` blank, since Pour doesn't know when that one ran out, and appends a row.
+
+__What they refuse.__ Archive and restock check the note before they change anything, and refuse with nothing written and nothing moved when:
+
+- archive finds a log whose last row is already closed, or a table with no rows. The message says `the log under "## Log" has no open row to close. Clear the last row's "removed" cell, or add a row`. Restock on the shelf appends a row instead.
+- the name is in both the folder and its archive folder. The message names the archived copy and says `Keep one of the two notes. Run pour shelf to see both`.
+- the log heading is there but Pour can't read the table under it: no table at all, a header row that doesn't match `added`, the restock fields and `removed` under their labels, a row with the wrong number of cells, or an indented table.
+- the log heading appears twice, `there is more than one "## Log" heading`.
+- the note has no frontmatter block, `note has no frontmatter block`.
+
+Each message starts with the note's path and `nothing changed:`. Pour never repairs a table it can't read. Fix it by hand, and until then the shelf screen flags the note.
+
+__Comments on rewritten keys.__ Both operations rewrite whole frontmatter lines, so a trailing YAML comment on a key they write is dropped: the status key, the count key, the date keys each one sets, and on restock every restock field. Comments on other lines stay. Update mode does the same.
+
+A config that uses the table should declare `config_version = "0.5.0"`. Pour 1.1 and 1.2 then refuse it, since they compare the minor version while the major is 0. Pour 1.0.0 and 0.2.x compare only the major, so they load it and ignore the table without a word, as any older build does with a config that still says `0.4.0`.
+
+Archive and restock write the frontmatter keys below and each `restock` field as a top-level key, so all of those names have to be keys Pour can write and then find again. See the `archive.keys` and `archive.restock` rules under Validation Rules.
+
+```toml
+[templates.stock.archive]
+folder  = "archive"                      # required
+restock = ["roast_date", "price"]        # required; [] allowed
+heading = "## Log"                       # optional
+labels  = { roast_date = "roast", price = "$" }   # optional
+order   = ["roast_date", "last_added", "date"]    # optional shelf order
+
+[templates.stock.archive.keys]           # optional, every entry too
+count = "bags"
+```
+
+| Key | Type | Required | Default | Description |
+|-----|------|----------|---------|-------------|
+| `folder` | string | yes | | The child folder archived notes move into, next to the note. One folder name, not a path. |
+| `restock` | string[] | yes | | Template fields copied into each log row, in column order. `[]` gives a log with only `added` and `removed`. |
+| `heading` | string | no | `"## Log"` | The heading the log table sits under. |
+| `labels` | table | no | none | Column headers, keyed by restock field name, `added` or `removed`. A column without a label uses its name. The header row is `added`, each restock field, then `removed`. |
+| `order` | string[] | no | `[<keys.last_added>, "date"]` | Shelf order: frontmatter keys holding dates, first choice first. On-shelf options sort oldest first by the first one holding a `YYYY-MM-DD` date. The default sorts by when each option last went on the shelf. |
+| `keys.status` | string | no | `"status"` | Frontmatter key mirroring whether the note is on the shelf or archived. |
+| `keys.shelf` | string | no | `"shelf"` | Value written into the status key on restock. |
+| `keys.archived` | string | no | `"archived"` | Value written into the status key on archive. |
+| `keys.count` | string | no | `"stocked"` | Frontmatter key holding the number of log rows. Archive and restock rewrite it from the row count each time, so a number set by hand is replaced. |
+| `keys.last_added` | string | no | `"last_added"` | Frontmatter key holding the latest `added` date. |
+| `keys.last_removed` | string | no | `"last_removed"` | Frontmatter key holding the latest `removed` date. |
+
+Other keys in the table are ignored, so a config written for a newer Pour still loads.
 
 ### Field Tokens in the Path
 
 A `{{field}}` token takes the value entered in the sub-form, or the field's `default` if that's empty. The value becomes one path segment: characters a filename can't hold, `/` included, turn into `-`.
 
-A field the path uses has to have a usable value. An empty one, a Windows device name like `CON`, or one that starts with `.` blocks the note. The TUI sub-form shows an error naming the field's prompt; `pour serve` returns 400 `validation_failed` with per-field code `invalid_path_value`, and the PWA reopens the overlay.
+A field the path uses has to have a usable value. An empty one, a Windows device name like `CON` or `con.txt`, or one that starts with `.` blocks the note. The value is cleaned as a stub filename is: control characters become `-`, and a trailing `.`, space or `-` is dropped, so `Pour Over.` files under `Pour Over/`. The TUI sub-form shows an error naming the field's prompt; `pour serve` returns 400 `validation_failed` with per-field code `invalid_path_value`, and the PWA reopens the overlay.
 
 The folder a note lands in can differ from the select's `source`, so the name may already be taken there. Pour never replaces the existing note. In the TUI the sub-form stays open with an error. On `pour serve` the capture still saves, with an `autocreate_failed` warning.
 
@@ -806,6 +881,8 @@ __Example coordination:__
 
 This means Pour handles *data capture* and Templater handles *presentation* — each doing what it's best at. Users who don't use Templater still get a fully functional note with clean frontmatter.
 
+When the template has an [[#Archive Table|archive table]], the note Pour writes already holds the log heading and its first row when the command fires. The Templater template must not write that heading itself. With two copies of it, archive and restock refuse the note with `there is more than one "## Log" heading`.
+
 ### Validation Rules
 
 - Template `path` must contain `{{name}}`
@@ -822,6 +899,16 @@ This means Pour handles *data capture* and Templater handles *presentation* — 
 - `format` accepts only `"date"`; any other value is a parse error
 - A `default` on a `format = "date"` field must itself be a valid `YYYY-MM-DD` date, with no surrounding whitespace and not empty. The note writes a default as configured, so ` 2026-09-11 ` or `""` would otherwise reach frontmatter. Leave `default` out to mean unknown
 - `format` on a module field (`[[modules.<name>.fields]]`) is rejected as template-only
+- `archive.folder` is required and names one child folder: not empty, no `/` or `\`, not starting with `.`, which rules out `.`, `..` and the dot-folders Obsidian doesn't index, and nothing the `{{field}}` path-value rule would refuse or change, such as `CON` or `con.old`, a `:`, a control character such as a tab, a trailing `.`, surrounding spaces or `--`
+- `archive.restock` is required. `[]` is allowed. Each entry must be a field of the same template, listed once, whose name passes the key rule below. Template fields left out of `restock` aren't checked
+- `archive.heading` must be one line that starts with `#` and reads as a Markdown heading: 1 to 6 `#`, then a space, a tab or nothing. `#Log` is a tag and `####### Log` isn't a heading, so both fail
+- `archive.labels` keys must be restock field names, `added` or `removed`. A label can't be empty after trimming. The header row can't hold the same header twice, compared after trimming, with newlines read as spaces, so `"g"` and `"g "` collide
+- Every `archive.keys` entry must be non-empty, with no whitespace at either end. Pour matches a frontmatter line on its trimmed key, so `"status "` would never find `status:` and would write a second `status` key. The four key names, `status`, `count`, `last_added` and `last_removed`, must differ from each other, from the template's field names, and from `date` and `name`. `shelf` and `archived` must differ from each other, and nothing else checks them
+- **The key rule.** The four `archive.keys` key names (`status`, `count`, `last_added`, `last_removed`) and every `archive.restock` field name are frontmatter keys archive and restock write. Each must be a key Pour can write and find again on the next write: no whitespace at either end, no `:`, no line break, and no leading `#` or `-`. Pour splits a frontmatter line at its first `:`, so `a:b: 1` reads as the key `a`, and YAML reads a line starting with `#` as a comment and one starting with `-` as a list item. Each of these would add another line on every write. `shelf` and `archived` are values, not keys, and may hold any of them
+- `archive.order`, if present, must be non-empty, with each entry listed once
+- **Warning, not an error.** An `archive.order` entry other than `date`, the `keys.last_added` or `keys.last_removed` key, or a `format = "date"` field of the template gets a warning naming the template and the entry, since Pour only sorts by `YYYY-MM-DD` values. It shows where the `source` warning below shows
+- An archive-enabled field always has a `source`, because `create_template` requires `dynamic_select` and `dynamic_select` requires `source`
+- **Warning, not an error.** An archive-enabled field whose `source` isn't the folder of its template's `path` gets a warning naming the module, the field, the `source` and the folder. It shows in the dashboard's startup overlay and in the configure screen's status line after a save. Pour compares the two after trimming trailing slashes and reading `\` as `/`, and skips a template whose folder holds a `{{token}}` or a strftime `%`
 
 ### Module Validation Rules (Root, Frontmatter, Hooks)
 
@@ -832,8 +919,10 @@ This means Pour handles *data capture* and Templater handles *presentation* — 
 - `update` modules reject `append_under_header`, `append_template`, `append_shallow`, `daily_link`, and any field that is `composite_array`, `list = true`, or targets the body
 - `list = true` is only valid on `text`, `static_select`, and `dynamic_select`
 - `unit` and `goal` are only valid on `counter` fields
+- `order` is only valid on `static_select` and `dynamic_select`, and only as `"shelf"`, `"recent"` or `"listing"`. `"shelf"` needs a `create_template` whose template has an archive table, which a `static_select` never has. Each error names the module and the field
 
-- `base_path` and every `[modules.<name>.platform]` value must be __absolute__ and must not start with `~`
+- `base_path` and every `[modules.<name>.platform]` value must be __absolute__, must not start with `~`, and must not start or end with whitespace. Pour writes to the value as typed, so `" /home/me/notes"` would be a relative path
+- `[vault].base_path` and every `[vault.platform]` value must be __absolute__ by the same rule: `/…`, `C:\…`, `C:/…` or `\\server\share`, each accepted on any OS. `~`, an empty path, a relative path such as `vault`, and a path with leading or trailing whitespace fail the config at load. Every `[vault.platform]` key is checked, not only the running OS's, so a shared config fails the same way on every machine (#87)
 - `module.path` must stay root-relative even when `base_path` is set (no absolute, drive-qualified, UNC, or `..` paths)
 - `[modules.<name>.frontmatter]` values must be a string, number, boolean, or a flat array of those — nested tables and TOML datetimes are rejected
 - `date` is not a permitted `[modules.<name>.frontmatter]` key (auto-injected; use `frontmatter_date_format`)

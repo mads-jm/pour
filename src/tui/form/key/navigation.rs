@@ -271,6 +271,7 @@ pub(super) fn handle_esc(
         return FormAction::None;
     }
     if form_state.dropdown_open {
+        crate::tui::form::shelf::archived::leave(form_state);
         form_state.dropdown_open = false;
         return FormAction::None;
     }
@@ -300,6 +301,7 @@ pub(super) fn handle_esc(
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
 fn close_mode_overlays(form_state: &mut FormState) {
+    crate::tui::form::shelf::archived::leave(form_state);
     form_state.dropdown_open = false;
     form_state.textarea_open = false;
     form_state.textarea_scroll_offset = 0;

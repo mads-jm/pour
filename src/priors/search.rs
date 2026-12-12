@@ -149,7 +149,7 @@ pub fn pick_entries<'a>(entries: &'a [VaultEntry], segment: Option<&Segment>) ->
 /// via Pour's reader.
 async fn fetch_one(transport: &Transport, vault_path: &str) -> Option<Capture> {
     match transport {
-        Transport::Api(client) => {
+        Transport::Api(client, _) => {
             let note = client.read_note_json(vault_path).await.ok()?;
             Some(Capture {
                 frontmatter: frontmatter_from_json(&note.frontmatter),

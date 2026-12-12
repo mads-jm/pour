@@ -6,6 +6,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
 
+pub use crate::config_archive::{ArchiveConfig, ArchiveKeys, FieldOrder};
+
 /// Top-level configuration, deserialized from `config.toml`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
@@ -451,6 +453,12 @@ pub struct FieldConfig {
     /// it (there is no `deny_unknown_fields`).
     #[serde(default)]
     pub format: Option<FieldFormat>,
+    /// The order a select lists its options in: `"shelf"`, `"recent"` or
+    /// `"listing"`. Absent, it is `"shelf"` on an archive-enabled field and
+    /// `"listing"` elsewhere ([`Config::field_order`]). Kept as text so load
+    /// can name the field and say why a value is refused.
+    #[serde(default)]
+    pub order: Option<String>,
 }
 
 impl FieldConfig {
@@ -551,6 +559,10 @@ pub enum FieldFormat {
 pub struct TemplateConfig {
     pub path: String,
     pub fields: Vec<TemplateFieldConfig>,
+    /// `[templates.<n>.archive]`: makes every `dynamic_select` whose
+    /// `create_template` names this template archive-enabled.
+    #[serde(default)]
+    pub archive: Option<ArchiveConfig>,
 }
 
 /// Controls whether a field value goes into YAML frontmatter or the Markdown body.
@@ -731,14 +743,23 @@ impl Config {
     /// alongside the crate version, which conflated the two. No config has ever
     /// declared 1.0.0; `resources/config_archive/` records the real line —
     /// `mads_config_v2.toml` is 0.2.0, `v3` is 0.3.0, and the shipped configs
-    /// are now 0.4.0.
+    /// declared 0.4.0 until they moved to 0.5.0 with this constant.
+    ///
+    /// `0.5.0` is the first version in which `[templates.<name>.archive]`
+    /// changes what Pour writes: autocreate through an archive-enabled template
+    /// seeds the note's log, and a typed value naming an archived note is
+    /// linked instead of created. An older binary ignores the table without a
+    /// word, so a config that relies on it declares `0.5.0`. Pour 1.1 and 1.2
+    /// refuse that, since they compare the minor while the major is 0. Pour
+    /// 1.0.0 and 0.2.x compare only the major, so they load it and still
+    /// ignore the table.
     ///
     /// The schema stays on 0.x deliberately. Under semver, 0.x makes minor the
     /// breaking axis, and that matches reality here: a new `WriteMode` or
     /// `FieldType` variant is a hard parse error on any older binary, so almost
     /// every schema addition breaks old readers. A 1.x track would promise
     /// minor-level backward compatibility the schema cannot keep.
-    pub const CURRENT_CONFIG_VERSION: &'static str = "0.4.0";
+    pub const CURRENT_CONFIG_VERSION: &'static str = "0.5.0";
 
     /// Atomically write `content` to `path`.
     ///
@@ -1935,6 +1956,10 @@ impl Config {
     /// - For `create` mode modules: the parent directory of `module.path` must exist.
     /// - For `append` and `update` mode modules: the file at `module.path` must exist.
     /// - For `dynamic_select` fields with a `source`: the source directory must exist.
+    /// - For archive-enabled fields: `source` must be the template's folder
+    ///   ([`Config::archive_source_warnings`], which reads no files).
+    /// - For archive tables: every `archive.order` entry must be a key Pour
+    ///   expects a date in ([`Config::archive_order_warnings`]).
     ///
     /// Paths containing `{{` (template variables) are skipped entirely — they
     /// cannot be resolved at config-load time.
@@ -1988,6 +2013,8 @@ impl Config {
             }
         }
 
+        warnings.extend(self.archive_source_warnings());
+        warnings.extend(self.archive_order_warnings());
         warnings
     }
 
@@ -2766,16 +2793,20 @@ impl Config {
         }
     }
 
-    /// Check that a module root override is an absolute path.
+    /// Check that a root is an absolute path: `[vault].base_path`, a
+    /// `[vault.platform]` value, or a module's `base_path` or `platform` value.
     ///
     /// Both Unix (`/…`) and Windows (`C:\…`, `\\server\share`) forms are
     /// accepted regardless of the running OS: one `config.toml` describes every
-    /// machine, and `[modules.<n>.platform]` picks between them at runtime.
+    /// machine, and a `platform` table picks between them at runtime.
     ///
     /// `~` is rejected rather than expanded. Pour has no tilde expansion
     /// anywhere — `FsWriter::resolve_path_validated` rejects `~` outright — so
     /// accepting it here would silently create a literal `./~/…` directory.
-    fn validate_absolute_root(path: &str, label: &str, errors: &mut Vec<String>) {
+    ///
+    /// Leading or trailing whitespace is rejected too, but only once the
+    /// trimmed value passes, so `" ~/Vault"` still gets the `~` reason.
+    pub(crate) fn validate_absolute_root(path: &str, label: &str, errors: &mut Vec<String>) {
         let trimmed = path.trim();
 
         if trimmed.is_empty() {
@@ -2800,6 +2831,15 @@ impl Config {
 
         if !(unix_absolute || unc || drive_qualified) {
             errors.push(format!("{label}: must be an absolute path"));
+            return;
+        }
+
+        // The checks above judge the trimmed value, but every writer gets the
+        // raw one, and `" /home/me/Vault"` is a relative path there.
+        if trimmed != path {
+            errors.push(format!(
+                "{label}: path must not have leading or trailing whitespace"
+            ));
         }
     }
 
@@ -2930,6 +2970,23 @@ impl Config {
         // Every write formats `{{date}}` with this, used in the path or not.
         if let Some(fmt) = &self.vault.date_format {
             errors.extend(date_format_error("[vault] date_format", fmt));
+        }
+
+        // The vault root gets the module-root rule. A relative root resolves
+        // against whatever directory Pour was started from, so `~/Vault` would
+        // write into a literal `./~/Vault`. Every OS key is checked, not only
+        // the running one, so a shared config fails the same way everywhere.
+        Self::validate_absolute_root(&self.vault.base_path, "[vault] base_path", &mut errors);
+        if let Some(platform) = &self.vault.platform {
+            let mut os_keys: Vec<&String> = platform.keys().collect();
+            os_keys.sort();
+            for os in os_keys {
+                Self::validate_absolute_root(
+                    &platform[os],
+                    &format!("[vault] platform.{os}"),
+                    &mut errors,
+                );
+            }
         }
 
         for (name, module) in &self.modules {
@@ -3093,6 +3150,8 @@ impl Config {
                         field.name
                     ));
                 }
+
+                errors.extend(self.field_order_error(name, field));
 
                 // `unit` and `goal` are counter vocabulary. On any other type
                 // they would be silently inert.
@@ -3423,6 +3482,10 @@ impl Config {
                             ));
                         }
                     }
+                }
+
+                if let Some(archive) = &template.archive {
+                    archive.validate(name, template, &mut errors);
                 }
             }
         }

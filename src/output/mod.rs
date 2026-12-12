@@ -1,10 +1,13 @@
 pub mod frontmatter;
+pub mod note_edit;
 pub mod template;
 pub mod update;
 
 pub use update::{UpdateOutcome, write_update};
 
-use crate::config::{FieldTarget, FieldType, ModuleConfig, SubFieldConfig, WriteMode};
+use crate::config::{FieldConfig, FieldTarget, FieldType, ModuleConfig, SubFieldConfig, WriteMode};
+use crate::output::frontmatter::FrontmatterValue;
+use crate::output::update::{CounterOp, parse_counter_token, parse_toggle_token};
 use crate::transport::Transport;
 use crate::visibility::visible_field_indices;
 use anyhow::{Result, bail};
@@ -54,14 +57,21 @@ pub async fn write_create(
     if let Some(ref icon) = module.icon {
         // Only inject if no user field is already named "icon" (avoid duplicate YAML keys).
         if !fm_fields.iter().any(|(k, _, _)| k == "icon") {
-            fm_fields.insert(0, ("icon".to_string(), icon.clone(), false));
+            fm_fields.insert(
+                0,
+                (
+                    "icon".to_string(),
+                    FrontmatterValue::Text(icon.clone()),
+                    false,
+                ),
+            );
         }
     }
 
     if module.daily_link == Some(true) && !fm_fields.iter().any(|(k, _, _)| k == "daily") {
         let date_fmt = date_format.unwrap_or("%Y%m%d");
         let daily = format!("[[{}]]", now.format(date_fmt));
-        fm_fields.push(("daily".to_string(), daily, false));
+        fm_fields.push(("daily".to_string(), FrontmatterValue::Text(daily), false));
     }
 
     // Per-module date shape. Absent → `%Y-%m-%d`, byte-identical to the
@@ -188,7 +198,7 @@ pub type FrontmatterComposite<'a> = (String, &'a [SubFieldConfig], Vec<Vec<Strin
 
 /// Scalar frontmatter fields: (key, value, list_flag).
 /// `list_flag` enables comma-split into YAML sequence when true.
-type FmFields = Vec<(String, String, bool)>;
+type FmFields = Vec<(String, FrontmatterValue, bool)>;
 
 /// Partition field values into frontmatter pairs, composite frontmatter, and body strings.
 ///
@@ -271,6 +281,7 @@ fn partition_fields<'a>(
 
         match target {
             FieldTarget::Frontmatter => {
+                let value = typed_value(field_cfg, value);
                 fm_fields.push((field_cfg.name.clone(), value, field_cfg.list));
             }
             FieldTarget::Body => {
@@ -304,6 +315,37 @@ fn partition_fields<'a>(
     }
 
     (fm_fields, fm_composites, body_parts)
+}
+
+/// A frontmatter value as create writes it for `field`'s type.
+///
+/// A `number` or `counter` that reads as a finite number, and a `toggle` that
+/// reads as a boolean, are typed, so they land bare and normalized the way
+/// update mode writes them: `18.0` as `18`, `yes` as `true`. A counter has no
+/// prior value on a new note, so `16` and `=16` both mean 16. Anything else,
+/// and every other field type, stays text and is quoted when it looks like a
+/// number or boolean. A whitespace-only value on one of the three typed fields
+/// is blank, as update mode reads it, and writes no key.
+fn typed_value(field: &FieldConfig, value: String) -> FrontmatterValue {
+    let typed = matches!(
+        field.field_type,
+        FieldType::Number | FieldType::Toggle | FieldType::Counter
+    );
+    if typed && value.trim().is_empty() {
+        return FrontmatterValue::Text(String::new());
+    }
+    match field.field_type {
+        FieldType::Number => FrontmatterValue::number_or_text(&value),
+        FieldType::Toggle => match parse_toggle_token(&value) {
+            Ok(flag) => FrontmatterValue::Bool(flag),
+            Err(_) => FrontmatterValue::Text(value),
+        },
+        FieldType::Counter => match parse_counter_token(&value) {
+            Ok(CounterOp::Increment(n) | CounterOp::Set(n)) => FrontmatterValue::Number(n),
+            Err(_) => FrontmatterValue::Text(value),
+        },
+        _ => FrontmatterValue::Text(value),
+    }
 }
 
 /// Wrap a value in Obsidian wikilink syntax: `[[value]]`.

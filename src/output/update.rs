@@ -15,7 +15,7 @@ use anyhow::{Result, anyhow, bail};
 use chrono::DateTime;
 
 use crate::config::{FieldConfig, FieldType, ModuleConfig, WriteMode};
-use crate::output::frontmatter::{FrontmatterValue, format_number, read_frontmatter};
+use crate::output::frontmatter::{FrontmatterValue, format_number, read_frontmatter_uncommented};
 use crate::output::{apply_wikilink, template};
 use crate::transport::fs::FsWriter;
 use crate::transport::{Transport, TransportMode, TransportPatchError, TransportReadError};
@@ -169,12 +169,16 @@ impl UpdateOutcome {
 /// of the existing note at the resolved `path`.
 ///
 /// `fallback_root` is the filesystem root this module's notes live under —
-/// `module.base_path` if it overrides, otherwise the vault's. It exists because
-/// `Transport::Api` carries no vault path of its own, so the API path has no
-/// `FsWriter` to degrade *to* without being handed one (spec §2.1).
+/// `module.base_path` if it overrides, otherwise the vault's. It is what the API
+/// path degrades *to* (spec §2.1); the vault folder `Transport::Api` carries is
+/// only for moving notes.
 ///
 /// `now` is passed explicitly so `captured_at`-derived timestamps from the
 /// server thread through, exactly as `write_create`/`write_append` do.
+///
+/// Current values are read without a trailing YAML comment
+/// ([`read_frontmatter_uncommented`]), so `glasses: 3  # water` adds to `3`.
+/// The patch replaces the whole line, so a rewritten key loses its comment.
 pub async fn write_update(
     transport: &Transport,
     module: &ModuleConfig,
@@ -191,7 +195,7 @@ pub async fn write_update(
     let fallback = FsWriter::new(PathBuf::from(fallback_root));
 
     let content = read_note(transport, &fallback, &vault_path).await?;
-    let current = read_frontmatter(&content).ok_or_else(|| {
+    let current = read_frontmatter_uncommented(&content).ok_or_else(|| {
         anyhow!(
             "{vault_path} has no frontmatter block — add the properties in Obsidian first \
              (pour only ever mutates existing properties, it never restructures a note)"

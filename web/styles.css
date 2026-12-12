@@ -369,6 +369,44 @@ button:focus-visible {
   text-align: center;
 }
 
+/* ── Notices: stay until tapped, stack top to bottom ── */
+.notices {
+  position: fixed;
+  top: calc(8px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100vw - 32px);
+  max-width: 480px;
+  max-height: 60vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 100;
+  pointer-events: none;
+}
+
+.notice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 0.85rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.notice-title { color: var(--danger); font-weight: 600; }
+.notice-hint { color: var(--text-muted); font-size: 0.75rem; }
+
 /* ── Preset chips ── */
 .preset-chip-row {
   display: flex;

@@ -167,8 +167,8 @@ async fn write_create_produces_file_with_frontmatter_and_body() {
         "should have brew_method in frontmatter"
     );
     assert!(
-        content.contains("rating: \"4\""),
-        "should have rating in frontmatter (quoted numeric)"
+        content.contains("rating: 4\n"),
+        "should have rating in frontmatter (bare number)"
     );
     assert!(content.contains("date:"), "should have auto-injected date");
 
@@ -1895,4 +1895,129 @@ prompt = "Title"
         std::fs::read_to_string(vault.path().join(&first)).unwrap(),
         before
     );
+}
+
+// ── A device-name filename fails the write (#71) ─────────────────────────────
+
+/// A create module and an append module whose filename is the `bean` field.
+fn device_config(base_path: &str) -> Config {
+    let toml = format!(
+        r#####"
+[vault]
+base_path = "{base_path}"
+
+[modules.coffee]
+mode = "create"
+path = "Coffee/{{{{bean}}}}.md"
+
+[[modules.coffee.fields]]
+name = "bean"
+field_type = "text"
+prompt = "Bean"
+
+[modules.notes]
+mode = "create"
+path = "Notes/{{{{bean}}}}"
+
+[[modules.notes.fields]]
+name = "bean"
+field_type = "text"
+prompt = "Bean"
+
+[modules.log]
+mode = "append"
+path = "Journal/{{{{bean}}}}.md"
+append_under_header = "## Log"
+append_template = "- {{{{bean}}}}"
+
+[[modules.log.fields]]
+name = "bean"
+field_type = "text"
+prompt = "Bean"
+"#####
+    );
+    Config::from_toml(&toml).expect("test config should parse")
+}
+
+/// Write `module` with `bean`, over the filesystem into an empty vault.
+/// Returns the result and whether the vault is still empty.
+async fn write_bean(module: &str, bean: &str) -> (anyhow::Result<String>, bool) {
+    let tmp = TempDir::new().unwrap();
+    let base = tmp.path().to_str().unwrap().replace('\\', "/");
+    let config = device_config(&base);
+    let module = &config.modules[module];
+    let transport = Transport::Fs(pour::transport::fs::FsWriter::new(tmp.path().to_path_buf()));
+    let fields = HashMap::from([("bean".to_string(), bean.to_string())]);
+    let now = Local.with_ymd_and_hms(2026, 12, 9, 8, 5, 3).unwrap();
+    let (composites, none) = (CompositeData::new(), HashMap::new());
+    let result = if module.mode == pour::config::WriteMode::Append {
+        write_append(
+            &transport,
+            module,
+            &fields,
+            &composites,
+            None,
+            &none,
+            &none,
+            now,
+        )
+        .await
+    } else {
+        write_create(
+            &transport,
+            module,
+            &fields,
+            &composites,
+            None,
+            &none,
+            &none,
+            now,
+        )
+        .await
+    };
+    let empty = std::fs::read_dir(tmp.path()).unwrap().next().is_none();
+    (result, empty)
+}
+
+#[tokio::test]
+async fn a_device_name_filename_fails_the_create_and_names_the_path() {
+    for (module, bean, rendered) in [
+        ("coffee", "CON", "Coffee/CON.md"),
+        ("coffee", "con.txt", "Coffee/con.txt.md"),
+        ("notes", "CON", "Notes/CON"),
+    ] {
+        let (result, empty) = write_bean(module, bean).await;
+        let err = result.expect_err("a device name can't be a filename");
+        assert!(err.to_string().contains(rendered), "{bean:?}: {err}");
+        assert!(empty, "{bean:?}: nothing is written");
+    }
+}
+
+#[tokio::test]
+async fn a_device_name_filename_fails_the_append_and_names_the_path() {
+    let (result, empty) = write_bean("log", "Nul").await;
+    let err = result.expect_err("a device name can't be a filename");
+    assert!(err.to_string().contains("Journal/Nul.md"), "{err}");
+    assert!(empty);
+}
+
+#[tokio::test]
+async fn a_name_that_only_starts_like_a_device_still_writes() {
+    for (bean, file) in [
+        ("Console", "Coffee/Console.md"),
+        ("COM10", "Coffee/COM10.md"),
+    ] {
+        let (result, _) = write_bean("coffee", bean).await;
+        assert_eq!(result.unwrap(), file);
+    }
+}
+
+#[tokio::test]
+async fn a_trailing_dot_title_writes_into_a_folder_like_its_plain_name() {
+    // `Notes/{{bean}}` with `Done.` renders `Notes/Done`, which has no `.`, so
+    // `write_create` files it under that folder, as it does for `Done`.
+    let (dotted, _) = write_bean("notes", "Done.").await;
+    let (plain, _) = write_bean("notes", "Done").await;
+    assert_eq!(dotted.unwrap(), "Notes/Done/20261209 08-05-03.md");
+    assert_eq!(plain.unwrap(), "Notes/Done/20261209 08-05-03.md");
 }

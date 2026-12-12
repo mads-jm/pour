@@ -290,3 +290,89 @@ fn startup_warnings_e_opens_configure_for_warned_module() {
     let me_idx = app.module_keys.iter().position(|k| k == "me").unwrap();
     assert_eq!(app.selected_module, me_idx);
 }
+
+// ── `a`: the shelf screen ──
+
+/// [`DASH_TOML`] with a `bean` select whose template has an archive table.
+fn shelf_app() -> App {
+    let toml = format!(
+        "{DASH_TOML}\n\
+[[modules.coffee.fields]]\nname = \"pick\"\nfield_type = \"dynamic_select\"\nprompt = \"Pick\"\nsource = \"Beans\"\nallow_create = true\ncreate_template = \"bean\"\n\n\
+[templates.bean]\npath = \"Beans/{{{{name}}}}.md\"\n\n\
+[[templates.bean.fields]]\nname = \"price\"\nfield_type = \"number\"\nprompt = \"Price\"\n\n\
+[templates.bean.archive]\nfolder = \"archive\"\nrestock = [\"price\"]\n"
+    );
+    let config = Config::from_toml(&toml).expect("parse");
+    let transport = Transport::Fs(FsWriter::new(std::path::PathBuf::from("/tmp/vault")));
+    App::new(
+        config,
+        transport,
+        History::load_from(std::path::PathBuf::from("/tmp/test-dash-history.json")),
+        Presets::empty(),
+        FieldPresets::empty(),
+    )
+}
+
+fn draw(app: &App, width: u16, height: u16) -> Vec<String> {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| pour::tui::dashboard::render(app, frame))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    (0..height)
+        .map(|y| {
+            (0..width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect()
+}
+
+#[test]
+fn a_opens_the_shelf_screen_only_when_there_is_a_shelf() {
+    assert_eq!(
+        handle_key(&mut make_app(), key(KeyCode::Char('a'))),
+        DashboardAction::None
+    );
+    assert_eq!(
+        handle_key(&mut shelf_app(), key(KeyCode::Char('a'))),
+        DashboardAction::Shelf
+    );
+}
+
+#[test]
+fn the_footer_fits_a_shelf_at_80_columns_in_filesystem_mode() {
+    let footer = draw(&shelf_app(), 80, 24)[22].clone();
+    assert_eq!(
+        footer.trim_end(),
+        " ↑↓ navigate  Enter select  r refresh  o open  a shelf  s serve  ? help  q quit"
+    );
+    let footer = draw(&make_app(), 80, 24)[22].clone();
+    assert_eq!(
+        footer.trim_end(),
+        " ↑↓ navigate  Enter select  r refresh  o open  s serve  ? help  q quit"
+    );
+}
+
+#[test]
+fn the_help_overlay_lists_a_only_when_there_is_a_shelf() {
+    let mut app = shelf_app();
+    app.help_open = true;
+    let rows = draw(&app, 80, 24);
+    let o = rows
+        .iter()
+        .position(|r| r.contains("o         open vault in Obsidian"))
+        .expect("the help lists o");
+    assert!(
+        rows[o + 1].contains("a         shelf screen"),
+        "a follows o: {rows:#?}"
+    );
+    let mut app = make_app();
+    app.help_open = true;
+    assert!(
+        !draw(&app, 80, 24)
+            .iter()
+            .any(|r| r.contains("shelf screen"))
+    );
+}

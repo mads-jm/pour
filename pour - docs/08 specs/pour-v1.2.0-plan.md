@@ -4,8 +4,8 @@ tags:
   - release
   - v1
 date created: Tuesday, December 8th 2026
-date modified: Wednesday, December 9th 2026
-status: active
+date modified: Friday, December 11th 2026
+status: shipped — v1.2.0, merged 2026-12-09 in PR #52
 ---
 
 # V1.2.0 Release Plan

@@ -199,6 +199,28 @@ async fn floats_are_allowed_and_integral_results_stay_bare() {
     );
 }
 
+/// A counter on a note create wrote (`water: 16`, bare) adds to the same
+/// number as on one written before #83 (`water: "16"`, quoted).
+#[tokio::test]
+async fn counter_adds_to_a_bare_or_quoted_number_alike() {
+    for current in ["16", "\"16\""] {
+        let note = DAILY_NOTE.replace("water: null", &format!("water: {current}"));
+        let (dir, config) = fixture(Some(&note));
+        let transport = fs_transport(&dir);
+
+        let outcome = capture(&dir, &config, &transport, &[("water", "8")])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            outcome.echoes,
+            vec!["water: 24/96 oz".to_string()],
+            "{current}"
+        );
+        assert!(note_after(&dir).contains("water: 24\n"), "{current}");
+    }
+}
+
 #[tokio::test]
 async fn toggle_writes_a_bare_boolean() {
     let (dir, config) = fixture(Some(DAILY_NOTE));
@@ -416,7 +438,10 @@ async fn an_api_that_cannot_serve_the_patch_degrades_to_the_filesystem() {
     // Port 19877 is closed: every request fails to connect, which is how an
     // API that has gone away — or a plugin that cannot serve the operation —
     // reaches `write_update`. Either way the capture must land on disk.
-    let transport = Transport::Api(ApiClient::new(19877, "unused".to_string()).unwrap());
+    let transport = Transport::Api(
+        ApiClient::new(19877, "unused".to_string()).unwrap(),
+        FsWriter::new(dir.path().to_path_buf()),
+    );
 
     let outcome = capture(&dir, &config, &transport, &[("water", "16")])
         .await
@@ -447,4 +472,95 @@ async fn echo_line_is_the_one_shot_confirmation_shape() {
         .unwrap();
 
     assert_eq!(outcome.echo_line(), "water: 64/96 oz · ✓ 20260805.md");
+}
+
+// ─── Trailing comments (#72) ─────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_counter_adds_to_a_commented_value_and_drops_the_comment() {
+    let note = DAILY_NOTE.replace("water: null", "water: 3  # glasses");
+    let (dir, config) = fixture(Some(&note));
+    let transport = fs_transport(&dir);
+
+    let outcome = capture(&dir, &config, &transport, &[("water", "1")])
+        .await
+        .expect("the comment is not part of the number");
+
+    assert_eq!(outcome.echoes, vec!["water: 4/96 oz".to_string()]);
+    // The rewritten line loses its comment (user decision 2), and nothing
+    // else in the note moves.
+    assert_eq!(
+        note_after(&dir),
+        DAILY_NOTE.replace("water: null", "water: 4")
+    );
+}
+
+#[tokio::test]
+async fn a_counter_adds_to_a_commented_value_over_the_api() {
+    let note = DAILY_NOTE.replace("water: null", "water: 3  # glasses");
+    let (dir, config) = fixture(Some(&note));
+    // GETs read the note on disk; the PATCH is answered without touching it,
+    // so its body is the value the plan computed.
+    let api = crate::obsidian::Obsidian::over(dir.path(), |r| {
+        (r.method == "PATCH").then_some(crate::obsidian::Reply::Status(204))
+    });
+    let transport = api.transport(dir.path());
+
+    let outcome = capture(&dir, &config, &transport, &[("water", "1")])
+        .await
+        .expect("the comment is not part of the number");
+
+    assert!(!outcome.degraded);
+    assert_eq!(outcome.echoes, vec!["water: 4/96 oz".to_string()]);
+    let patches: Vec<_> = api
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "PATCH")
+        .collect();
+    assert_eq!(patches.len(), 1, "{patches:?}");
+    assert_eq!(patches[0].path, "/vault/daily/20260805.md");
+    assert_eq!(patches[0].body, b"4");
+}
+
+#[tokio::test]
+async fn a_hash_inside_quotes_or_without_a_space_is_part_of_the_value() {
+    // Read whole, neither value is a number, so the add refuses rather than
+    // cutting `# 4` or `#4` off and adding to `3`.
+    for value in [r#""3 # 4""#, "3#4"] {
+        let note = DAILY_NOTE.replace("water: null", &format!("water: {value}"));
+        let (dir, config) = fixture(Some(&note));
+        let transport = fs_transport(&dir);
+
+        let err = capture(&dir, &config, &transport, &[("water", "1")])
+            .await
+            .expect_err("the whole value is not a number");
+
+        assert!(
+            err.to_string().contains("cannot increment"),
+            "{value}: {err}"
+        );
+        assert_eq!(note_after(&dir), note, "{value}");
+    }
+}
+
+// ─── A device-name filename (#71) ────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_device_name_filename_fails_the_update_and_names_the_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let toml = HABIT_TOML
+        .replace(
+            "/replaced/at/runtime",
+            &dir.path().to_string_lossy().replace('\\', "\\\\"),
+        )
+        .replace("daily/%Y%m%d.md", "daily/con.md");
+    let config = Config::from_toml(&toml).expect("load doesn't check device names");
+    let transport = fs_transport(&dir);
+
+    let err = capture(&dir, &config, &transport, &[("water", "1")])
+        .await
+        .expect_err("a device name can't be a filename");
+
+    assert!(err.to_string().contains("daily/con.md"), "{err}");
+    assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
 }

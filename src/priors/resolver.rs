@@ -287,16 +287,30 @@ fn filled<'k, 'v>(
 }
 
 /// Whether a prior agrees with the form's (non-empty) value on one key.
+///
+/// On a `number` field, an `Equality` key compares the two values as numbers
+/// when both parse as finite ones, so a form's `18.0` agrees with a stored
+/// `18`, an older note's quoted `"18.0"`, and the API's JSON `18` alike. A
+/// value that isn't a finite number on either side falls back to text.
 fn key_agrees(cap: &Capture, key: &MatchKey, target: &str) -> bool {
     let Some(stored) = cap.scalar(&key.field) else {
         return false;
     };
     match key.mode {
+        MatchMode::Equality if key.numeric => match (finite(stored), finite(target)) {
+            (Some(a), Some(b)) => a == b,
+            _ => stored.trim() == target,
+        },
         MatchMode::Equality => stored.trim() == target,
         // Strip both sides so `[[Onyx]]` (stored) matches `Onyx` (form), and an
         // aliased/fragmented stored link matches the bare target.
         MatchMode::Wikilink => strip_wikilink(stored) == strip_wikilink(target),
     }
+}
+
+/// `value` as a finite number, if it parses as one.
+fn finite(value: &str) -> Option<f64> {
+    value.trim().parse::<f64>().ok().filter(|n| n.is_finite())
 }
 
 /// Column order (§5): higher score first; on equal score, the prior agreeing on

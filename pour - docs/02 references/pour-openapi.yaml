@@ -171,7 +171,7 @@ paths:
                 vault:
                   date_format: "%Y%m%d"
                   transport_mode: API
-                config_version: "0.4.0"
+                config_version: "0.5.0"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -188,6 +188,19 @@ paths:
         A listing that succeeds is the answer even when it holds no notes, so an
         empty source folder returns `tier: transport` with `options: []`. The
         cache answers only when the listing errors.
+
+        `options` follows the field's `order` (contract §6.3). Shelf order, the
+        default on a field whose `create_template` has an archive table, lists
+        the on-shelf notes oldest first by the template's `archive.order` date
+        keys, undated notes last. To sort, the server reads each listed note one
+        at a time, up to 500, so over the API a call costs 1 + min(N, 500)
+        requests to Obsidian; the `cache` and `empty` tiers send no reads and
+        keep the listing order. Recent order (`order = "recent"`) lists the
+        options the field last picked first, newest first, from the server
+        host's `~/.pour/cache/recent_options.json`, then the rest in listing
+        order, on the `transport` and `cache` tiers, with no read beyond the
+        listing. Every other field, and `order = "listing"`, keeps the listing
+        order. The response carries names only, with no dates.
       parameters:
         - name: module
           in: path
@@ -488,15 +501,52 @@ paths:
                   code: not_found
                   message: "Unknown module."
         "409":
-          description: Same `Idempotency-Key` is currently being processed.
+          description: >
+            Two codes, told apart by `error.code`, not by status.
+            `idempotency_replay_in_flight`: the same `Idempotency-Key` is
+            currently being processed; worth retrying after a short delay.
+            `note_exists`: a `create` module's rendered path already holds
+            something: a note or a file that isn't UTF-8 on either transport,
+            or a folder over the filesystem. Nothing is written, `message`
+            names the vault-relative path, and there are no `details`. For a
+            folder the message says "folder", not "note". Final: the same
+            capture gets it again, so don't retry it (contract §6.4, rounds 12
+            and 13).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                idempotency_replay_in_flight:
+                  value:
+                    error:
+                      code: idempotency_replay_in_flight
+                      message: "This Idempotency-Key is currently being processed."
+                note_exists:
+                  value:
+                    error:
+                      code: note_exists
+                      message: "A note already exists at Coffee/20260425.md."
+                note_exists_folder:
+                  value:
+                    error:
+                      code: note_exists
+                      message: "A folder already exists at Coffee/20260425.md."
+        "422":
+          description: >
+            `invalid_path`: the rendered filename is a Windows device name
+            (`CON`, `nul.md`), in any mode, on either transport. Nothing is
+            written, `message` names the vault-relative path, and there are no
+            `details`. Final: the same capture renders the same name, so don't
+            retry it unchanged (contract §6.4, round 13).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
               example:
                 error:
-                  code: idempotency_replay_in_flight
-                  message: "This Idempotency-Key is currently being processed."
+                  code: invalid_path
+                  message: "Can't save to Coffee/CON.md: CON.md is a Windows device name, which can't be a filename."
         "413":
           description: Request body exceeds the 1 MiB limit.
           content:
@@ -520,11 +570,12 @@ paths:
         "500":
           description: >
             `write_error` when the engine write fails, including transport
-            failures, a missing target note in `update` mode, and a `create`
-            capture whose path already holds a note (`engine_error` reads
-            `a note already exists at <vault path>`, on both transports). This
-            endpoint never returns 502. `internal_error` when the request body cannot be
-            read.
+            failures, a missing target note in `update` mode, and a missing
+            note or heading in `append` mode. A `create` capture whose path
+            already holds something gets `409 note_exists` instead, and a
+            rendered filename that is a Windows device name gets
+            `422 invalid_path`. This endpoint never returns 502. `internal_error` when
+            the request body cannot be read.
           content:
             application/json:
               schema:
@@ -534,7 +585,7 @@ paths:
                   code: write_error
                   message: "Engine write failed."
                   details:
-                    engine_error: "a note already exists at Coffee/20260425.md"
+                    engine_error: "Daily/20260425.md doesn't exist yet — open Obsidian or create the note first. Pour never creates it: your daily-note template owns its shape."
 
   /history:
     get:
@@ -1098,11 +1149,11 @@ components:
         config_version:
           type: string
           description: >
-            Version of the pour config schema (e.g. `"0.4.0"`). The PWA may
+            Version of the pour config schema (e.g. `"0.5.0"`). The PWA may
             use this to detect incompatible config shapes across updates.
             Falls back to `"0.1.0"` when the config file has no
             `config_version` key.
-          example: "0.4.0"
+          example: "0.5.0"
 
     Module:
       type: object
@@ -1700,7 +1751,9 @@ components:
             Machine-readable warning slug: `"autocreate_failed"`,
             `"history_record_failed"`, `"frontmatter_update_notice"` (an
             `update` write inserted a key the note lacked, or fell back from
-            the API to the filesystem), or `"post_write_shell_failed"`.
+            the API to the filesystem), `"post_write_shell_failed"`, or
+            `"option_archived"` (a `dynamic_select` value named a note in its
+            archive folder; the capture links it and no note was created).
           example: autocreate_failed
         field:
           type: ["string", "null"]
@@ -2003,6 +2056,8 @@ components:
             - write_error
             - internal_error
             - idempotency_replay_in_flight
+            - note_exists
+            - invalid_path
             - read_error
           description: >
             Machine-readable error slug. Sub-codes of `validation_failed`

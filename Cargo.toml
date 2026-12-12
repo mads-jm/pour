@@ -1,6 +1,6 @@
 [package]
 name = "pour"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2024"
 
 [[bin]]
@@ -52,5 +52,7 @@ alsa = "0.11"
 
 [dev-dependencies]
 pour = { path = ".", features = ["test-guard"] }
+# TLS for the tests' stand-in Obsidian. Same version reqwest pulls in.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

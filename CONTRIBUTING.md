@@ -110,7 +110,7 @@ Pour has no hardcoded knowledge of specific modules. All modules, fields, paths,
 Documentation lives in `pour - docs/`, an Obsidian vault with numbered folders:
 
 ```
-00 index/         Index files linking into each section
+00 index/         Obsidian .base views for most folders, and the backlog board
 01 concepts/      Explanatory notes (why things work the way they do)
 02 references/    Field types, library APIs, config schema
 03 guides/        How-to guides (config-to-vault, phone capture, adding field types, design language)
@@ -140,7 +140,7 @@ Documentation lives in `pour - docs/`, an Obsidian vault with numbered folders:
 
 3. **Use wikilinks for internal references.** Link to other vault docs with `[[doc-name]]` syntax, not relative file paths. This keeps the Obsidian graph connected.
 
-4. **Index files must stay current.** When adding a new doc, add a link in the corresponding `00 index/` file.
+4. **Index notes must stay current.** When adding a new doc, link it from its folder's index note, such as `08 specs/SPECS.md` or `02 references/REFERENCES.md`. The `.base` views in `00 index/` filter by folder, so they pick up a new note on their own.
 
 5. **Reports are frozen.** Files in `06 reports/` are historical records. Never modify them.
 

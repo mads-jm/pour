@@ -98,3 +98,58 @@ fn the_listing_keeps_dot_names_so_autocreate_sees_them() {
         ]
     );
 }
+
+// ── Listing the vault root (#88) ────────────────────────────────────────────
+
+/// A vault with one note at the root and one in `Beans/`.
+fn rooted_vault() -> tempfile::TempDir {
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::write(vault.path().join("a.md"), "a").unwrap();
+    std::fs::create_dir(vault.path().join("Beans")).unwrap();
+    std::fs::write(vault.path().join("Beans/b.md"), "b").unwrap();
+    vault
+}
+
+/// The stand-in refuses what the plugin refuses: a path after `/vault/` that
+/// starts with `/`. Without this, a regression to `/vault//` would pass.
+#[tokio::test]
+async fn the_stand_in_refuses_a_vault_path_that_starts_with_a_slash() {
+    let vault = rooted_vault();
+    let obsidian = crate::obsidian::Obsidian::over(vault.path(), |_| None);
+    let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+
+    for (path, status) in [
+        ("/vault//", 400),
+        ("/vault//Beans/", 400),
+        ("/vault/%2FBeans/", 400),
+        ("/vault/", 200),
+        ("/vault/Beans/", 200),
+        // The plugin collapses an interior `//`, so this is not refused.
+        ("/vault/Beans//", 200),
+    ] {
+        let url = format!("https://127.0.0.1:{}{path}", obsidian.port);
+        let resp = client.get(&url).send().await.unwrap();
+        assert_eq!(resp.status().as_u16(), status, "GET {path}");
+    }
+}
+
+#[tokio::test]
+async fn listing_the_vault_root_sends_one_slash() {
+    let vault = rooted_vault();
+    let obsidian = crate::obsidian::Obsidian::over(vault.path(), |_| None);
+    let transport = obsidian.transport(vault.path());
+
+    let root = transport.list_directory("").await.unwrap();
+    assert_eq!(root, ["Beans/", "a.md"]);
+    let entries = transport.list_directory_entries("").await.unwrap();
+    let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["Beans", "a"]);
+    let beans = transport.list_directory("Beans").await.unwrap();
+    assert_eq!(beans, ["b.md"]);
+
+    let paths: Vec<_> = obsidian.requests().into_iter().map(|r| r.path).collect();
+    assert_eq!(paths, ["/vault/", "/vault/", "/vault/Beans/"]);
+}

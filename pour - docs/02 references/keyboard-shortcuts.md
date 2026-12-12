@@ -9,7 +9,7 @@ date modified: Saturday, October 3rd 2026, 6:47:20 am
 
 # Keyboard Shortcuts
 
-Complete hotkey reference for all Pour TUI screens. Source: `src/tui/dashboard.rs`, `src/tui/form/` (`key/`, `overlays/`), `src/tui/configure/key/`, `src/tui/summary.rs`, `src/tui/loop_.rs`.
+Complete hotkey reference for all Pour TUI screens. Source: `src/tui/dashboard.rs`, `src/tui/form/` (`key/`, `overlays/`), `src/tui/configure/key/`, `src/tui/summary.rs`, `src/tui/shelf_screen/key.rs`, `src/tui/loop_.rs`.
 
 ---
 
@@ -36,6 +36,7 @@ The main screen reached by running `pour` with no arguments.
 | `n` | Add a new module |
 | `r` | Refresh transport (re-probe API connection). Only shown in the footer when not on the API, but works either way |
 | `o` | Open vault in Obsidian (fires `obsidian://` URL) |
+| `a` | Open the shelf screen: its picker, or with one shelf, that shelf. Only when the config has a shelf, a `dynamic_select` whose `create_template` has an archive table and whose `source` isn't the vault root (a lone `\`); otherwise it does nothing, and its footer hint (`a shelf`) and help line are hidden |
 | `s` | Serve the PWA. The TUI suspends and the server runs in the terminal on port 8421 until you press `Ctrl+C`. With no request open, the dashboard comes back at once. A request still open 5 s after `Ctrl+C` is stopped, and the dashboard comes back with a warning that a capture sent just before may already be saved |
 | `q` | Quit |
 | `?` | Toggle help overlay |
@@ -129,7 +130,46 @@ Other characters are ignored on a toggle.
 | `Esc` | Close dropdown |
 | Printable characters | Filter options and open the dropdown (`static_select` or `dynamic_select` with `allow_create = true`) |
 | `Backspace` | Trim search buffer (`allow_create = true`) |
-| `Enter` (with search text) | Pick the highlighted match. With no match, use the typed text as a new value: `static_select` appends it to the field's `options` in `config.toml`, and a field with `create_template` opens the sub-form overlay instead (`allow_create = true`) |
+| `Enter` (with search text) | Pick the highlighted match. With no match, use the typed text as a new value: `static_select` appends it to the field's `options` in `config.toml`, and a field with `create_template` opens the sub-form overlay instead (`allow_create = true`). On a field whose template has an archive table, a name in the archive folder opens the archived-option prompt instead |
+| `Ctrl+D` | Archive the highlighted option: opens the archive date prompt. Only while the dropdown is open, on a `dynamic_select` whose `create_template` has an archive table (footer hint: `^D archive`). On other fields and the preset row it does nothing and types no `d`. On an archived option it does nothing either, and its hint hides. When the options came from the cache, the status line says the vault is unavailable |
+| `Ctrl+E` | Show or hide the field's archived options, after the on-shelf ones, dimmed, each with its `last_removed` date on the right (`—` when unknown), newest first. Same fields as `Ctrl+D` (footer hint: `^E show archived` / `^E hide archived`). The first press in a form lists the archive folder and reads each archived note's date (up to 500 notes), and the UI waits for it. Later presses reuse that list. Closing the dropdown hides them again. With an empty or missing archive folder the dropdown says `no archived options`. On other fields, the preset row, text fields, open textareas and search buffers it does nothing and types no `e`. When the options came from the cache, the status line says the vault is unavailable |
+| `Enter` on an archived option | Opens the archived-option prompt for it. This is the only way to pick an archived option from the list: leaving the dropdown any other way while one is highlighted puts back the value the field held before. That covers `Esc`, `Tab`, `Shift+Tab`, `Ctrl+E`, a preset that skips the field, and a cancelled sub-form. `Ctrl+S` saves that earlier value into a preset. With search text, `Enter` opens the prompt when the option it would take is archived |
+
+### Archive Date Prompt
+
+Opens on `Ctrl+D`, or `a` on the shelf screen. It names the option and holds today's date as `YYYY-MM-DD`, under the log's `removed` header. It takes every key while open, so it is drawn at any terminal size: in a terminal too small for the whole box, the box shrinks to fit and keeps its key hints, and a long refusal is cut short first. The archived-option prompt below works the same way.
+
+| Key | Action |
+|-----|--------|
+| Printable characters | Type into the date |
+| `Backspace` | Delete character before cursor |
+| `Left` / `Right`, `Home` / `End` | Move cursor |
+| `Enter` | Archive the option with this date. A date the log refuses keeps the prompt open with the reason |
+| `Esc` | Cancel; nothing is written |
+
+### Archived-option Prompt
+
+Opens when `Enter` confirms a typed name that is in the field's archive folder, or on an archived option the dropdown shows after `Ctrl+E`. It takes every key while open.
+
+| Key | Action |
+|-----|--------|
+| `r` | Restock: open the restock overlay. In a terminal smaller than 30 by 10 the prompt says so and nothing opens |
+| `o` | Use once: link the archived note in this capture. Nothing in the vault changes |
+| `Esc` | Cancel; the field, the typed text and the dropdown are as they were |
+
+### Restock Overlay
+
+Opens on `r` in the archived-option prompt, or `r` on the shelf screen. The first row is `added`, holding today, then one row per restock field, under its template prompt. Rows take input as they do in the sub-form overlay, except that a `Ctrl` letter types nothing. `Ctrl` with `Alt` still types, since Windows reports AltGr characters such as `@` that way. A new value typed into an `allow_create` `static_select` row joins that template field's `options` in `config.toml` once the restock writes its row, as it does after the sub-form's create.
+
+| Key | Action |
+|-----|--------|
+| `Down` / `Tab` | Next row (wraps) |
+| `Up` / `Shift+Tab` | Previous row (wraps) |
+| Printable characters | Type into the row (`number` accepts only digits, `.` and `-`) |
+| `Backspace` | Delete character before cursor |
+| `Left` / `Right` | Move cursor; on a `static_select` row, cycle options |
+| `Enter` | Advance to next row; on `[ restock ]`, restock the option and link it. A refused date or value keeps the overlay open with the reason |
+| `Esc` | Cancel; nothing is written |
 
 ### Sub-form Overlay (create_template)
 
@@ -219,6 +259,39 @@ Presets grouped by the module's `preset_axes`, one level per axis.
 |-----|--------|
 | `y` / `Y` | Confirm delete |
 | `n` / `N` / `Esc` | Cancel |
+
+---
+
+## Shelf Screen
+
+Opened with `pour shelf [<template>]`, or `a` on the dashboard ([[pour-option-archive]] §8.3). A shelf is a template with an archive table and a folder a `dynamic_select` lists it from.
+
+### Shelf Picker
+
+Shown when there is more than one shelf to choose from: every shelf, or with `pour shelf <template>`, that template's.
+
+| Key | Action |
+|-----|--------|
+| `Up` / `Down` | Move |
+| `Enter` | Open the highlighted shelf. It lists the folder and its archive folder and reads each note, and the screen waits for it |
+| `q` / `Esc` | Back to the dashboard, or out of Pour when started from `pour shelf` |
+
+### Shelf
+
+The on-shelf options, then the archived ones, with the highlighted option's log and rollups below. The footer shows only the keys that act on the highlighted row.
+
+| Key | Action |
+|-----|--------|
+| `Up` / `Down` | Move through the on-shelf list, then the archived one. The history pane follows. Under a filter, only the rows it shows |
+| `a` | Archive the highlighted option: opens the archive date prompt. On-shelf options that were read only |
+| `r` | Restock the highlighted option: opens the restock overlay. On an archived option it comes back to the shelf; on an on-shelf one, its open bag is closed on the new `added` date and a new row is added. In a terminal smaller than 30 by 10 the status line says so and nothing opens |
+| `f` | Run the highlighted option's fix, when it is flagged and one exists. The footer names it: `f close the last row` (an archived option whose last row is open: opens the date prompt, titled `Close the last row of '…'`, then writes what an archive writes, without moving it), `f set status to …` (writes the status key to the folder's value), or `f move into archive/` (an on-shelf option marked archived with its last row closed: moves it, writing nothing else; if you moved it back to the shelf yourself, press `r` instead). If the note changed since the shelf opened, nothing is written and the status line says what changed. Elsewhere it does nothing |
+| `/` | Open the filter line, above the footer. Both lists narrow to the options whose name holds the typed text, ignoring case. Every printable key types into the line, `a`, `r`, `f`, `q` and `/` included, and `Backspace` removes the last character, up to 100 characters. `Up` / `Down` move through the rows that match. `Enter` keeps the filter and closes the line, and `Esc` clears it and closes the line. `/` with a filter kept opens the line holding it. With no match nothing is highlighted, and `a`, `r` and `f` do nothing. The header counts and the rollup line ignore the filter, and leaving the shelf drops it |
+| `q` / `Esc` | Back to the picker, or with no picker, to the dashboard or out of Pour, wherever the screen started. With a filter kept, the first `Esc` clears it and the shelf stays open, and a second `Esc` goes back. `q` goes back with or without a filter. The footer says `q quit` where it leaves Pour, and `q back` everywhere else |
+
+A flagged option has a `!` before its name, and the panel below lists its flags in words. An on-shelf option with no open row and nothing else to fix has `r` as its fix, and the panel says so. A flag with no fix says what to change by hand.
+
+The date prompt and the restock overlay are the same ones the dropdown opens, with the same keys. A `Ctrl` letter does nothing on the shelf, except in the filter line, where `Ctrl` with `Alt` types its character, as AltGr does on Windows. `Ctrl+C` still quits.
 
 ---
 
@@ -352,7 +425,7 @@ Appears when saving a preset. It has a name line and a description line.
 
 ## Help Overlay
 
-Opened via `?` from the dashboard or a path field in the configurator.
+Opened via `?` from the dashboard or a path field in the configurator. The dashboard's lists its keys, `a` only when the config has a shelf.
 
 | Key | Action |
 |-----|--------|

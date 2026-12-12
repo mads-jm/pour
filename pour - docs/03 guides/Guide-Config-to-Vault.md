@@ -358,7 +358,227 @@ This separation means Pour handles *data capture* and Templater handles *present
 
 ---
 
-## 7. Append Templates
+## 7. Archiving Finished Options
+
+A `dynamic_select` offers every note in its `source` folder, so options you'll never pick again pile up: a finished bag of beans, a retired brewer. Deleting the note would break every capture that links to it. An archive table on the template moves a finished option's note into a subfolder the dropdown doesn't list, logs each time the option goes on and comes off the shelf, and brings it back when you buy it again. This section sets up one shelf, for coffee beans. [[field-types#Archive Table]] has every rule, and [[pour-option-archive]] has the design.
+
+### The Config
+
+```toml
+config_version = "0.5.0"
+
+[[modules.coffee.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+source = "Coffee/Beans"
+allow_create = true
+wikilink = true
+create_template = "bean"
+
+[templates.bean]
+path = "Coffee/Beans/{{name}}.md"
+
+[templates.bean.archive]
+folder = "archive"                                     # required
+restock = ["roast_date", "bag_weight_g", "price"]      # required; [] is allowed
+heading = "## Bags"                                    # optional, default "## Log"
+labels = { roast_date = "roast", bag_weight_g = "g" }  # optional column headers
+order = ["roast_date", "last_added", "date"]           # optional shelf order
+
+[templates.bean.archive.keys]                          # optional
+count = "bags"                                         # default "stocked"
+
+[[templates.bean.fields]]
+name = "roaster"
+field_type = "text"
+prompt = "Roaster"
+
+[[templates.bean.fields]]
+name = "roast_date"
+field_type = "text"
+prompt = "Roast date"
+format = "date"
+
+[[templates.bean.fields]]
+name = "bag_weight_g"
+field_type = "number"
+prompt = "Bag weight (g)"
+default = "250"
+
+[[templates.bean.fields]]
+name = "price"
+field_type = "number"
+prompt = "Price"
+```
+
+The table goes on the template. Every `dynamic_select` whose `create_template` names `bean` can archive and restock, and nothing goes on the field.
+
+- `folder` is one folder name, not a path. Archived notes move into it, next to the notes on the shelf, so here they go to `Coffee/Beans/archive/`.
+- `restock` lists the template fields that change with each bag. Each one gets a column in the log, and a restock asks for it again.
+- `heading`, `labels` and `order` can be left out. Then the log sits under `## Log`, each column is headed with its field name, and the shelf lists options by when each last went on the shelf (`last_added`, then `date`).
+- `keys` renames the frontmatter keys Pour writes, and every entry is optional. The row-count key defaults to `stocked`. This example calls it `bags`.
+
+Keep the field's `source` the same as the folder in the template's `path`. Pour looks for the archive under `source`, and when the two differ the dashboard opens with a warning naming the module, the field, the `source` and the template's folder.
+
+`format = "date"` makes `roast_date` take a real date written `YYYY-MM-DD`. The sub-form refuses anything else, and so does the restock form. Empty still passes. Shelf order only sorts on dates in that shape, so give every template field that `order` names `format = "date"`.
+
+### Declare `config_version = "0.5.0"`
+
+The archive table needs schema `0.5.0`. Declaring it makes Pour 1.1 and 1.2 refuse the config with "Config version 0.5.0 is not supported by this version of Pour", because they compare the minor version while the major is 0. Pour 1.0.0 and 0.2.x compare only the major, so they load a `0.5.0` config and ignore the table without a word. So does any older build reading a config that still says `0.4.0`. A build that ignores the table writes new beans with no log, and an archived name typed again creates a second note on the shelf. If several machines share the config, keep each of them on a Pour that knows the table.
+
+### What a New Note Holds
+
+Type a bean the dropdown doesn't have and `Enter` opens the sub-form, as in section 6. With an archive table, the note Pour writes also starts its log. This is `Coffee/Beans/Northfold - Hill Lot 7.md` from a run of the config above over the filesystem:
+
+```markdown
+---
+date: 2026-12-11
+name: Northfold - Hill Lot 7
+roaster: Northfold
+roast_date: 2026-11-28
+bag_weight_g: 250
+price: 19
+status: shelf
+bags: 1
+last_added: 2026-12-11
+---
+
+## Bags
+
+| added | roast | g | price | removed |
+| --- | --- | --- | --- | --- |
+| 2026-12-11 | 2026-11-28 | 250 | 19 |  |
+```
+
+`status`, `bags` and `last_added` are the summary keys, written after the template fields. The log has one row per bag. `added` is the day the bag went on the shelf, the restock fields follow under their labels, and a blank `removed` marks the bag that's open. `bag_weight_g` was left at its `default`, and the cell holds that too.
+
+The Hill Lot 7 examples in this section come from one run on 2026-12-11, so every date in that note's log is that day. On a real shelf they'd be weeks apart.
+
+### Archive and Restock from the Dropdown
+
+With the bean dropdown open, highlight a bean and press `Ctrl+D`. A prompt opens holding today's date, under the log's `removed` header. Change it if the bag ran out earlier, then press `Enter`. The date can't be after today or before the open row's `added`. Pour closes the row, sets `status`, `bags` and `last_removed`, and moves the note into `Coffee/Beans/archive/`. The bean leaves the dropdown, and old brews still link to it, because Obsidian resolves `[[Northfold - Hill Lot 7]]` by name, whatever the folder.
+
+```markdown
+---
+date: 2026-12-11
+name: Northfold - Hill Lot 7
+roaster: Northfold
+roast_date: 2026-11-28
+bag_weight_g: 250
+price: 19
+status: archived
+bags: 1
+last_added: 2026-12-11
+last_removed: 2026-12-11
+---
+
+## Bags
+
+| added | roast | g | price | removed |
+| --- | --- | --- | --- | --- |
+| 2026-12-11 | 2026-11-28 | 250 | 19 | 2026-12-11 |
+```
+
+`Ctrl+E` with the dropdown open lists the archived beans below the rest, dimmed, newest `last_removed` first, with that date on the right. Press `Enter` on one, or type an archived bean's name and press `Enter`, and Pour asks what to do:
+
+```
+'Northfold - Hill Lot 7' is archived
+r restock  o use once  Esc cancel
+```
+
+`o` links the archived note in this capture and changes nothing in the vault, for logging a brew from a bag you already finished. `r` opens the restock form. Its first row is `added`, holding today. Then comes each `restock` field under its template prompt, holding the last bag's value, except that a `format = "date"` field starts empty, since a new bag has a new roast date. `Enter` on `[ restock ]` moves the note back to the shelf, appends a row, rewrites each restock field's key and puts the bean in the field. Here the new bag was roasted 2026-12-05 and cost 21:
+
+```markdown
+---
+date: 2026-12-11
+name: Northfold - Hill Lot 7
+roaster: Northfold
+roast_date: 2026-12-05
+bag_weight_g: 250
+price: 21
+status: shelf
+bags: 2
+last_added: 2026-12-11
+last_removed: 2026-12-11
+---
+
+## Bags
+
+| added | roast | g | price | removed |
+| --- | --- | --- | --- | --- |
+| 2026-12-11 | 2026-11-28 | 250 | 19 | 2026-12-11 |
+| 2026-12-11 | 2026-12-05 | 250 | 21 |  |
+```
+
+`bags` is rewritten from the number of rows each time, so a count you edit by hand gets replaced. A restock field you clear in the form writes its key empty and leaves its cell blank.
+
+### The Shelf Screen
+
+`pour shelf` opens the shelf screen, and so does `a` on the dashboard, which only shows when the config has a shelf. A shelf is a template with an archive table plus the `source` of a field that names it. With more than one, a picker comes first. `pour shelf bean` opens the `bean` template's shelf, or a picker of its shelves if it has several.
+
+The screen lists the beans on the shelf in shelf order, then the archived ones, newest `last_removed` first. Below the lists is the highlighted bean's log, with the days each bag lasted and totals for its `number` columns. `a` archives the highlighted bean and `r` restocks it, through the same prompts the dropdown uses. `r` also works on a bean that's still on the shelf, for when you buy the next bag before the last one runs out: it closes the open row on the new `added` date and appends a row, with no move.
+
+A bean whose note disagrees with itself or its folder gets a `!` before its name, and the pane below says what's wrong. Moving a note with a log between folders by hand is one way to get there, since its status key then names the wrong folder. Where a fix exists, `f` runs it, and the footer names it, such as `f close the last row` or `f set status to archived`. One fix needs care. A note you moved back out of `archive/` yourself looks the same as an archive whose move failed, so it offers `f move into archive/`, which would undo your move. Press `r` for it instead: the restock writes the status and appends a row, and the note stays on the shelf. Each key is listed under [[keyboard-shortcuts#Shelf Screen]].
+
+### Shelf Order or Recent Order
+
+The `order` key on the field decides how the dropdown lists its options.
+
+- Without `order`, an archive-enabled field uses `"shelf"`: oldest first by the first date in `archive.order`. With `roast_date` first, the bag with the most days off roast is at the top. Each option shows its age on the right, `13d` when the date came from the first key and `70d~` when it came from a fallback key. Pour reads each on-shelf note's frontmatter when the form opens to sort them, never the archived ones.
+- `order = "recent"` puts the beans this field picked most recently at the top, newest first, and the rest follow in folder order. The picks live in `~/.pour/cache/recent_options.json`, one file per machine, and no notes are read.
+- `order = "listing"` keeps the order the folder lists them in and reads nothing.
+
+### Templater and the Log Heading
+
+The note Pour writes already holds the log heading and its table, and `post_create_command = "templater:run"` runs after that write. So the Templater template for these notes must not write the log heading itself. With two `## Bags` headings in a note, archive and restock refuse it and write nothing. Other body content, such as a brew log of your own under a different heading, is fine.
+
+### Notes That Predate the Table
+
+A folder you've been using already holds notes with no log and no `status` key, and maybe some you moved into `archive/` by hand. Adding the table rewrites none of them. Before the run above, `Coffee/Beans/` held this note, with a roast date in an older shape, and `Coffee/Beans/archive/` held a second one like it, moved there by hand:
+
+```markdown
+---
+date: 2026-10-02
+name: Northfold - Harvest Blend
+roaster: Northfold
+roast_date: 03/05/26
+bag_weight_g: 250
+---
+```
+
+- On the shelf, the note is in the dropdown as before. In shelf order, `03/05/26` isn't a `YYYY-MM-DD` date, so the note sorts by the next key in `archive.order` that holds one, here `date`, and shows `70d~`. The `~` says the age didn't come from the first key. A note with no usable date at all goes last and shows `—`.
+- In `archive/`, the note is out of the dropdown. `Ctrl+E` lists it with `—` for its date, since it has no `last_removed`, and typing its name opens the restock or use-once prompt instead of creating a duplicate.
+- On the shelf screen, each counts as one bag. The pane shows the row the first archive or restock will write, with `added` from the note's `date` key. On the archived one, `removed` reads `unknown`.
+- Neither is flagged. A missing status key isn't a flag, and a note with no log is flagged only for a status key that disagrees with its folder, or for having its name in both folders.
+- Two kinds of hand-made note are the exception. A note with no `---` frontmatter block, and one that already has a heading spelled like `archive.heading` with no table Pour can read under it, can't be read as a log. The shelf screen flags each as unreadable, and archive and restock refuse it until you fix the note by hand. With the default `heading`, watch for notes that already have a `## Log` section of their own.
+
+The first archive or restock writes the log. This is the shelf note above after `a` on the shelf screen with the date 2026-12-01:
+
+```markdown
+---
+date: 2026-10-02
+name: Northfold - Harvest Blend
+roaster: Northfold
+roast_date: 03/05/26
+bag_weight_g: 250
+status: archived
+bags: 1
+last_removed: 2026-12-01
+---
+
+## Bags
+
+| added | roast | g | price | removed |
+| --- | --- | --- | --- | --- |
+| 2026-10-02 | 03/05/26 | 250 |  | 2026-12-01 |
+```
+
+Row 1's `added` came from `date`, and each restock cell was copied from its key, `03/05/26` included. Pour never rewrites a date it can't read: `roast_date` keeps its old value until a restock replaces it with what you type. Restocking the note that was moved by hand writes row 1 with a blank `removed`, since Pour doesn't know when that bag ran out, then appends the new row.
+
+---
+
+## 8. Append Templates
 
 For append-mode modules, the `append_template` controls what gets inserted:
 
@@ -378,7 +598,7 @@ __Matching your daily note structure__: Your template's output should be consist
 
 ---
 
-## 8. Module Order and Dashboard
+## 9. Module Order and Dashboard
 
 ```toml
 module_order = ["me", "todo", "note", "coffee"]
@@ -388,7 +608,7 @@ Controls dashboard display order. Modules not listed appear alphabetically after
 
 ---
 
-## 9. Icons
+## 10. Icons
 
 Modules and fields support an optional `icon` for visual identification.
 
@@ -426,7 +646,7 @@ Icons are free-form strings. Use Unicode emoji (`"☕"`) for widest compatibilit
 
 ---
 
-## 10. Presets
+## 11. Presets
 
 Presets let you save a snapshot of a module's current field values and restore them on future entries. They're designed for workflows where most fields stay the same across entries (same bean, same grinder, same dose) but a few fields vary (tasting notes, entry title).
 
@@ -492,7 +712,7 @@ See the `preset_exclude` key under [section 4](#4-design-your-fields). Mark fiel
 
 ---
 
-## 11. Worked Example: Adapting to a New Vault
+## 12. Worked Example: Adapting to a New Vault
 
 Say your vault looks like this:
 
@@ -514,7 +734,7 @@ MyVault/
 Your config might be:
 
 ```toml
-config_version = "0.4.0"
+config_version = "0.5.0"
 module_order = ["journal", "recipe", "note"]
 
 [vault]
@@ -599,7 +819,7 @@ target = "body"
 
 ---
 
-## 12. Validation and Testing
+## 13. Validation and Testing
 
 After editing your config, test it:
 
@@ -635,6 +855,7 @@ Common errors:
 - [ ] For dynamic_selects: verify source folders exist in vault with `.md` files
 - [ ] For allow_create: add `[templates.<name>]` section with path and fields
 - [ ] For Templater coordination: set `post_create_command = "templater:run"` and create matching Obsidian template
+- [ ] For a shelf: add `[templates.<name>.archive]` with `folder` and `restock`, declare `config_version = "0.5.0"`, and check that the field's `source` is the folder in the template's `path`
 - [ ] Set `icon` on the module for dashboard display (and create-mode frontmatter)
 - [ ] Set `icon` on key fields for form display
 - [ ] Mark notes/textarea fields with `preset_exclude = true` if they shouldn't be part of presets

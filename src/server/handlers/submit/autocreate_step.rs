@@ -2,8 +2,12 @@
 ///
 /// For each visible `dynamic_select` field with `allow_create = true`:
 ///   1. Fetch existing options (`data::fetch_options`: listing, then cache).
-///   2. If the submitted value is novel, create a stub or templated note.
-///   3. On transport error, push a warning — auto-create failure is
+///   2. If the value isn't listed, check the archive folder
+///      (`data::find_archived`). A match links the archived note with an
+///      `option_archived` warning and creates nothing. A failed read creates
+///      nothing, with an `autocreate_failed` warning.
+///   3. If the submitted value is novel, create a stub or templated note.
+///   4. On transport error, push a warning — auto-create failure is
 ///      non-fatal and must not block the main write.
 ///
 /// Populates `ctx.auto_created`, `ctx.post_create_commands`, and
@@ -71,6 +75,36 @@ pub(super) async fn run(ctx: &mut SubmitContext, state: &AppState) -> Result<(),
             continue;
         }
 
+        // An archived match is a use once: the capture writes the value as
+        // submitted, and nothing is created or stored. It is decided before
+        // `auto_create_inputs` are required, so a submit without them still
+        // links. Neither message holds the typed value or a path.
+        match crate::data::find_archived(&state.transport, &state.config, field, &value).await {
+            Ok(None) => {}
+            Ok(Some(_)) => {
+                ctx.warnings.push(SubmitWarningDto {
+                    code: "option_archived",
+                    field: Some(field.name.clone()),
+                    message: "this option is archived; it was linked without restocking, and no note was created".to_string(),
+                });
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    field = %field.name,
+                    error = %e,
+                    "autocreate archive check failed"
+                );
+                ctx.warnings.push(SubmitWarningDto {
+                    code: "autocreate_failed",
+                    field: Some(field.name.clone()),
+                    message: "couldn't check the archive folder, so no note was created"
+                        .to_string(),
+                });
+                continue;
+            }
+        }
+
         // Novel value — choose creation path.
         let has_template = field.create_template.is_some();
         let sub_inputs = ctx.auto_create_inputs.get(&field.name);
@@ -125,17 +159,21 @@ pub(super) async fn run(ctx: &mut SubmitContext, state: &AppState) -> Result<(),
                         }
                     };
 
-                    let content = crate::autocreate::build_templated_note_content(
-                        template, &value, inputs, &today,
-                    );
+                    let created =
+                        match crate::autocreate::new_note_content(template, &value, inputs, &today)
+                        {
+                            Ok(content) => {
+                                crate::autocreate::create_new_note(
+                                    &state.transport,
+                                    &vault_path,
+                                    &content,
+                                )
+                                .await
+                            }
+                            Err(e) => Err(e),
+                        };
 
-                    match crate::autocreate::create_new_note(
-                        &state.transport,
-                        &vault_path,
-                        &content,
-                    )
-                    .await
-                    {
+                    match created {
                         Ok(()) => {
                             let mut cached = cache.get(source).unwrap_or_default();
                             if !crate::autocreate::is_existing_option(&stem, &cached) {

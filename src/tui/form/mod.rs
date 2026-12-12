@@ -2,6 +2,9 @@ mod cells;
 mod key;
 pub(super) mod overlays;
 pub mod render;
+pub mod shelf;
+
+pub(crate) use key::select::take_novel_value;
 
 use ratatui::Frame;
 
@@ -106,7 +109,29 @@ pub(super) fn active_field_config_fields<'a>(
 ///
 /// Returns a `FormAction` signalling what the wiring layer should do next.
 pub fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> FormAction {
+    // A dropdown that closed without a pick stops showing its archived
+    // options and puts back the value an archived highlight replaced. Before
+    // the key, for a close the event loop made; after it, for a close this
+    // key made, so the next frame draws the value put back.
+    if let Some(form_state) = app.form_state.as_mut() {
+        shelf::archived::forget_if_closed(form_state);
+    }
+    let action = dispatch_key(app, key);
+    if let Some(form_state) = app.form_state.as_mut() {
+        shelf::archived::forget_if_closed(form_state);
+    }
+    action
+}
+
+fn dispatch_key(app: &mut App, key: crossterm::event::KeyEvent) -> FormAction {
     use crossterm::event::{KeyCode, KeyModifiers};
+
+    // An archive or restock prompt takes every key while it's open.
+    if let Some(form_state) = app.form_state.as_mut()
+        && form_state.shelf_prompt.is_some()
+    {
+        return shelf::key::handle_prompt_key(form_state, key);
+    }
 
     // Ctrl+R toggles the read-only priors panel collapse/expand. Intercepted
     // before any field handling so it works regardless of the focused field.
@@ -357,6 +382,19 @@ pub fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> FormAction 
         form_state.composite_status = None;
     }
 
+    // `Ctrl+D` archives the highlighted option of an archive-enabled select's
+    // open dropdown, and does nothing anywhere else: it never reaches the
+    // `d` hotkey, a field or a search buffer.
+    if shelf::key::is_ctrl_d(&key) {
+        return shelf::key::handle_ctrl_d(app, &module_key, active_field_name.as_deref());
+    }
+
+    // `Ctrl+E` shows or hides an archive-enabled select's archived options
+    // the same way, and likewise does nothing anywhere else.
+    if shelf::archived::is_ctrl_e(&key) {
+        return shelf::archived::handle_ctrl_e(app, &module_key, active_field_name.as_deref());
+    }
+
     // ── Hotkey triggers ───────────────────────────────────────────────────────
 
     // `t` / `T`: open callout-title editor
@@ -396,7 +434,7 @@ pub fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> FormAction 
             } else {
                 let suggested = if !preset_axes_empty {
                     crate::data::preset_tree::suggest_preset_name(
-                        &form_state.field_values,
+                        &shelf::archived::chosen_values(form_state),
                         &module.preset_axes,
                     )
                 } else {
@@ -508,6 +546,19 @@ pub enum FormAction {
     None,
     Submit,
     Cancel,
+    /// A value typed into an archive-enabled select would be novel. The event
+    /// loop checks the archive folder for it, then links the archived note or
+    /// carries on with the novel value. `sub_form` is whether that opens the
+    /// sub-form; when it's false, the typed text is taken as is.
+    CheckArchived {
+        field_name: String,
+        value: String,
+        sub_form: bool,
+    },
+    /// A shelf prompt was confirmed, or `Ctrl+E` needs the archive folder.
+    /// The event loop archives, finds or restocks the option, or lists the
+    /// archived ones, through the app's transport.
+    Shelf(shelf::ShelfAction),
     /// User submitted the sub-form overlay for template-driven note creation.
     CreateFromTemplate {
         field_name: String,
