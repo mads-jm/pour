@@ -78,6 +78,7 @@ Made 2026-12-09.
 | Archive step 9: docs | #39 | `pour - docs/`, `README.md` | M | merged `9ef28fb` |
 | #83: create mode quotes `number` fields | #83 | `src/output/`, `src/autocreate.rs`, `src/shelf/restock.rs`, `src/priors/` | M | merged `189747c` |
 | Docs pass | none | `pour - docs/`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md` | M | merged `72c1628`. Ran beside step 9, before 8c and #83 |
+| #87, #88: vault root fixes found in QA | #87, #88 | `src/config.rs`, `src/init.rs`, `src/transport/api.rs` | S | merged `012c018` |
 | Release | none | docs, `Cargo.toml` | S | version bump, CHANGELOG `[1.3.0]` and PR record done 2026-12-11. Merge after the manual test |
 
 A, B, C, D and step 7b ran as milestone `v1-3-wave-2` and merged into `1-3-staging` at `92bdc6c` on 2026-12-10. A and B don't touch `src/tui/`. D shares `data/mod.rs` with step 7, so watch for conflicts there.
@@ -89,6 +90,7 @@ Cycle notes:
 - **8a.** Left for 8b's scoping: `q back` on a lone shelf started from `pour shelf` quits; `bag_count`/`OptionRollup::bags` name the domain; a dead API costs a timeout per folder, not one; closed rows with `removed` before `added` show negative days, for the flags to catch; a lone `\` `source` normalizes to the vault root and gets no shelf and no message, which validation could refuse instead.
 - **8b.** Its four open questions were answered by the main session overnight on 2026-12-11, on the user's behalf. The user confirmed all four the same morning (`.claude/cycles/archive/shelf-flags/brief.md`, Resolved). Q1: an on-shelf note marked `archived` with its last row closed gets `f move into archive/`, which reads the status key to pick a direction, against D2's "the folder decides"; a hand restore looks the same, so the pane also offers `r`. Q3: validation still accepts a `source` starting with `\`; refusing it is a one-way door left to the user. Q4: `/ filter` split out as 8c.
 - **#83.** Filed from 8a's review as a restock bug, but `generate_frontmatter` quotes any numeric value in every create path, so it's older and wider than the archive. Decide whether it ships in 1.3.0 or 1.3.x, and what the CHANGELOG says about vaults that already hold quoted values. *[Decided 2026-12-11 by the user: 1.3.0, with restock, update-mode normalization (`18.0` → `18`), and toggle and counter included. Log cells and body tables keep what was typed. Priors compare `number` fields as numbers so old and new notes agree. The line is written down in [[Data-and-Text]]. Follow-ups #84 (lossless number type, assess first), #85 and #86 went to v1.3.x or later.]*
+- **#87, #88.** Found in the release QA on 2026-12-11. The user decided both ship in 1.3.0, and that the vault root refuses every relative path, empty included, not only `~`. On the Inspector's finding the main session widened the shared check to refuse a root with whitespace around it, which tightens module roots too.
 - **D.** The #61 escaper has to pass through every chrono specifier the current paths use (decision 4). #71 can change names: test it against names that exist today.
 
 ## Release Gates
