@@ -231,9 +231,10 @@ impl ApiClient {
 
     /// List files in a vault directory.
     ///
-    /// Sends a GET to `/vault/{vault_dir_path}/` (trailing slash required).
-    /// Returns the raw file list from the API (includes `.md` files and
-    /// subdirectory names ending in `/`).
+    /// Sends a GET to `/vault/{vault_dir_path}/` (trailing slash required), or
+    /// to `/vault/` when `vault_dir_path` is empty, the vault root. Returns the
+    /// raw file list from the API (includes `.md` files and subdirectory names
+    /// ending in `/`).
     pub async fn list_directory(&self, vault_dir_path: &str) -> Result<Vec<String>> {
         let listing = self.fetch_directory_listing(vault_dir_path).await?;
         Ok(listing
@@ -245,7 +246,8 @@ impl ApiClient {
 
     /// List directory entries with type information.
     ///
-    /// Sends a GET to `/vault/{vault_dir_path}/` and shapes the listing with
+    /// Sends a GET to `/vault/{vault_dir_path}/` (`/vault/` for the root, as
+    /// [`ApiClient::list_directory`] does) and shapes the listing with
     /// [`entries_from_listing`].
     pub async fn list_directory_entries(&self, vault_dir_path: &str) -> Result<Vec<VaultEntry>> {
         let listing = self.fetch_directory_listing(vault_dir_path).await?;
@@ -256,11 +258,13 @@ impl ApiClient {
 
     /// Shared helper: fetch and deserialise a directory listing from the API.
     async fn fetch_directory_listing(&self, vault_dir_path: &str) -> Result<DirectoryListing> {
-        let url = format!(
-            "{}/vault/{}/",
-            self.base_url,
-            encode_vault_path(vault_dir_path)
-        );
+        // The vault root is `/vault/`. Formatting an empty path into
+        // `/vault/{}/` would give `/vault//`, which the plugin refuses as path
+        // traversal (#88).
+        let url = match encode_vault_path(vault_dir_path) {
+            dir if dir.is_empty() => format!("{}/vault/", self.base_url),
+            dir => format!("{}/vault/{dir}/", self.base_url),
+        };
 
         let resp = self
             .client

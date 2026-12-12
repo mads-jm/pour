@@ -2793,16 +2793,20 @@ impl Config {
         }
     }
 
-    /// Check that a module root override is an absolute path.
+    /// Check that a root is an absolute path: `[vault].base_path`, a
+    /// `[vault.platform]` value, or a module's `base_path` or `platform` value.
     ///
     /// Both Unix (`/…`) and Windows (`C:\…`, `\\server\share`) forms are
     /// accepted regardless of the running OS: one `config.toml` describes every
-    /// machine, and `[modules.<n>.platform]` picks between them at runtime.
+    /// machine, and a `platform` table picks between them at runtime.
     ///
     /// `~` is rejected rather than expanded. Pour has no tilde expansion
     /// anywhere — `FsWriter::resolve_path_validated` rejects `~` outright — so
     /// accepting it here would silently create a literal `./~/…` directory.
-    fn validate_absolute_root(path: &str, label: &str, errors: &mut Vec<String>) {
+    ///
+    /// Leading or trailing whitespace is rejected too, but only once the
+    /// trimmed value passes, so `" ~/Vault"` still gets the `~` reason.
+    pub(crate) fn validate_absolute_root(path: &str, label: &str, errors: &mut Vec<String>) {
         let trimmed = path.trim();
 
         if trimmed.is_empty() {
@@ -2827,6 +2831,15 @@ impl Config {
 
         if !(unix_absolute || unc || drive_qualified) {
             errors.push(format!("{label}: must be an absolute path"));
+            return;
+        }
+
+        // The checks above judge the trimmed value, but every writer gets the
+        // raw one, and `" /home/me/Vault"` is a relative path there.
+        if trimmed != path {
+            errors.push(format!(
+                "{label}: path must not have leading or trailing whitespace"
+            ));
         }
     }
 
@@ -2957,6 +2970,23 @@ impl Config {
         // Every write formats `{{date}}` with this, used in the path or not.
         if let Some(fmt) = &self.vault.date_format {
             errors.extend(date_format_error("[vault] date_format", fmt));
+        }
+
+        // The vault root gets the module-root rule. A relative root resolves
+        // against whatever directory Pour was started from, so `~/Vault` would
+        // write into a literal `./~/Vault`. Every OS key is checked, not only
+        // the running one, so a shared config fails the same way everywhere.
+        Self::validate_absolute_root(&self.vault.base_path, "[vault] base_path", &mut errors);
+        if let Some(platform) = &self.vault.platform {
+            let mut os_keys: Vec<&String> = platform.keys().collect();
+            os_keys.sort();
+            for os in os_keys {
+                Self::validate_absolute_root(
+                    &platform[os],
+                    &format!("[vault] platform.{os}"),
+                    &mut errors,
+                );
+            }
         }
 
         for (name, module) in &self.modules {
