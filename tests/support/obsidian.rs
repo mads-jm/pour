@@ -74,8 +74,10 @@ impl Obsidian {
 
     /// A vault kept on disk at `root`, as Obsidian keeps it: a GET reads the
     /// note there, or 404s, and a PUT writes it. A GET ending in `/` lists the
-    /// folder, as [`listing`] does. `first` answers a request instead, when it
-    /// returns `Some`.
+    /// folder, as [`listing`] does, and `/vault/` lists the root. A path after
+    /// `/vault/` that starts with `/`, such as `/vault//`, is a 400, as Local
+    /// REST API 5.6.0 refuses it as path traversal. `first` answers a request
+    /// instead, when it returns `Some`.
     pub fn over(root: &Path, first: impl Fn(&Request) -> Option<Reply> + Send + 'static) -> Self {
         let root = root.to_path_buf();
         Self::start(move |request| {
@@ -85,9 +87,13 @@ impl Obsidian {
             let Some(path) = request.path.strip_prefix("/vault/") else {
                 return Reply::Status(404);
             };
-            let file = root.join(percent_decode(path));
+            let decoded = percent_decode(path);
+            if decoded.starts_with('/') {
+                return Reply::Status(400);
+            }
+            let file = root.join(decoded);
             match request.method.as_str() {
-                "GET" if path.ends_with('/') => listing(&file),
+                "GET" if path.is_empty() || path.ends_with('/') => listing(&file),
                 "GET" => std::fs::read(file).map_or(Reply::Status(404), Reply::Ok),
                 "PUT" => match std::fs::write(file, &request.body) {
                     Ok(()) => Reply::Status(204),

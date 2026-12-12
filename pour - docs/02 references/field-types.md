@@ -729,7 +729,7 @@ title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
 |-----|------|-------------|
 | `config_version` | string | Optional semver string declaring the config schema version. Defaults to `"0.1.0"` when absent. Current version: `"0.5.0"`. It must be `major.minor.patch` with numeric segments and no leading zeros. A config newer than the build is rejected at load with an "update Pour" message. While the major is `0`, the minor decides that, so a `0.6.0` config fails on a `0.5.0` build. Older versions always load. The schema version is separate from the app version in `Cargo.toml`. |
 | `[vault].base_path` | string | Absolute path to the Obsidian vault root |
-| `[vault.platform]` | table | Per-OS overrides for `base_path`, keyed by `std::env::consts::OS` (`linux`, `macos`, `windows`). A key matching the running OS wins; otherwise `base_path` is used. |
+| `[vault.platform]` | table | Per-OS overrides for `base_path`, keyed by `std::env::consts::OS` (`linux`, `macos`, `windows`). A key matching the running OS wins; otherwise `base_path` is used. Every value must be absolute, as `base_path` must. |
 | `[vault].api_port` | integer | REST API port (default: `27124`) |
 | `[vault].api_key` | string | Bearer token for API auth (overridden by `POUR_API_KEY` env var). Prefer `~/.pour/secrets.toml` over storing here. |
 | `[vault].date_format` | string | strftime format string used to expand the `{{date}}` placeholder in module `path` values. Also names the `daily_link` target and the file pour generates when a create-mode `path` has no extension. Defaults to `"%Y%m%d"` when absent. Example: `"%Y-%m-%d"` produces `2026-04-21`. It does not apply to `append_template`, where `{{date}}` is always `%Y-%m-%d`. A value chrono can't format, such as `%:x` or a trailing `%`, fails at load. |
@@ -921,7 +921,8 @@ When the template has an [[#Archive Table|archive table]], the note Pour writes 
 - `unit` and `goal` are only valid on `counter` fields
 - `order` is only valid on `static_select` and `dynamic_select`, and only as `"shelf"`, `"recent"` or `"listing"`. `"shelf"` needs a `create_template` whose template has an archive table, which a `static_select` never has. Each error names the module and the field
 
-- `base_path` and every `[modules.<name>.platform]` value must be __absolute__ and must not start with `~`
+- `base_path` and every `[modules.<name>.platform]` value must be __absolute__, must not start with `~`, and must not start or end with whitespace. Pour writes to the value as typed, so `" /home/me/notes"` would be a relative path
+- `[vault].base_path` and every `[vault.platform]` value must be __absolute__ by the same rule: `/…`, `C:\…`, `C:/…` or `\\server\share`, each accepted on any OS. `~`, an empty path, a relative path such as `vault`, and a path with leading or trailing whitespace fail the config at load. Every `[vault.platform]` key is checked, not only the running OS's, so a shared config fails the same way on every machine (#87)
 - `module.path` must stay root-relative even when `base_path` is set (no absolute, drive-qualified, UNC, or `..` paths)
 - `[modules.<name>.frontmatter]` values must be a string, number, boolean, or a flat array of those — nested tables and TOML datetimes are rejected
 - `date` is not a permitted `[modules.<name>.frontmatter]` key (auto-injected; use `frontmatter_date_format`)
