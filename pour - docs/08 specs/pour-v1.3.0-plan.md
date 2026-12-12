@@ -78,7 +78,7 @@ Made 2026-12-09.
 | Archive step 9: docs | #39 | `pour - docs/`, `README.md` | M | merged `9ef28fb` |
 | #83: create mode quotes `number` fields | #83 | `src/output/`, `src/autocreate.rs`, `src/shelf/restock.rs`, `src/priors/` | M | merged `189747c` |
 | Docs pass | none | `pour - docs/`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md` | M | merged `72c1628`. Ran beside step 9, before 8c and #83 |
-| Release | none | docs, `Cargo.toml` | S | after the docs pass and the manual test |
+| Release | none | docs, `Cargo.toml` | S | version bump, CHANGELOG `[1.3.0]` and PR record done 2026-12-11. Merge after the manual test |
 
 A, B, C, D and step 7b ran as milestone `v1-3-wave-2` and merged into `1-3-staging` at `92bdc6c` on 2026-12-10. A and B don't touch `src/tui/`. D shares `data/mod.rs` with step 7, so watch for conflicts there.
 
@@ -95,36 +95,36 @@ Cycle notes:
 
 **Code**
 
-- [ ] Archive steps 7b to 9 merged, and every in-scope cycle merged
-- [ ] CI green on #50: fmt, clippy and test on ubuntu and windows, doc, file-size. The shelf screen has to fit the 800-line limit
-- [ ] `Cargo.toml` and `Cargo.lock` go from `1.2.0` to `1.3.0` (MINOR: the archive and `pour shelf` are new)
+- [x] Archive steps 7b to 9 merged, and every in-scope cycle merged
+- [x] CI green on #50: fmt, clippy and test on ubuntu and windows, doc, file-size. The shelf screen has to fit the 800-line limit
+- [x] `Cargo.toml` and `Cargo.lock` go from `1.2.0` to `1.3.0` (MINOR: the archive and `pour shelf` are new)
 
 **CHANGELOG**
 
-- [ ] `[Unreleased]` becomes `[1.3.0] — <date> — <title>`
-- [ ] Upgrade notes for each change that can stop a config loading or change what Pour writes. At least: the `0.5.0` guard, and that a `0.4.0` config is not protected; update mode refusing a multi-line value (step 3); the collision status for API clients (#67); unknown `-` flags becoming usage errors (#70); any filename change from #71
+- [x] `[Unreleased]` becomes `[1.3.0] — <date> — <title>`: `[1.3.0] — 2026-12-11 — Option Archive, Shelf Screen & Fixes`. Move the date if the merge lands on another day
+- [x] Upgrade notes for each change that can stop a config loading or change what Pour writes. At least: the `0.5.0` guard, and that a `0.4.0` config is not protected; update mode refusing a multi-line value (step 3); the collision status for API clients (#67); unknown `-` flags becoming usage errors (#70); any filename change from #71
 
 **Docs** (CLAUDE.md's list, plus what the archive adds)
 
-- [ ] `02 references/field-types.md`: `archive` table, `order`, `format = "date"`
-- [ ] `02 references/keyboard-shortcuts.md`: dropdown archive keys, shelf screen keys, dashboard shelf entry
-- [ ] `04 architecture/System-Architecture-Overview.md`: `src/shelf/`, the shelf screen, `config_archive.rs`, `move_note.rs`, `rewrite_note.rs`
-- [ ] `08 specs/pour-design-spec.md`: deviations annotated inline
-- [ ] `08 specs/pour-option-archive.md`: status line, §12 ticks, §13 open questions answered or carried
-- [ ] `08 specs/pour-api-contract.md` and `02 references/pour-openapi.yaml`: #67's status and code
-- [ ] `01 concepts/Inline-Note-Creation.md`, `The-3-Tier-Data-Fallback`, `03 guides/Guide-Config-to-Vault.md`, `Guide-Phone-Capture.md` (#69)
-- [ ] `09 milestones/v1.0.0-Release.md` and `v0.2.0-Foundation.md`: limitations and gates
-- [ ] `00 index/`: link the PR record
-- [ ] `README.md`: archive config example, `pour shelf`, dependency table if `Cargo.toml` changed (`--version` done in cycle A)
-- [ ] `CLAUDE.md`: the overview adds `pour shelf`
-- [ ] `pour - docs/10 PRs/v1.3.0-<title>.md` record, as v1.2.0 has
-- [ ] [[pour-config-authoring]] D8 and §7 rewritten to match decision 1
-- [ ] [[pour-v1.2.0-plan]] status set to shipped
-- [ ] Fixes found in the wave-2 cycles: the #59 CHANGELOG bullet and `src/transport/fs.rs` doc comment overstate power-loss safety (no fsync); API contract §9 calls every 4xx recoverable, but `note_exists` is final; §6.3 needs a sentence on recent order (wording in the `recent-order` impl-notes); the #71 bullet doesn't say a `{{field}}` value in an autocreate template path loses a trailing dot; `Inline-Note-Creation.md` and `field-types.md` say module paths get "the same filename rules" as stubs, but they don't trim a leading or trailing `-`; the phone guide doesn't mention `sudo` or `tailscale set --operator=$USER` for `tailscale serve`, and says the banner prints one line when it prints three; the architecture overview's CLI forms leave out the new flags
+- [x] `02 references/field-types.md`: `archive` table, `order`, `format = "date"`
+- [x] `02 references/keyboard-shortcuts.md`: dropdown archive keys, shelf screen keys, dashboard shelf entry
+- [x] `04 architecture/System-Architecture-Overview.md`: `src/shelf/`, the shelf screen, `config_archive.rs`, `move_note.rs`, `rewrite_note.rs`
+- [x] `08 specs/pour-design-spec.md`: deviations annotated inline
+- [x] `08 specs/pour-option-archive.md`: status line, §12 ticks, §13 open questions answered or carried
+- [x] `08 specs/pour-api-contract.md` and `02 references/pour-openapi.yaml`: #67's status and code
+- [x] `01 concepts/Inline-Note-Creation.md`, `The-3-Tier-Data-Fallback`, `03 guides/Guide-Config-to-Vault.md`, `Guide-Phone-Capture.md` (#69)
+- [x] `09 milestones/v1.0.0-Release.md` and `v0.2.0-Foundation.md`: limitations and gates
+- [x] `00 index/`: link the PR record
+- [x] `README.md`: archive config example, `pour shelf`, dependency table if `Cargo.toml` changed (`--version` done in cycle A)
+- [x] `CLAUDE.md`: the overview adds `pour shelf`
+- [x] `pour - docs/10 PRs/v1.3.0-<title>.md` record, as v1.2.0 has
+- [x] [[pour-config-authoring]] D8 and §7 rewritten to match decision 1
+- [x] [[pour-v1.2.0-plan]] status set to shipped
+- [x] Fixes found in the wave-2 cycles: the #59 CHANGELOG bullet and `src/transport/fs.rs` doc comment overstate power-loss safety (no fsync); API contract §9 calls every 4xx recoverable, but `note_exists` is final; §6.3 needs a sentence on recent order (wording in the `recent-order` impl-notes); the #71 bullet doesn't say a `{{field}}` value in an autocreate template path loses a trailing dot; `Inline-Note-Creation.md` and `field-types.md` say module paths get "the same filename rules" as stubs, but they don't trim a leading or trailing `-`; the phone guide doesn't mention `sudo` or `tailscale set --operator=$USER` for `tailscale serve`, and says the banner prints one line when it prints three; the architecture overview's CLI forms leave out the new flags
 
 **PR #50**
 
-- [ ] A closing keyword before every fixed issue number
+- [x] A closing keyword before every fixed issue number
 - [ ] Merge commit, not squash. Don't push a tag. Approve `production`. Check that the release has a Linux and a Windows archive and that `install.sh` picks it up. Close the milestone
 - [ ] `RELEASE` secret still valid. Check its expiry date rather than assume
 

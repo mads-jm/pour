@@ -6,7 +6,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version
 
 ---
 
-## [Unreleased]
+## [1.3.0] — 2026-12-11 — Option Archive, Shelf Screen & Fixes
+
+### Upgrade notes
+
+Each of these can stop a config loading, change what Pour writes or where, or change what an API client gets back. The end of each line names its full entry. `config_version` is now `0.5.0`, but a config that declares `0.4.0` still loads, so no config has to change.
+
+- **Declare `config_version = "0.5.0"` once your config uses the archive table.** Until it does, v1.2.0 runs it and ignores the table without a word. v1.0.0 and earlier ignore the table even then. See Added, option archive, last paragraph.
+- **`order` on a field that isn't a `static_select` or `dynamic_select` stops the config loading.** v1.2.0 ignored it. See Added, shelf order.
+- **`pour shelf` opens the shelf screen, so a module keyed `shelf` opens only from the dashboard.** See Added, shelf screen.
+- **A first argument starting with `-` exits 1, unless it's `--help`, `-h`, `--version` or `-V` (#70).** A module whose key starts with `-` opens only from the dashboard. See Fixed, #70.
+- **Create mode writes `number`, `toggle` and `counter` fields bare (#83).** A Dataview query that compares one as a string, such as `rating = "4"`, stops matching new notes, and notes written before keep their quoted values. See Changed, #83.
+- **A `create` collision answers `409 note_exists`, and a device-name filename `422 invalid_path`, instead of `500 write_error` (#67, #78).** Neither is worth a retry. A client that retried every 5xx, or matched `write_error`, needs the new codes. See Changed, #67 and #78.
+- **Note names drop a trailing `.` or space, and a device name with an extension is refused (#71).** `Foo.` now creates `Foo.md`, not `Foo..md`. A module `path` whose filename is a device name fails the write, on Linux too. A note found only through the old name stops matching. See Fixed, #71.
+- **`%j`, `%q` and padding forms such as `%-d` in a module `path` or `append_template` now expand (#61).** Captures under such a path go to a new place. Write `%%` to keep a literal `%`. See Fixed, #61.
+- **Over the filesystem, update mode refuses a key whose value runs over several lines,** where it used to rewrite the first line and leave the rest. See Fixed, the multi-line update mode entry.
+- **Update mode drops the trailing comment from any line it rewrites (#72).** A commented toggle loses its comment the first time its form is saved. See Fixed, #72.
+- **`Ctrl+D` on the preset row no longer deletes the preset, and `Ctrl+D` and `Ctrl+E` no longer type a `d` or an `e` into a field.** Plain `d` on the preset row still deletes, and so does `Ctrl+D` in a table's preset picker. See Added, the dropdown paragraph.
+- **The PWA shell cache is now `v8`.** Accept the update banner on each phone. Until then it handles a collision and a server error the way v1.2.0 did. See Fixed, #67 and #78.
 
 ### Added
 
@@ -32,7 +49,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version
 
   Shelf filter. `/` on a shelf opens a filter line, and both lists narrow to the options whose name holds what you type, ignoring case. While the line is open every printable key types into it, `a`, `r`, `f` and `q` included. `Up` and `Down` move through the matches, `Enter` keeps the filter, and `Esc` clears it. With a filter kept, `a`, `r` and `f` work as before, and the first `Esc` clears the filter while a second goes back; `q` goes back at once. The header counts and the shelf's rollup still count every option, and leaving the shelf drops the filter. Filtering reads nothing from the vault.
 
-  `config_version` is now `0.5.0`, and `pour init` writes it. A config declaring `0.4.0` or lower still loads. The version check only protects you once your config says `config_version = "0.5.0"`: then an older Pour refuses the file instead of running without the archive behavior. An older Pour reading a config that still says `0.4.0` ignores the archive table without a word.
+  `config_version` is now `0.5.0`, and `pour init` writes it. A config declaring `0.4.0` or lower still loads. The version check protects you only once your config says `config_version = "0.5.0"`, and only against v1.2.0 (and the unpublished v1.1.0), which then refuses the file instead of running without the archive. v1.0.0 and earlier check only the major version, so they load a `0.5.0` config and ignore the archive table. Any older Pour reading a config that still says `0.4.0` ignores the archive table without a word.
 - **The `pour serve` banner says how to get the offline queue on a phone (#69).** The box now says the plain `http://` address it prints has no offline queue, that the queue needs HTTPS, and gives the phone guide's address, `https://pour.madigan.app/03-guides/guide-phone-capture.html`. The dashboard's `s` handoff prints the same box. The guide gains a section, Offline Capture Over HTTPS, on putting `tailscale serve` or Caddy in front of `pour serve`: what each needs, why the proxy must forward at the root of the host, how to get the token onto the HTTPS page, and how to check the queue works. Pour itself still serves plain HTTP.
 
 ### Changed
