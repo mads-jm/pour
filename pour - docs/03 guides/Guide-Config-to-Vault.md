@@ -515,7 +515,7 @@ last_removed: 2026-12-11
 
 ### The Shelf Screen
 
-`pour shelf` opens the shelf screen, and so does `a` on the dashboard, which only shows when the config has a shelf. A shelf is a template with an archive table plus the `source` of a field that names it. With more than one, a picker comes first. `pour shelf bean` opens the `bean` template's shelf, or a picker of its shelves if it has several.
+`pour shelf` opens the shelf screen, and so does `a` on the dashboard, which only shows on a module with a field on a shelf, such as the one with the `bean` field. A shelf is a template with an archive table plus the `source` of a field that names it. With more than one, a picker comes first. `pour shelf bean` opens the `bean` template's shelf, or a picker of its shelves if it has several.
 
 The screen lists the beans on the shelf in shelf order, then the archived ones, newest `last_removed` first. Below the lists is the highlighted bean's log, with the days each bag lasted and totals for its `number` columns. `a` archives the highlighted bean and `r` restocks it, through the same prompts the dropdown uses. `r` also works on a bean that's still on the shelf, for when you buy the next bag before the last one runs out: it closes the open row on the new `added` date and appends a row, with no move.
 

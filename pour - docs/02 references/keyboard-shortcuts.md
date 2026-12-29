@@ -36,7 +36,7 @@ The main screen reached by running `pour` with no arguments.
 | `n` | Add a new module |
 | `r` | Refresh transport (re-probe API connection). Only shown in the footer when not on the API, but works either way |
 | `o` | Open vault in Obsidian (fires `obsidian://` URL) |
-| `a` | Open the shelf screen: its picker, or with one shelf, that shelf. Only when the config has a shelf, a `dynamic_select` whose `create_template` has an archive table and whose `source` isn't the vault root (a lone `\`); otherwise it does nothing, and its footer hint (`a shelf`) and help line are hidden |
+| `a` | Open the shelf screen on the highlighted module's shelves: with one, that shelf, and with several, a picker of them. Only when the highlighted module has a field on a shelf, a top-level `dynamic_select` whose `create_template` has an archive table and whose `source` isn't the vault root (a lone `\`); otherwise it does nothing, and its footer hint (`a shelf`) and help line are hidden. A shelf two modules' fields list opens from either |
 | `s` | Serve the PWA. The TUI suspends and the server runs in the terminal on port 8421 until you press `Ctrl+C`. With no request open, the dashboard comes back at once. A request still open 5 s after `Ctrl+C` is stopped, and the dashboard comes back with a warning that a capture sent just before may already be saved |
 | `q` | Quit |
 | `?` | Toggle help overlay |
@@ -268,7 +268,7 @@ Opened with `pour shelf [<template>]`, or `a` on the dashboard ([[pour-option-ar
 
 ### Shelf Picker
 
-Shown when there is more than one shelf to choose from: every shelf, or with `pour shelf <template>`, that template's.
+Shown when there is more than one shelf to choose from: every shelf, with `pour shelf <template>` that template's, and from the dashboard's `a` the highlighted module's.
 
 | Key | Action |
 |-----|--------|
@@ -425,7 +425,7 @@ Appears when saving a preset. It has a name line and a description line.
 
 ## Help Overlay
 
-Opened via `?` from the dashboard or a path field in the configurator. The dashboard's lists its keys, `a` only when the config has a shelf.
+Opened via `?` from the dashboard or a path field in the configurator. The dashboard's lists its keys, `a` only when the highlighted module has a field on a shelf.
 
 | Key | Action |
 |-----|--------|

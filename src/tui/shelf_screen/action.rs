@@ -11,7 +11,7 @@
 use chrono::NaiveDate;
 
 use super::load::{self, Lists};
-use super::{OpenShelf, Origin, ScreenAction, Shelf, ShelfState, shelves};
+use super::{OpenShelf, Origin, ScreenAction, Shelf, ShelfState, module_shelves};
 use crate::app::{App, Screen};
 use crate::config::TemplateConfig;
 use crate::data::cache::Cache;
@@ -45,9 +45,12 @@ pub async fn handle_action(
 ) {
     match action {
         ScreenAction::Enter => {
-            let all = shelves(&app.config);
-            if !all.is_empty() {
-                enter(app, all, Origin::Dashboard, today).await;
+            let Some(module) = app.module_keys.get(app.selected_module) else {
+                return;
+            };
+            let mine = module_shelves(&app.config, module);
+            if !mine.is_empty() {
+                enter(app, mine, Origin::Dashboard, today).await;
             }
         }
         ScreenAction::Open(index) => open(app, index, today).await,
