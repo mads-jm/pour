@@ -1,0 +1,41 @@
+# Pour QA: a config as v1.2.0 wrote it. `config_version` 0.4.0, no archive
+# table, no `order`. It must still load and capture on v1.3.0.
+
+config_version = "0.4.0"
+
+[vault]
+base_path = '@VAULT@'
+@API_PORT_LINE@
+
+[modules.coffee]
+mode = "create"
+path = "Coffee/Brews/%Y-%m-%d-%H%M%S.md"
+display_name = "Coffee (0.4.0 config)"
+
+[[modules.coffee.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+source = "Coffee/Beans"
+allow_create = true
+wikilink = true
+create_template = "bean"
+
+[[modules.coffee.fields]]
+name = "grinder"
+field_type = "text"
+prompt = "Grinder"
+
+[[modules.coffee.fields]]
+name = "dose_g"
+field_type = "number"
+prompt = "Dose (g)"
+default = "18"
+
+[templates.bean]
+path = "Coffee/Beans/{{name}}.md"
+
+[[templates.bean.fields]]
+name = "roaster"
+field_type = "text"
+prompt = "Roaster"

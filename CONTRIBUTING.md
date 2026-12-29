@@ -29,9 +29,10 @@ main            Released code. A release reaches it only through its PR.
 `.github/workflows/release.yml` runs the tests on every push to `main`. If `Cargo.toml` then names a version that has no `v<version>` tag yet, it builds the Linux and Windows archives and waits for approval of the `production` deployment before it creates the tag and the GitHub release.
 
 1. On the staging branch, rename `[Unreleased]` in `CHANGELOG.md` to the new version, and bump `version` in `Cargo.toml` and `Cargo.lock`.
-2. Mark the release PR ready. CI must be green on Linux and Windows.
-3. Merge the release PR with a merge commit.
-4. Approve the `production` deployment in the Actions tab. The publish job then creates the `v<version>` tag and the GitHub release with the two archives.
+2. Run the manual QA against real Obsidian. `scripts/qa-env.sh <scratch vault>` seeds a scratch vault with notes for each check and writes a fresh `POUR_HOME` with the configs to load, so nothing has to be set up by hand. It moves whatever is in the vault to `_previous/<timestamp>/` first and refuses a folder that holds more than 50 notes, so point it only at a vault you keep for testing.
+3. Mark the release PR ready. CI must be green on Linux and Windows.
+4. Merge the release PR with a merge commit.
+5. Approve the `production` deployment in the Actions tab. The publish job then creates the `v<version>` tag and the GitHub release with the two archives.
 
 **Don't create the release tag yourself.** The workflow skips any version whose tag already exists, so a tag pushed by hand means that version never publishes. That is how v1.1.0 was tagged and never released. If a run fails before the publish job, no tag exists yet, so re-running the workflow from the Actions tab, or the next push to `main` that carries a fix, releases the same version.
 
