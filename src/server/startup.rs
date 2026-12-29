@@ -57,6 +57,17 @@ fn truncate_url(url: &str, max_chars: usize) -> String {
     }
 }
 
+/// The published phone-capture guide, whose HTTPS section the banner points at.
+/// Every released binary prints it, so the page must not move.
+const PHONE_GUIDE_URL: &str = "https://pour.madigan.app/03-guides/guide-phone-capture.html";
+
+/// One unstyled box line: `text` padded to the inner width between the borders.
+/// `text` must fit; nothing here truncates it.
+fn plain_line(text: &str) -> String {
+    let pad = BANNER_INNER.saturating_sub(text.chars().count());
+    format!("\u{2502}{text}{pad}\u{2502}", pad = " ".repeat(pad))
+}
+
 /// Build the styled banner box lines for a given URL, transport label, and port.
 ///
 /// Returns one `String` per line. ANSI escape codes are stripped before computing
@@ -98,6 +109,10 @@ pub fn build_banner_box(url: &str, transport_label: &str, port: u16) -> Vec<Stri
         format!("\u{2502}{pad}\u{2502}", pad = " ".repeat(BANNER_INNER)),
         transport_line,
         format!("\u{2502}{pad}\u{2502}", pad = " ".repeat(BANNER_INNER)),
+        plain_line("  This http:// address has no offline queue. The queue needs HTTPS."),
+        plain_line("  To set up HTTPS, see:"),
+        plain_line(&format!("    {PHONE_GUIDE_URL}")),
+        format!("\u{2502}{pad}\u{2502}", pad = " ".repeat(BANNER_INNER)),
         format!(
             "\u{2502}  \x1b[2mPress Ctrl+C to stop and return to the dashboard.\x1b[0m{pad}\u{2502}",
             pad = " ".repeat(BANNER_INNER - 51),
@@ -106,7 +121,7 @@ pub fn build_banner_box(url: &str, transport_label: &str, port: u16) -> Vec<Stri
     ]
 }
 
-/// Print the styled startup banner: QR code, URL, transport mode, footer hint.
+/// Print the styled startup banner: QR code, URL, transport mode, HTTPS hint, footer hint.
 ///
 /// On LAN-IP detection failure the QR is skipped and a warning box is printed
 /// instead (matching the pre-extraction behaviour from `main.rs`).

@@ -73,15 +73,31 @@ fn composite_specifiers_read_as_what_they_stand_for() {
 
 #[test]
 fn a_percent_that_starts_no_specifier_is_literal() {
-    // Same rule as `escape_nonspecifier_percent` at write time.
+    // Same rule as `escape_nonspecifier_percent` at write time. Since #61
+    // `%j` starts a specifier, and a padding modifier before a name doesn't.
     assert_eq!(
-        FolderTemplate::parse("100% Coffee/%%Y/%j", None).segments,
+        FolderTemplate::parse("100% Coffee/%%Y/%%j/%-a", None).segments,
         vec![
             Segment::Literal("100% Coffee".to_string()),
             Segment::Literal("%Y".to_string()),
             Segment::Literal("%j".to_string()),
+            Segment::Literal("%-a".to_string()),
         ]
     );
+}
+
+#[test]
+fn a_module_path_reads_j_q_and_the_padding_forms_as_the_writer_does() {
+    assert!(matches("Log/%j", 1, "343"));
+    assert!(!matches("Log/%j", 1, "Beans"));
+    assert!(!matches("Log/%j", 1, "34"));
+    assert!(matches("Log/Q%q", 1, "Q4"));
+    assert!(matches("Log/%-d", 1, "9"));
+    assert!(matches("Log/%-d", 1, "10"));
+    assert!(!matches("Log/%-d", 1, "Beans"));
+    assert!(matches("Log/%_d", 1, " 9"));
+    assert!(matches("Log/%0e", 1, "09"));
+    assert!(!matches("Log/%0e", 1, " 9"));
 }
 
 #[test]
@@ -142,8 +158,9 @@ fn a_backslash_spans_folder_levels_like_a_slash() {
 }
 
 #[test]
-fn a_date_format_expands_the_chrono_specifiers_the_escaper_leaves_literal() {
-    // `date_format` reaches chrono unescaped, so `%-d` and `%j` expand there.
+fn a_date_format_expands_j_and_the_padding_forms() {
+    // `date_format` reaches chrono unescaped, and `%-d` and `%j` expand there
+    // as they do in the module path.
     let t = FolderTemplate::parse("J/{{date}}", Some("%Y/%-m/%-d"));
     assert!(t.segments[2].matches("1") && t.segments[2].matches("12"));
     assert!(t.segments[3].matches("9") && !t.segments[3].matches("009"));
@@ -175,15 +192,22 @@ fn a_modifier_before_the_wrong_letter_is_literal() {
 // ── The writer and the matcher read `%` the same way (#57) ───────────────────
 
 /// `%` plus every printable ASCII character, `\` included (the writer turns
-/// it into `/`, and so does the matcher), then the multi-character forms from
+/// it into `/`, and so does the matcher), then each padding modifier plus
+/// every printable ASCII character (#61), then the multi-character forms from
 /// #54, valid and with a wrong last letter.
 fn percent_probes() -> Vec<String> {
     let multi = [
         "%:z", "%::z", "%:::z", "%.f", "%.3f", "%.6f", "%.9f", "%3f", "%6f", "%9f", "%:q", "%::q",
         "%:::q", "%.q", "%.3q", "%3q", "%#q", "%#z", "%%%", "100%%",
     ];
-    (0x20u8..0x7f)
-        .map(|b| format!("%{}", b as char))
+    let printable = || (0x20u8..0x7f).map(char::from);
+    printable()
+        .map(|c| format!("%{c}"))
+        .chain(
+            ['-', '_', '0']
+                .into_iter()
+                .flat_map(move |pad| printable().map(move |c| format!("%{pad}{c}"))),
+        )
         .chain(multi.iter().map(|s| s.to_string()))
         .collect()
 }

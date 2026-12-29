@@ -16,3 +16,4 @@
 *.ttf binary
 *.woff2 binary
 *.wasm binary
+*.der binary

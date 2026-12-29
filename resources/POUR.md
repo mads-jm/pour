@@ -31,7 +31,7 @@ API-key precedence: `POUR_API_KEY` env var > `secrets.toml` > `config.toml [vaul
 ## Top-level config structure
 
 ```toml
-config_version = "0.4.0"                           # schema version
+config_version = "0.5.0"                           # schema version
 module_order = ["me", "note", "coffee"]             # dashboard display order
 
 [vault]
@@ -96,12 +96,12 @@ Eight types. Each field lives in `[[modules.<module>.fields]]` array of tables.
 |------|----------------|-------|
 | `text` | frontmatter | Single-line input |
 | `textarea` | body | Multi-line, opens an editor overlay. Supports field-level `callout` to wrap output in `> [!type]` |
-| `number` | frontmatter | Digits/`.`/`-` only; must parse as a number on submit. **Create mode writes it as a quoted string** (`dose_g: "15"`), from the TUI and `pour serve` alike. Update mode writes it bare |
+| `number` | frontmatter | Digits/`.`/`-` only; must parse as a number on submit. Written as a bare, normalized YAML number in create and update mode alike (`dose_g: 15`; a typed `18.0` is written `18`, `1e3` is written `1000`) |
 | `static_select` | frontmatter | Dropdown with `options`. Supports `allow_create` to extend options at runtime |
 | `dynamic_select` | frontmatter | Dropdown from vault directory contents (`source`). Supports `allow_create`, `create_template`, `post_create_command` |
 | `composite_array` | frontmatter | Tabular input; `sub_fields` defines columns. Sub-fields restricted to text/number/static_select. The frontmatter target also writes a Markdown table to the body. Not valid on update modules |
-| `toggle` | frontmatter | Boolean. Space flips it in the TUI. On update modules it is written bare (`cannabis: true`) and seeded from the note when the form opens |
-| `counter` | frontmatter | Accumulating number for update modules: `16` adds to the note's current value, `=16` sets it. Missing, empty, or `null` reads as `0`; a non-numeric current value is an error. Takes `unit` and `goal` |
+| `toggle` | frontmatter | Boolean. Space flips it in the TUI. Written bare (`cannabis: true`) in every mode; a `pour serve` token such as `yes` is written `true`. On update modules it is seeded from the note when the form opens |
+| `counter` | frontmatter | Accumulating number for update modules: `16` adds to the note's current value, `=16` sets it. Missing, empty, or `null` reads as `0`; a non-numeric current value is an error. Takes `unit` and `goal`. On a create module there is no prior value, so `16` and `=16` both write a bare `16` |
 
 Target override: any field can force routing via `target = "frontmatter"` or `target = "body"`.
 
@@ -130,6 +130,7 @@ Target override: any field can force routing via `target = "frontmatter"` or `ta
 | `post_create_command` | dynamic_select with `create_template` | Obsidian command ID fired after creation (e.g. `"templater:run"`). REST-only; no-op on filesystem transport |
 | `unit` | counter | Display-only suffix (e.g. `"oz"`); never written to the vault |
 | `goal` | counter | Target shown as `64/96`; never written to the vault |
+| `order` | static_select / dynamic_select | Dropdown order: `"shelf"` (oldest first by the template's `archive.order`, with an age hint; needs a `create_template` whose template has an archive table, and is the default there), `"recent"` (this field's latest picks first, kept per machine in `~/.pour/cache/recent_options.json`) or `"listing"` (folder order, or `options` order on a `static_select`; the default everywhere else). Any other value, or `order` on any other field type, fails load. Template fields have no `order` key |
 
 ## Conditional visibility (`show_when`)
 
@@ -202,9 +203,30 @@ Constraints:
 - Template `path` must contain `{{name}}` and be vault-relative (no absolute, drive, or UNC path, no `..`)
 - Any other `{{token}}` in the `path` must be one of the template's fields: `Brewers/{{category}}/{{name}}.md` routes by the `category` field
 - `post_create_command` only valid when `create_template` is set
-- A `%` in the template `path` that starts no strftime specifier makes the create fail with no note written; write `%%` for a literal `%`
+- A `%` in the template `path` that starts no strftime specifier stays literal, as in a module `path`; `%%` is a literal `%` too
 - Pour never replaces an existing note. If one is already at the template path, no note is created. The TUI sub-form shows the error, and `pour serve` saves the capture with an `autocreate_failed` warning. A bare stub, for a field without `create_template`, is never written over a note either. The capture still saves, and the TUI prints the reason to stderr after it exits
 - Referenced template names in `create_template` must exist in `[templates]`
+- `format = "date"` on a `text` template field makes it take only a real `YYYY-MM-DD` date; empty still passes. The sub-form, the restock form and `pour serve` (400, `invalid_date`) all refuse anything else. `format` is template-only: on a module field, or on a `number` or `static_select`, it fails load, and a `default` on the field must itself be a valid date
+
+### Archive table
+
+`[templates.<name>.archive]` lets every `dynamic_select` whose `create_template` names the template archive finished options into a subfolder and restock them later, from the dropdown (`Ctrl+D`, `Ctrl+E`) or `pour shelf`. Each note keeps a log table of when it went on and came off the shelf.
+
+```toml
+[templates.bean.archive]
+folder = "archive"                     # required: one folder name, created next to the notes
+restock = ["roast_date", "price"]      # required: template fields copied into each log row; [] allowed
+heading = "## Log"                     # optional; default "## Log"
+order = ["roast_date", "last_added", "date"]   # optional shelf order; default [<keys.last_added>, "date"]
+
+[templates.bean.archive.keys]          # optional; every entry defaults
+count = "stocked"                      # default "stocked"; also status, shelf, archived, last_added, last_removed
+```
+
+- Declare `config_version = "0.5.0"`. Pour 1.1 and 1.2 then refuse the config, since they compare the minor while the major is 0. Pour 1.0.0 and 0.2.x compare only the major, so they load it and ignore the table without a word
+- The field's `source` should be the folder of the template's `path`. A mismatch loads, with a warning on the dashboard
+- If `post_create_command` runs a Templater template on these notes, that template must not write the log heading. Pour's first write already has it, and a note with the heading twice is one archive and restock refuse
+- Full rules (labels, key names, what archive and restock refuse): `pour - docs/02 references/field-types.md`, section "Archive Table"
 
 ## Presets (`presets.json`)
 
@@ -249,12 +271,12 @@ Behavior:
 - **`post_write_shell` is arbitrary command execution from config.** Do not add one on a user's behalf without asking. A hook that auto-commits and pushes turns a bad capture into public history.
 - **TOML ordering around `[modules.<n>.frontmatter]` / `[modules.<n>.platform]`** — every plain module key must come **before** these sub-table headers. A `post_write_shell` written after `[modules.<n>.frontmatter]` silently becomes a frontmatter entry instead of a hook, with no error.
 - **`{{slug}}` needs a `title` field, and `%S` in the path.** It is derived from the module's `title` field, is dash-prefixed (`-my-title`), and is empty when untitled — so two untitled captures in the same minute collide on `%Y%m%d-%H%M`. A collision is a hard error on both transports and discards the entry just typed. Use `%Y%m%d-%H%M%S{{slug}}.md`.
-- **`config_version` is checked against the build.** The current schema is `"0.4.0"`; absent means `"0.1.0"`. While the major is 0, a higher *minor* than the build's is rejected at load (a `0.5.0` config fails on a `0.4.0` build); from 1.0 on, only a higher major is. Older versions always load. Set it truthfully: an older binary silently ignores keys it does not know (there is no `deny_unknown_fields`), so the version check is the only thing that stops a config using `post_write_shell` from loading on a build that never runs it.
-- **Number fields are quoted in create-mode frontmatter.** `dose_g: "15"`, not `dose_g: 15`. A YAML parser, Dataview included, reads that as the string `"15"`. Only `update` modules, composite number cells, and static `[modules.<n>.frontmatter]` numbers are written bare.
+- **`config_version` is checked against the build.** The current schema is `"0.5.0"`; absent means `"0.1.0"`. While the major is 0, a higher *minor* than the build's is rejected at load (a `0.6.0` config fails on a `0.5.0` build); from 1.0 on, only a higher major is. Older versions always load. Set it truthfully: an older binary silently ignores keys it does not know (there is no `deny_unknown_fields`), so the version check is the only thing that stops a config using `post_write_shell`, or a `[templates.<name>.archive]` table, from loading on a build that never acts on it. Builds before 1.1 compare only the major, so the check can't stop them: Pour 1.0.0 and 0.2.x load a `0.5.0` config and ignore the archive table.
+- **Frontmatter is typed data; body text is as typed.** `number`, `toggle` and `counter` fields, and template `number` fields in autocreated notes and restocks, are written as bare YAML values, normalized (`18.0` becomes `18`), so Dataview reads them as numbers and booleans. `text`, `static_select` and `dynamic_select` values that look like a number or boolean are still quoted (`varietal: "62"`), and in create mode so is a `number` that isn't finite (`inf`, `NaN`). Update mode still writes `inf` and `NaN` bare, which YAML reads as strings ([#85](https://github.com/mads-jm/pour/issues/85)). Notes created before Pour 1.3.0 hold the quoted form (`dose_g: "15"`), and Pour never rewrites them, so a vault can hold both: a Dataview sum or comparison skips the quoted ones until they're edited by hand. Composite `number` cells in frontmatter are normalized too. Archive log cells and the composite table in the body keep values as typed (`18.0` stays `18.0`).
 
 ## Validating a config
 
-There is no check command. Every entry point loads and validates the whole config before doing anything else, and a bad config exits 1 with `pour: config validation failed:` followed by one line per problem. Without a TUI, run `pour <module> --help`. Pour has no `--help` flag, so with a valid config it fails with `module '<module>' has no field '--help'`, which tells you the config loaded. Opening the dashboard also shows a dismissable warning for module paths or `dynamic_select` sources that do not exist in the vault.
+There is no check command. Every entry point loads and validates the whole config before doing anything else, and a bad config exits 1 with `pour: config validation failed:` followed by one line per problem. Without a TUI, run `pour <module> --help`. Pour reads a flag only as the first argument, so after a module name `--help` is taken as a field, and with a valid config the command fails with `module '<module>' has no field '--help'`, which tells you the config loaded. On its own, `pour --help` (or `-h`) prints the command list and `pour --version` (or `-V`) the version; neither reads the config. Opening the dashboard also shows a dismissable warning for module paths or `dynamic_select` sources that do not exist in the vault.
 
 ## Runtime API for agents and remote clients
 

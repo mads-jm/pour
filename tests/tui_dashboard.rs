@@ -290,3 +290,169 @@ fn startup_warnings_e_opens_configure_for_warned_module() {
     let me_idx = app.module_keys.iter().position(|k| k == "me").unwrap();
     assert_eq!(app.selected_module, me_idx);
 }
+
+// ── `a`: the shelf screen ──
+
+/// [`DASH_TOML`] with a `pick` select on `coffee` whose template has an
+/// archive table, so `coffee` (highlighted first) has a shelf and `me` has
+/// none.
+fn shelf_app() -> App {
+    shelf_app_with("source = \"Beans\"")
+}
+
+/// [`shelf_app`] with `pick`'s `source` line replaced by `source`.
+fn shelf_app_with(source: &str) -> App {
+    shelf_app_with_extra(source, "")
+}
+
+/// [`shelf_app_with`], with `extra` TOML appended to the config.
+fn shelf_app_with_extra(source: &str, extra: &str) -> App {
+    let toml = format!(
+        "{DASH_TOML}\n\
+[[modules.coffee.fields]]\nname = \"pick\"\nfield_type = \"dynamic_select\"\nprompt = \"Pick\"\n{source}\nallow_create = true\ncreate_template = \"bean\"\n\n\
+[templates.bean]\npath = \"Beans/{{{{name}}}}.md\"\n\n\
+[[templates.bean.fields]]\nname = \"price\"\nfield_type = \"number\"\nprompt = \"Price\"\n\n\
+[templates.bean.archive]\nfolder = \"archive\"\nrestock = [\"price\"]\n{extra}"
+    );
+    let config = Config::from_toml(&toml).expect("parse");
+    let transport = Transport::Fs(FsWriter::new(std::path::PathBuf::from("/tmp/vault")));
+    App::new(
+        config,
+        transport,
+        History::load_from(std::path::PathBuf::from("/tmp/test-dash-history.json")),
+        Presets::empty(),
+        FieldPresets::empty(),
+    )
+}
+
+fn draw(app: &App, width: u16, height: u16) -> Vec<String> {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| pour::tui::dashboard::render(app, frame))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    (0..height)
+        .map(|y| {
+            (0..width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect()
+}
+
+const WITH_SHELF: &str =
+    " ↑↓ navigate  Enter select  r refresh  o open  a shelf  s serve  ? help  q quit";
+const NO_SHELF: &str = " ↑↓ navigate  Enter select  r refresh  o open  s serve  ? help  q quit";
+
+fn footer(app: &App) -> String {
+    draw(app, 80, 24)[22].trim_end().to_string()
+}
+
+fn select(app: &mut App, module: &str) {
+    app.selected_module = app.module_keys.iter().position(|k| k == module).unwrap();
+}
+
+#[test]
+fn a_opens_the_shelf_screen_only_on_a_module_with_a_shelf() {
+    assert_eq!(
+        handle_key(&mut make_app(), key(KeyCode::Char('a'))),
+        DashboardAction::None
+    );
+    let mut app = shelf_app();
+    select(&mut app, "coffee");
+    assert_eq!(
+        handle_key(&mut app, key(KeyCode::Char('a'))),
+        DashboardAction::Shelf
+    );
+    // The config has a shelf, but not on `me`.
+    select(&mut app, "me");
+    assert_eq!(
+        handle_key(&mut app, key(KeyCode::Char('a'))),
+        DashboardAction::None
+    );
+}
+
+#[test]
+fn the_footer_fits_a_shelf_at_80_columns_in_filesystem_mode() {
+    let mut app = shelf_app();
+    select(&mut app, "coffee");
+    assert_eq!(footer(&app), WITH_SHELF);
+    assert_eq!(footer(&make_app()), NO_SHELF);
+}
+
+#[test]
+fn the_footer_follows_the_highlight() {
+    let mut app = shelf_app();
+    assert_eq!(app.module_keys, ["coffee", "me"]);
+    assert_eq!(footer(&app), WITH_SHELF);
+    handle_key(&mut app, key(KeyCode::Down));
+    assert_eq!(footer(&app), NO_SHELF, "on me");
+    handle_key(&mut app, key(KeyCode::Down));
+    assert_eq!(footer(&app), WITH_SHELF, "wrapped round to coffee");
+    handle_key(&mut app, key(KeyCode::Up));
+    assert_eq!(footer(&app), NO_SHELF, "wrapped back to me");
+
+    // `Ctrl+Up` moves `me` above `coffee`, and the highlight with it, as the
+    // event loop applies it: the hint stays with the module.
+    assert_eq!(
+        handle_key(&mut app, ctrl_key(KeyCode::Up)),
+        DashboardAction::ReorderModule(MoveDirection::Up)
+    );
+    app.module_keys.swap(1, 0);
+    app.selected_module = 0;
+    assert_eq!(footer(&app), NO_SHELF, "still on me");
+    handle_key(&mut app, key(KeyCode::Down));
+    assert_eq!(footer(&app), WITH_SHELF, "coffee, now second");
+}
+
+#[test]
+fn no_module_means_no_hint_and_a_does_nothing() {
+    let mut app = make_empty_app();
+    assert_eq!(footer(&app), NO_SHELF);
+    assert_eq!(
+        handle_key(&mut app, key(KeyCode::Char('a'))),
+        DashboardAction::None
+    );
+}
+
+#[test]
+fn a_field_listing_the_vault_root_puts_its_module_on_no_shelf() {
+    // `shelves` leaves out a `source` of a lone `\`, so `coffee` has none.
+    // `me` keeps a real shelf, so a config-wide rule would still show the
+    // hint on `coffee` and fail here.
+    let mut app = shelf_app_with_extra(
+        "source = '\\'",
+        "\n[[modules.me.fields]]\nname = \"gift\"\nfield_type = \"dynamic_select\"\nprompt = \"Gift\"\nsource = \"Beans\"\nallow_create = true\ncreate_template = \"bean\"\n",
+    );
+    select(&mut app, "me");
+    assert_eq!(footer(&app), WITH_SHELF, "me lists Beans, a real shelf");
+    select(&mut app, "coffee");
+    assert_eq!(footer(&app), NO_SHELF);
+    assert_eq!(
+        handle_key(&mut app, key(KeyCode::Char('a'))),
+        DashboardAction::None
+    );
+}
+
+#[test]
+fn the_help_overlay_lists_a_only_on_a_module_with_a_shelf() {
+    let mut app = shelf_app();
+    select(&mut app, "coffee");
+    app.help_open = true;
+    let rows = draw(&app, 80, 24);
+    let o = rows
+        .iter()
+        .position(|r| r.contains("o         open vault in Obsidian"))
+        .expect("the help lists o");
+    assert!(
+        rows[o + 1].contains("a         shelf screen"),
+        "a follows o: {rows:#?}"
+    );
+    let lists_a = |app: &App| draw(app, 80, 24).iter().any(|r| r.contains("shelf screen"));
+    select(&mut app, "me");
+    assert!(!lists_a(&app), "not on me");
+    let mut app = make_app();
+    app.help_open = true;
+    assert!(!lists_a(&app));
+}

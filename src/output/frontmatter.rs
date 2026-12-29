@@ -22,11 +22,14 @@ const YAML_SPECIAL_START: &[char] = &['-'];
 /// - Empty values are skipped.
 /// - A `date` field is auto-injected (today, `YYYY-MM-DD`) if not already
 ///   present, and is always placed first.
-/// - Values containing YAML-special characters are double-quoted.
-/// - When the field's `list` flag is `true`, comma-separated values
+/// - Each value is written by [`FrontmatterValue::to_yaml`]: a `Number` or
+///   `Bool` bare, a `Text` double-quoted when it holds YAML-special
+///   characters or reads as a number or boolean.
+/// - When a `Text` field's `list` flag is `true`, comma-separated values
 ///   (e.g. `"a, b, c"`) are emitted as a YAML sequence. Otherwise the value
 ///   is treated as a literal string and properly escaped.
-/// - Composite fields are emitted as YAML sequence-of-mappings.
+/// - Composite fields are emitted as YAML sequence-of-mappings, with `number`
+///   cells typed by [`FrontmatterValue::number_or_text`].
 /// - `statics` (`[modules.<n>.frontmatter]`) are emitted after the captured
 ///   fields and before composites, exactly as written in the config — arrays
 ///   become YAML block sequences, scalars become scalars. The caller is
@@ -34,7 +37,7 @@ const YAML_SPECIAL_START: &[char] = &['-'];
 ///   a captured field (see `write_create`), since duplicate YAML keys are
 ///   invalid.
 pub fn generate_frontmatter(
-    fields: &[(String, String, bool)],
+    fields: &[(String, FrontmatterValue, bool)],
     composites: &[FrontmatterComposite<'_>],
     date_str: &str,
     statics: &[(&str, &toml::Value)],
@@ -50,29 +53,31 @@ pub fn generate_frontmatter(
     }
 
     for (key, value, list) in fields {
-        if value.is_empty() {
+        if matches!(value, FrontmatterValue::Text(text) if text.is_empty()) {
             continue;
         }
 
         // If the key is "date", emit it first (already handled above if missing).
         if key == "date" {
             // Insert date at the front so it stays first.
-            let formatted = format_value(value);
+            let formatted = value.to_yaml();
             lines.insert(0, format!("date: {formatted}"));
             continue;
         }
 
         // Comma-separated → YAML list only when the field opts in via `list = true`.
-        if *list && value.contains(", ") {
-            let items: Vec<&str> = value.split(", ").collect();
-            lines.push(format!("{key}:"));
-            for item in items {
-                let formatted = format_scalar(item);
-                lines.push(format!("  - {formatted}"));
+        match value {
+            FrontmatterValue::Text(text) if *list && text.contains(", ") => {
+                lines.push(format!("{key}:"));
+                for item in text.split(", ") {
+                    let formatted = format_scalar(item);
+                    lines.push(format!("  - {formatted}"));
+                }
             }
-        } else {
-            let formatted = format_value(value);
-            lines.push(format!("{key}: {formatted}"));
+            _ => {
+                let formatted = value.to_yaml();
+                lines.push(format!("{key}: {formatted}"));
+            }
         }
     }
 
@@ -137,13 +142,10 @@ fn format_composite_row(sub_fields: &[SubFieldConfig], row: &[String], lines: &m
             continue;
         }
 
+        // A `number` cell is typed as a `number` field is: bare and
+        // normalized, and `inf`/`NaN` quoted. The body table keeps it as typed.
         let formatted = if sub.field_type == SubFieldType::Number {
-            // Emit numbers unquoted if they parse cleanly
-            if cell.trim().parse::<f64>().is_ok() {
-                cell.trim().to_string()
-            } else {
-                format_scalar(cell)
-            }
+            FrontmatterValue::number_or_text(cell).to_yaml()
         } else {
             format_scalar(cell)
         };
@@ -222,6 +224,19 @@ pub enum FrontmatterValue {
 }
 
 impl FrontmatterValue {
+    /// A `number` field's value as create writes it: `Number` when `raw`,
+    /// trimmed, parses as a finite number, so `18.0` lands as `18` and `1e3`
+    /// as `1000`, as update mode writes them. Anything else stays `Text` and
+    /// is written as before: `1-2` and `about 250` as plain strings, `inf` and
+    /// `NaN` quoted, since Rust parses those as numbers but YAML reads them
+    /// bare as strings.
+    pub fn number_or_text(raw: &str) -> FrontmatterValue {
+        match raw.trim().parse::<f64>() {
+            Ok(n) if n.is_finite() => FrontmatterValue::Number(n),
+            _ => FrontmatterValue::Text(raw.to_string()),
+        }
+    }
+
     /// The YAML scalar text spliced into a `key: value` line.
     ///
     /// Numbers and booleans stay bare so Obsidian reads them as typed
@@ -266,7 +281,7 @@ pub fn format_number(n: f64) -> String {
 /// `lines().collect()` and a re-join — is what makes byte-for-byte
 /// preservation possible: untouched bytes are copied verbatim, terminators
 /// included, so a CRLF note stays CRLF.
-fn line_spans(s: &str) -> Vec<(usize, usize, usize)> {
+pub(crate) fn line_spans(s: &str) -> Vec<(usize, usize, usize)> {
     let bytes = s.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -292,7 +307,7 @@ fn line_spans(s: &str) -> Vec<(usize, usize, usize)> {
 ///
 /// The block must open on the very first line, exactly as Obsidian requires.
 /// A document whose body merely contains `---` is not a match.
-fn frontmatter_span(content: &str) -> Option<(usize, usize)> {
+pub(crate) fn frontmatter_span(content: &str) -> Option<(usize, usize)> {
     let lines = line_spans(content);
     let first = *lines.first()?;
     if &content[first.0..first.1] != "---" {
@@ -333,6 +348,16 @@ fn unquote(value: &str) -> String {
 /// `water: null` yields `"null"`, and it is the caller's job to decide that a
 /// counter reads it as `0`.
 pub fn read_frontmatter(content: &str) -> Option<BTreeMap<String, String>> {
+    read_scalars(content, false)
+}
+
+/// [`read_frontmatter`], with a trailing comment cut off each value before its
+/// quotes are stripped, so `size: "340"  # this bag` reads as `340`.
+pub fn read_frontmatter_uncommented(content: &str) -> Option<BTreeMap<String, String>> {
+    read_scalars(content, true)
+}
+
+fn read_scalars(content: &str, uncomment: bool) -> Option<BTreeMap<String, String>> {
     let (start, end) = frontmatter_span(content)?;
     let block = &content[start..end];
 
@@ -353,7 +378,13 @@ pub fn read_frontmatter(content: &str) -> Option<BTreeMap<String, String>> {
         if key.is_empty() {
             continue;
         }
-        map.insert(key.trim().to_string(), unquote(value.trim()));
+        let value = value.trim();
+        let value = if uncomment {
+            strip_comment(value)
+        } else {
+            value
+        };
+        map.insert(key.trim().to_string(), unquote(value));
     }
     Some(map)
 }
@@ -372,8 +403,9 @@ pub enum PatchOutcome {
 pub enum PatchLineError {
     /// The document has no `---` frontmatter block opening on line 1.
     NoFrontmatterBlock,
-    /// The key's current value spans more than one line — a block sequence or
-    /// a block scalar. Replacing only the `key:` line would orphan its
+    /// The key's current value spans more than one line — a block sequence, a
+    /// block scalar, a wrapped plain or quoted string, or a `[`/`{` collection
+    /// closed further down. Replacing only the `key:` line would orphan its
     /// continuation lines, so the patch aborts rather than corrupt the note.
     MultilineValue(String),
 }
@@ -393,6 +425,56 @@ impl std::fmt::Display for PatchLineError {
 }
 
 impl std::error::Error for PatchLineError {}
+
+/// Whether a YAML value opens a quote, `[` or `{` that this line doesn't close.
+fn leaves_value_open(value: &str) -> bool {
+    value.starts_with(['"', '\'', '[', '{']) && scan_value(value).1
+}
+
+/// `value` without a trailing comment, or the whitespace before it.
+fn strip_comment(value: &str) -> &str {
+    match scan_value(value).0 {
+        Some(at) => value[..at].trim_end(),
+        None => value,
+    }
+}
+
+/// Scan a one-line YAML value: where a trailing comment starts, if there is
+/// one, and whether the value opens a quote, `[` or `{` that the line doesn't
+/// close. Quotes and brackets only count in a value that starts with one. In a
+/// plain value they are text, and only a `#` after whitespace means anything.
+/// That whitespace is a space or a tab, as in YAML: `Market\u{a0}#2` is one
+/// value, with no comment.
+fn scan_value(value: &str) -> (Option<usize>, bool) {
+    let flow = value.starts_with(['"', '\'', '[', '{']);
+    let mut depth = 0usize;
+    let mut quote = None;
+    // `last` is the previous character; `token` the previous non-space one. A
+    // quote only opens at the start of a token, so the apostrophe in `[it's]`
+    // is text. A doubled `''` closes and reopens.
+    let (mut last, mut token) = (' ', ',');
+    let mut chars = value.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match (quote, c) {
+            (Some('"'), '\\') => {
+                chars.next();
+            }
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '#') if matches!(last, ' ' | '\t') => return (Some(at), depth > 0),
+            (None, _) if !flow => {}
+            (None, '"' | '\'') if token == c || "[{,:".contains(token) => quote = Some(c),
+            (None, '[' | '{') => depth += 1,
+            (None, ']' | '}') => depth = depth.saturating_sub(1),
+            (None, _) => {}
+        }
+        last = c;
+        if !c.is_whitespace() {
+            token = c;
+        }
+    }
+    (None, quote.is_some() || depth > 0)
+}
 
 /// Replace (or insert) a single top-level frontmatter key, line-level.
 ///
@@ -424,16 +506,17 @@ pub fn patch_frontmatter_line(
             continue;
         }
 
-        // Block scalar (`key: |`, `key: >`) or a sequence/mapping opened on the
-        // following lines — either way the value is not this one line.
+        // Block scalar (`key: |`, `key: >`), a value carried on by the next
+        // line, or a quote or bracket left open — in every case the value is
+        // not this one line.
         let rest = line_value.trim();
         let opens_block = rest.starts_with('|') || rest.starts_with('>');
-        let continues = rest.is_empty()
-            && spans.get(i + 1).is_some_and(|&(ns, nce, _)| {
-                let next = &block[ns..nce];
-                next.starts_with(' ') || next.starts_with('\t') || next.starts_with('-')
-            });
-        if opens_block || continues {
+        let continues = spans[i + 1..]
+            .iter()
+            .map(|&(ns, nce, _)| &block[ns..nce])
+            .find(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+            .is_some_and(|l| l.starts_with([' ', '\t', '-']));
+        if opens_block || continues || leaves_value_open(rest) {
             return Err(PatchLineError::MultilineValue(key.to_string()));
         }
 

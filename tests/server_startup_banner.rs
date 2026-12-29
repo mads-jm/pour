@@ -99,3 +99,40 @@ fn banner_box_filesystem_transport_fits() {
         );
     }
 }
+
+/// The box says the plain http:// address has no offline queue, that the queue
+/// needs HTTPS, and prints the guide URL whole, never cut with an ellipsis.
+#[test]
+fn banner_box_points_at_the_https_guide() {
+    let guide = "https://pour.madigan.app/03-guides/guide-phone-capture.html";
+    // A long LAN URL, so the address line itself is truncated.
+    let url = "http://192.168.100.200:8421/?token=".to_string() + &"a".repeat(32);
+    let lines: Vec<String> = build_banner_box(&url, "API", 8421)
+        .iter()
+        .map(|l| strip_ansi(l))
+        .collect();
+
+    let inner = |l: &str| {
+        l.trim_start_matches('\u{2502}')
+            .trim_end_matches('\u{2502}')
+            .trim()
+            .to_string()
+    };
+
+    assert!(
+        lines.iter().any(|l| inner(l) == guide),
+        "no box line holds the whole guide URL: {lines:#?}"
+    );
+    assert!(
+        lines.iter().any(
+            |l| l.contains("http:// address has no offline queue") && l.contains("needs HTTPS")
+        ),
+        "no box line says the http:// address has no queue and it needs HTTPS: {lines:#?}"
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l.contains("tailscale") || l.contains("caddy") || l.contains("Caddy")),
+        "the box prints no proxy command: {lines:#?}"
+    );
+}

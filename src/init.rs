@@ -230,6 +230,14 @@ fn prompt_vault_path() -> Result<String> {
         anyhow::bail!("vault path cannot be empty");
     }
 
+    // The config load refuses a relative `[vault] base_path` (#87). Refuse it
+    // here, before a config is generated, with the same message.
+    let mut errors = Vec::new();
+    Config::validate_absolute_root(&path_str, "vault path", &mut errors);
+    if let Some(error) = errors.into_iter().next() {
+        anyhow::bail!(error);
+    }
+
     if !Path::new(&path_str).exists() {
         eprintln!(
             "Warning: path '{}' does not exist. Proceeding anyway.",

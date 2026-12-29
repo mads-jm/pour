@@ -29,9 +29,10 @@ main            Released code. A release reaches it only through its PR.
 `.github/workflows/release.yml` runs the tests on every push to `main`. If `Cargo.toml` then names a version that has no `v<version>` tag yet, it builds the Linux and Windows archives and waits for approval of the `production` deployment before it creates the tag and the GitHub release.
 
 1. On the staging branch, rename `[Unreleased]` in `CHANGELOG.md` to the new version, and bump `version` in `Cargo.toml` and `Cargo.lock`.
-2. Mark the release PR ready. CI must be green on Linux and Windows.
-3. Merge the release PR with a merge commit.
-4. Approve the `production` deployment in the Actions tab. The publish job then creates the `v<version>` tag and the GitHub release with the two archives.
+2. Run the manual QA against real Obsidian. `scripts/qa-env.sh <scratch vault>` seeds a scratch vault with notes for each check and writes a fresh `POUR_HOME` with the configs to load, so nothing has to be set up by hand. It moves whatever is in the vault to `_previous/<timestamp>/` first and refuses a folder that holds more than 50 notes, so point it only at a vault you keep for testing.
+3. Mark the release PR ready. CI must be green on Linux and Windows.
+4. Merge the release PR with a merge commit.
+5. Approve the `production` deployment in the Actions tab. The publish job then creates the `v<version>` tag and the GitHub release with the two archives.
 
 **Don't create the release tag yourself.** The workflow skips any version whose tag already exists, so a tag pushed by hand means that version never publishes. That is how v1.1.0 was tagged and never released. If a run fails before the publish job, no tag exists yet, so re-running the workflow from the Actions tab, or the next push to `main` that carries a fix, releases the same version.
 
@@ -110,7 +111,7 @@ Pour has no hardcoded knowledge of specific modules. All modules, fields, paths,
 Documentation lives in `pour - docs/`, an Obsidian vault with numbered folders:
 
 ```
-00 index/         Index files linking into each section
+00 index/         Obsidian .base views for most folders, and the backlog board
 01 concepts/      Explanatory notes (why things work the way they do)
 02 references/    Field types, library APIs, config schema
 03 guides/        How-to guides (config-to-vault, phone capture, adding field types, design language)
@@ -140,7 +141,7 @@ Documentation lives in `pour - docs/`, an Obsidian vault with numbered folders:
 
 3. **Use wikilinks for internal references.** Link to other vault docs with `[[doc-name]]` syntax, not relative file paths. This keeps the Obsidian graph connected.
 
-4. **Index files must stay current.** When adding a new doc, add a link in the corresponding `00 index/` file.
+4. **Index notes must stay current.** When adding a new doc, link it from its folder's index note, such as `08 specs/SPECS.md` or `02 references/REFERENCES.md`. The `.base` views in `00 index/` filter by folder, so they pick up a new note on their own.
 
 5. **Reports are frozen.** Files in `06 reports/` are historical records. Never modify them.
 

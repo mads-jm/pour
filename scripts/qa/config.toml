@@ -1,0 +1,253 @@
+# Pour QA config, written by scripts/qa-env.sh. Every value here exists to
+# exercise something in the release walkthrough; nothing in it is a
+# recommendation. Names and values are invented.
+
+config_version = "0.5.0"
+module_order = ["coffee", "habit", "me", "todo", "note", "gear", "shelf", "-x"]
+
+[vault]
+base_path = '@VAULT@'
+@API_PORT_LINE@
+
+# ── coffee: archive, shelf order, recent order, #83, priors ─────────────────
+[modules.coffee]
+mode = "create"
+path = "Coffee/Brews/%Y-%m-%d-%H%M%S.md"
+display_name = "Coffee"
+
+[[modules.coffee.fields]]
+name = "brew_method"
+field_type = "static_select"
+prompt = "Brew method"
+options = ["Pour Over", "Espresso", "Immersion", "Cold Brew"]
+order = "recent"              # your last picks list first on the next form
+
+[[modules.coffee.fields]]
+name = "bean"
+field_type = "dynamic_select"
+prompt = "Bean"
+source = "Coffee/Beans"
+allow_create = true
+wikilink = true
+create_template = "bean"      # archive-enabled, so shelf order by default
+
+[[modules.coffee.fields]]
+name = "brewer"
+field_type = "dynamic_select"
+prompt = "Brewer"
+source = "Coffee/Brewers"
+allow_create = true
+wikilink = true
+create_template = "brewer"
+
+[[modules.coffee.fields]]
+name = "grinder"
+field_type = "text"
+prompt = "Grinder (text: a typed 16 stays \"16\")"
+
+[[modules.coffee.fields]]
+name = "dose_g"
+field_type = "number"
+prompt = "Dose (g)"
+default = "18"
+
+[[modules.coffee.fields]]
+name = "yield_g"
+field_type = "number"
+prompt = "Yield (g)"
+
+[[modules.coffee.fields]]
+name = "iced"
+field_type = "toggle"
+prompt = "Iced?"
+
+[[modules.coffee.fields]]
+name = "shots"
+field_type = "counter"
+prompt = "Shots"
+
+[[modules.coffee.fields]]
+name = "rating"
+field_type = "number"
+prompt = "Rating (1-5)"
+default = "3"
+
+[[modules.coffee.fields]]
+name = "recipe"
+field_type = "composite_array"
+prompt = "Recipe"
+target = "frontmatter"
+
+[[modules.coffee.fields.sub_fields]]
+name = "stage"
+field_type = "static_select"
+prompt = "Stage"
+options = ["Bloom", "First Pour", "Second Pour", "Draw Down"]
+
+[[modules.coffee.fields.sub_fields]]
+name = "weight_g"
+field_type = "number"
+prompt = "Weight (g)"
+
+[[modules.coffee.fields]]
+name = "notes"
+field_type = "textarea"
+prompt = "Tasting notes"
+
+[modules.coffee.priors]
+match_on = ["bean", "dose_g"]   # dose_g compares as a number (#83)
+show = ["bean", "dose_g", "rating"]
+limit = 3
+
+# ── habit: update mode, #72 comments, multi-line refusal ─────────────────────
+[modules.habit]
+mode = "update"
+path = "Habits/%Y-%m-%d.md"
+display_name = "Habits"
+mobile_visible = false
+
+[[modules.habit.fields]]
+name = "stretched"
+field_type = "toggle"
+prompt = "Stretched?"
+
+[[modules.habit.fields]]
+name = "glasses"
+field_type = "counter"
+prompt = "Water"
+unit = "glasses"
+goal = 8
+
+[[modules.habit.fields]]
+name = "mood"
+field_type = "text"
+prompt = "Mood"
+
+[[modules.habit.fields]]
+name = "summary"
+field_type = "text"
+prompt = "Summary (multi-line in the note: refused)"
+
+# ── journal: append mode ─────────────────────────────────────────────────────
+[modules.me]
+mode = "append"
+path = "Journal/%Y-%m-%d.md"
+display_name = "Journal"
+append_under_header = "## Log"
+append_template = "- {{time}} {{body}}"
+
+[[modules.me.fields]]
+name = "body"
+field_type = "text"
+prompt = "What's on your mind?"
+required = true
+target = "body"
+
+[modules.todo]
+mode = "append"
+path = "Journal/%Y-%m-%d.md"
+display_name = "Task"
+append_under_header = "## Tasks"
+append_template = "- [ ] {{body}}"
+append_shallow = true
+
+[[modules.todo.fields]]
+name = "body"
+field_type = "text"
+prompt = "Task"
+required = true
+target = "body"
+
+# ── note: %j expands (#61), device names refused (#71) ───────────────────────
+[modules.note]
+mode = "create"
+path = "Notes/%Y/%j/{{title}}.md"
+display_name = "Note (try titles CON, Foo., Done.)"
+
+[[modules.note.fields]]
+name = "title"
+field_type = "text"
+prompt = "Title"
+required = true
+
+# ── gear: a template path with a stray % (#61) ──────────────────────────────
+[modules.gear]
+mode = "create"
+path = "Gear/Log/%Y-%m-%d-%H%M%S.md"
+display_name = "Gear (template path has a stray %)"
+
+[[modules.gear.fields]]
+name = "item"
+field_type = "dynamic_select"
+prompt = "Item (type a new name)"
+source = "Gear/100% kit"
+allow_create = true
+create_template = "gear"
+
+# ── module keys that collide with the CLI (#70, pour shelf) ──────────────────
+[modules.shelf]
+mode = "create"
+path = "QA/shelf-%H%M%S.md"
+display_name = "Module keyed shelf (dashboard only)"
+
+[[modules.shelf.fields]]
+name = "text"
+field_type = "text"
+prompt = "Anything"
+
+[modules."-x"]
+mode = "create"
+path = "QA/dash-x-%H%M%S.md"
+display_name = "Module keyed -x (dashboard only)"
+
+[[modules."-x".fields]]
+name = "text"
+field_type = "text"
+prompt = "Anything"
+
+# ── templates ────────────────────────────────────────────────────────────────
+[templates.bean]
+path = "Coffee/Beans/{{name}}.md"
+
+[[templates.bean.fields]]
+name = "roaster"
+field_type = "text"
+prompt = "Roaster"
+
+[[templates.bean.fields]]
+name = "roast_date"
+field_type = "text"
+prompt = "Roast date"
+format = "date"
+
+[[templates.bean.fields]]
+name = "bag_weight_g"
+field_type = "number"
+prompt = "Bag weight (g)"
+default = "250"
+
+[[templates.bean.fields]]
+name = "price"
+field_type = "number"
+prompt = "Price"
+
+[templates.bean.archive]
+folder = "archive"
+restock = ["roast_date", "bag_weight_g", "price"]
+order = ["roast_date", "last_added", "date"]
+
+[templates.brewer]
+path = "Coffee/Brewers/{{name}}.md"
+
+[[templates.brewer.fields]]
+name = "brand"
+field_type = "text"
+prompt = "Brand"
+
+[templates.gear]
+path = "Gear/100% kit/{{name}}.md"
+
+[[templates.gear.fields]]
+name = "kind"
+field_type = "text"
+prompt = "Kind"

@@ -204,7 +204,7 @@ fn for_module_is_a_filesystem_transport_rooted_at_the_override() {
         Transport::Fs(writer) => {
             assert_eq!(writer.base_path().to_str(), Some("/srv/inbox"));
         }
-        Transport::Api(_) => panic!("must never select the API transport for a root override"),
+        Transport::Api(..) => panic!("must never select the API transport for a root override"),
     }
 }
 
@@ -219,6 +219,6 @@ fn for_module_prefers_the_per_os_override() {
     let transport = Transport::for_module(&config.modules["lyra"]).expect("override → transport");
     match transport {
         Transport::Fs(writer) => assert_eq!(writer.base_path().to_str(), Some("/srv/os-specific")),
-        Transport::Api(_) => panic!("must be filesystem"),
+        Transport::Api(..) => panic!("must be filesystem"),
     }
 }

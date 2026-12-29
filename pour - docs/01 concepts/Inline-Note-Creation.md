@@ -35,12 +35,20 @@ When the dropdown is empty, `allow_create` fields accept freetext input. That ha
 User-typed values are sanitized before becoming filenames:
 
 - Characters invalid in cross-platform filenames (`: ? * < > | " \ /`) are replaced with `-`
+- Control characters (anything below U+0020, such as a tab or a pasted newline) are replaced with `-`
 - Consecutive dashes are collapsed
-- Leading/trailing dashes and whitespace are trimmed
-- Windows reserved device names (`CON`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`) are rejected
+- Surrounding whitespace and leading dashes are trimmed
+- Any trailing run of `.`, spaces and dashes is trimmed, so `Ethiopia.` and `Foo -.` become `Ethiopia` and `Foo`
+- Windows reserved device names (`CON`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`) are rejected with or without an extension, judged on the text before the first `.` and ignoring case: `CON.txt` and `nul.tar.gz` are refused, `Console.txt` and `COM10` are not
 - Empty results after sanitization are skipped
 
-Duplicate detection is __case-insensitive__ and checks both the raw typed value and its sanitized form against existing options.
+Duplicate detection is __case-insensitive__ and checks the raw typed value against existing options first, then its sanitized form. A value listed as typed matches before it is sanitized, so selecting an existing `CON.txt` (a note made on Linux) creates nothing and prints nothing. Matching never tries the stem an older Pour would have made: with `Foo-..md` on the shelf, typing `Foo:.` creates `Foo.md`.
+
+A module `path` cleans the filename part of its rendered path with fewer of these rules. There `/` and `\` separate folders, a leading or trailing `-` stays, only `.` and spaces at the very end of the filename are dropped, after the `.md` when the path has one, and a device name fails the write instead of being skipped. See `path` in [[field-types#Module Config Keys]].
+
+## Archived Options
+
+When the field's `create_template` has an archive table ([[pour-option-archive]]), a value missing from the dropdown's listing is checked against `{source}/{archive.folder}/` before anything is created, by the same rule as above. A match is not novel, and nothing is created. In the TUI, `Enter` on it opens a prompt instead of the sub-form: `r` restocks the note, moving it back to the shelf with a new log row, and `o` links it as a use once, changing nothing in the vault. Retyping the name isn't the only way there: `Ctrl+E` with the dropdown open lists the archived options under the on-shelf ones, each with the date it was archived, and `Enter` on one opens the same prompt. A value that reaches submit without the dropdown is linked as a use once without asking, and the summary says `'<name>' is archived; linked without restocking`. `pour serve` links it as a use once and returns an `option_archived` warning. If the archive folder can't be read for any reason other than not being there, Pour creates nothing, since it can't rule out a duplicate. A template that routes notes into subfolders keeps one archive per subfolder, and this check reads only the one under `source`. See [[field-types#Auto-create Behavior]].
 
 ## Best-Effort Semantics
 
@@ -64,7 +72,7 @@ create_template = "bean"
 post_create_command = "templater:run"  # optional — fires an Obsidian command after creation
 ```
 
-When the user types a novel value, a __sub-form overlay__ appears with the template's fields. The user fills them in without leaving Pour, and the created note gets full structured frontmatter.
+When the user types a novel value, a __sub-form overlay__ appears with the template's fields. The user fills them in without leaving Pour, and the created note gets full structured frontmatter. If the template has an archive table, the note also starts with its log: the summary keys and one open row built from the values just collected.
 
 ### Sub-Form Overlay
 
@@ -86,6 +94,8 @@ The PWA's overlay makes the same check on `Confirm`. A bad date keeps the overla
 - Pour writes frontmatter (structured data it collected)
 - Templater (or any plugin) adds body content, formatting, and dynamic expressions
 - Only fires when connected via API; silently skipped on filesystem transport
+
+When the template has an archive table, the log is already in the note Pour first writes, so the command runs on a note that has the log heading. The Templater template must not write that heading itself: a second copy makes archive and restock refuse the note.
 
 ### Template Definition
 

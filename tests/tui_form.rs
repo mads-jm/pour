@@ -1010,6 +1010,7 @@ fn make_template() -> pour::config::TemplateConfig {
     pour::config::TemplateConfig {
         path: "Beans/{name}.md".to_string(),
         fields: vec![],
+        archive: None,
     }
 }
 
@@ -2759,20 +2760,22 @@ fn long_select_app(value: &str) -> App {
     app
 }
 
-/// The open dropdown's option rows, trimmed and without the hints, and
-/// whether its first row shows ▲ and its last row ▼.
+/// The open dropdown's option rows, trimmed, and whether its top border
+/// shows ▲ and its bottom border ▼. The hints sit on the border (#63), so no
+/// option row holds one.
 fn dropdown_rows(app: &App) -> (Vec<String>, bool, bool) {
     let shot = shoot(app, 80, 24);
     let p = popout(&shot);
     let rows: Vec<String> = (0..p.height - 2)
         .map(|line| popout_row(&shot.buf, p, line))
         .collect();
-    let up = rows[0].contains('▲');
-    let down = rows[rows.len() - 1].contains('▼');
-    let text = rows
-        .iter()
-        .map(|r| r.replace(['▲', '▼'], "").trim().to_string())
-        .collect();
+    let up = cells(&shot.buf, p.y, p.x, p.right()).contains('▲');
+    let down = cells(&shot.buf, p.bottom() - 1, p.x, p.right()).contains('▼');
+    assert!(
+        !rows.iter().any(|r| r.contains(['▲', '▼'])),
+        "a hint inside the box: {rows:?}"
+    );
+    let text = rows.iter().map(|r| r.trim().to_string()).collect();
     (text, up, down)
 }
 
@@ -3785,4 +3788,39 @@ fn the_summary_column_shows_when_it_fits_and_drops_first() {
     assert!(!rows.iter().any(|r| r.contains("median")));
     let yield_cells = right_of(&rows[row_with(&rows, "Yield")], 66);
     assert_eq!(yield_cells.split_whitespace().count(), 5);
+}
+
+/// #73: a select's open dropdown in a terminal 1 to 5 columns wide. Its box
+/// starts at column 4, so its `▼` overflow hint landed outside the buffer and
+/// drawing panicked. Seen at heights 11 and 12.
+#[test]
+fn an_open_dropdown_draws_in_a_terminal_a_few_columns_wide() {
+    let mut app = make_app();
+    let fs = app.form_state.as_mut().unwrap();
+    fs.active_field = 3; // origin, after the preset row
+    fs.active_config_idx = Some(2);
+    fs.dropdown_open = true;
+    for value in ["", "Kenya"] {
+        app.form_state
+            .as_mut()
+            .unwrap()
+            .field_values
+            .insert("origin".to_string(), value.to_string());
+        for width in 1..=5 {
+            for height in [11, 12] {
+                let mut terminal =
+                    ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height))
+                        .expect("terminal");
+                let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    terminal
+                        .draw(|frame| pour::tui::form::render(&app, frame))
+                        .map(|_| ())
+                }));
+                assert!(
+                    matches!(drawn, Ok(Ok(()))),
+                    "{width}x{height} with {value:?}"
+                );
+            }
+        }
+    }
 }

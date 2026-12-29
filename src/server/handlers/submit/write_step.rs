@@ -2,18 +2,20 @@
 ///
 /// Dispatches to the appropriate output function based on the module's
 /// `WriteMode`. On success, populates `ctx.vault_path`. On failure, returns
-/// a ready `Response` with a 500 `write_error` envelope.
+/// a ready `Response`: a final 409 `note_exists` or 422 `invalid_path` (see
+/// [`final_error`]), else a 500 `write_error` envelope.
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::json;
 
 use super::SubmitContext;
 use crate::config::WriteMode;
+use crate::output::template::DeviceNamePath;
 use crate::server::{
     AppState,
-    dto::{SubmitWarningDto, error_codes, error_response_with_details},
+    dto::{SubmitWarningDto, error_codes, error_response, error_response_with_details},
 };
-use crate::transport::Transport;
+use crate::transport::{NoteExists, Transport};
 
 /// Execute the main write and store the resulting vault path in `ctx`.
 pub(super) async fn run(ctx: &mut SubmitContext, state: &AppState) -> Result<(), Response> {
@@ -96,6 +98,12 @@ pub(super) async fn run(ctx: &mut SubmitContext, state: &AppState) -> Result<(),
             Ok(())
         }
         Err(e) => {
+            // The path goes in the message so the user can find it, and stays
+            // out of the log.
+            if let Some((status, code, message)) = final_error(&e) {
+                tracing::warn!(module = %ctx.module_key, code = %code, "submit failed");
+                return Err(error_response(status, code, &message));
+            }
             tracing::warn!(
                 module = %ctx.module_key,
                 code = %error_codes::WRITE_ERROR,
@@ -109,6 +117,35 @@ pub(super) async fn run(ctx: &mut SubmitContext, state: &AppState) -> Result<(),
             ))
         }
     }
+}
+
+/// A write failure that resending the same capture can't fix, as its status,
+/// code and message, or `None` for one that stays a 500.
+///
+/// Final, unlike a 500: the PWA's worker passes it to the page instead of
+/// queueing a fresh submit. A drain drops a queued capture that gets
+/// `note_exists` (#67), and keeps one that gets `invalid_path` for the user to
+/// edit (#78). Both are told apart by type, not by error text.
+fn final_error(e: &anyhow::Error) -> Option<(StatusCode, &'static str, String)> {
+    if let Some(exists) = e.downcast_ref::<NoteExists>() {
+        let what = if exists.folder { "folder" } else { "note" };
+        return Some((
+            StatusCode::CONFLICT,
+            error_codes::NOTE_EXISTS,
+            format!("A {what} already exists at {}.", exists.vault_path),
+        ));
+    }
+    if let Some(device) = e.downcast_ref::<DeviceNamePath>() {
+        return Some((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            error_codes::INVALID_PATH,
+            format!(
+                "Can't save to {}: {} is a Windows device name, which can't be a filename.",
+                device.vault_path, device.filename
+            ),
+        ));
+    }
+    None
 }
 
 /// Fire `post_write_shell` for a LAN-submitted capture — only if the module

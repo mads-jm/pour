@@ -5,14 +5,15 @@
 /// creates a minimal note at `{source}/{sanitized_value}.md` before writing
 /// the main module output.
 use crate::config::{
-    FieldConfig, FieldFormat, FieldType, ModuleConfig, TemplateConfig, TemplateFieldConfig,
+    Config, FieldConfig, FieldFormat, FieldType, ModuleConfig, TemplateConfig, TemplateFieldConfig,
+    TemplateFieldType,
 };
 use crate::data::cache::Cache;
-use crate::output::frontmatter::format_value;
-use crate::transport::{Transport, TransportReadError};
+use crate::output::frontmatter::{FrontmatterValue, format_value};
+use crate::output::template::{escape_nonspecifier_percent, try_format};
+use crate::transport::{NoteExists, Transport, TransportReadError};
 use chrono::{DateTime, Local};
 use std::collections::HashMap;
-use std::fmt::Write;
 
 /// A record of a note that was auto-created during form submission.
 #[derive(Debug, Clone)]
@@ -29,37 +30,53 @@ const WINDOWS_RESERVED: &[&str] = &[
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
+/// Whether Windows reads the filename `name` as a device: the text before its
+/// first `.` is a reserved device name, ignoring case. `CON`, `con.txt` and
+/// `Nul.tar.gz` are devices; `Console.txt`, `COM10` and `Icon.png` are not.
+pub fn is_device_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or_default();
+    WINDOWS_RESERVED
+        .iter()
+        .any(|reserved| reserved.eq_ignore_ascii_case(base))
+}
+
 /// Sanitize a user-typed value into a safe filename stem.
 ///
-/// - Replaces characters invalid in cross-platform filenames with `-`.
-/// - Collapses consecutive `-` into one.
-/// - Trims leading/trailing whitespace and `-`.
-/// - Rejects Windows reserved device names.
-/// - Returns `None` if the result is empty or reserved.
+/// - Trims surrounding whitespace.
+/// - Replaces `: ? * < > | " \ /` and every character below U+0020 (a tab,
+///   a pasted newline) with `-`.
+/// - Collapses consecutive `-` into one and trims leading `-`.
+/// - Trims any run of trailing `.`, space and `-`, in whatever order they
+///   come, so `Foo -.` becomes `Foo`.
+/// - Rejects a Windows device name, with or without an extension
+///   ([`is_device_name`]): `CON`, `con.txt` and `Com1.md` give `None`.
+/// - Returns `None` if the result is empty or a device name.
 pub fn sanitize_filename(value: &str) -> Option<String> {
     const INVALID: &[char] = &[':', '?', '*', '<', '>', '|', '"', '\\', '/'];
 
     let sanitized: String = value
         .trim()
         .chars()
-        .map(|c| if INVALID.contains(&c) { '-' } else { c })
+        .map(|c| {
+            if INVALID.contains(&c) || c < ' ' {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
 
     // Collapse consecutive dashes
     let collapsed = collapse_dashes(&sanitized);
-    let trimmed = collapsed.trim_matches('-').to_string();
+    let trimmed = collapsed
+        .trim_start_matches('-')
+        .trim_end_matches(['.', ' ', '-']);
 
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || is_device_name(trimmed) {
         return None;
     }
 
-    // Reject Windows reserved device names (case-insensitive, with or without extension)
-    let upper = trimmed.to_uppercase();
-    if WINDOWS_RESERVED.contains(&upper.as_str()) {
-        return None;
-    }
-
-    Some(trimmed)
+    Some(trimmed.to_string())
 }
 
 fn collapse_dashes(s: &str) -> String {
@@ -107,23 +124,43 @@ pub fn note_vault_path(source: &str, filename_stem: &str) -> String {
     format!("{source}/{filename_stem}.md")
 }
 
+/// What the TUI says when a typed value turns out to name an archived option
+/// and is linked as a use once (option-archive spec §6.3): no note was
+/// created, and no bag was added.
+pub fn use_once_message(name: &str) -> String {
+    format!("'{name}' is archived; linked without restocking")
+}
+
+/// What the TUI says when the archive folder couldn't be read for `value`, so
+/// Pour created nothing rather than risk a second note by that name.
+pub fn archive_check_failed_message(value: &str, error: &anyhow::Error) -> String {
+    format!("couldn't check whether '{value}' is archived, so no note was created: {error:#}")
+}
+
 /// Run auto-creation for all eligible fields in the module.
 ///
 /// For each `dynamic_select` field with `allow_create = true`:
 /// 1. Retrieve the submitted value and the existing options.
 /// 2. Skip if the value is empty or already exists (case-insensitive).
-/// 3. Sanitize the value into a safe filename.
-/// 4. Create the note via [`create_new_note`], which refuses a path that
+/// 3. Sanitize the value into a safe filename stem, and skip if the stem
+///    already exists.
+/// 4. Skip if the value names an archived note ([`crate::data::find_archived`]),
+///    or if the archive folder couldn't be read. Either way a line goes on
+///    `notices`.
+/// 5. Create the note via [`create_new_note`], which refuses a path that
 ///    already holds one (best-effort: log and continue on failure).
-/// 5. Append the new value to the cache for the field's source.
+/// 6. Append the new value to the cache for the field's source.
 ///
 /// Diagnostic messages (skips, failures) are appended to `deferred_stderr` rather
 /// than printed directly, because this function runs while the TUI raw mode is active.
 /// The caller is responsible for draining and printing those messages after restoring
-/// the terminal.
+/// the terminal. `notices` collects what the user should see on the summary
+/// screen.
 ///
 /// Returns a list of notes that were successfully created.
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
+    config: &Config,
     module: &ModuleConfig,
     field_values: &HashMap<String, String>,
     field_options: &HashMap<String, Vec<String>>,
@@ -131,6 +168,7 @@ pub async fn run(
     cache: &mut Cache,
     today: &str,
     deferred_stderr: &mut Vec<String>,
+    notices: &mut Vec<String>,
 ) -> Vec<AutoCreatedNote> {
     let mut created = Vec::new();
 
@@ -156,7 +194,12 @@ pub async fn run(
 
         // Check both the raw value and its sanitized form against existing options.
         // This prevents re-creation when a user types "foo:bar" and "foo-bar" already
-        // exists from a previous auto-create.
+        // exists from a previous auto-create. The raw value goes first, so an
+        // option listed as-is (a `CON.txt.md` written on Linux) matches before
+        // its name is refused as a stem.
+        if is_existing_option(value, existing) {
+            continue;
+        }
         let stem = match sanitize_filename(value) {
             Some(s) => s,
             None => {
@@ -168,8 +211,22 @@ pub async fn run(
             }
         };
 
-        if is_existing_option(value, existing) || is_existing_option(&stem, existing) {
+        if is_existing_option(&stem, existing) {
             continue;
+        }
+
+        // A use once: the capture links the archived note, and nothing is
+        // created. A failed read creates nothing too.
+        match crate::data::find_archived(transport, config, field, value).await {
+            Ok(None) => {}
+            Ok(Some(name)) => {
+                notices.push(use_once_message(&name));
+                continue;
+            }
+            Err(e) => {
+                notices.push(archive_check_failed_message(value, &e));
+                continue;
+            }
         }
 
         let vault_path = note_vault_path(source, &stem);
@@ -205,6 +262,8 @@ pub async fn run(
 /// 2. `name` — the raw user-typed value, always second
 /// 3. Each template field in declaration order — using the submitted value,
 ///    falling back to the field's default. Fields with neither are omitted.
+///    A `number` field that reads as a finite number is written bare and
+///    normalized ([`FrontmatterValue::number_or_text`]).
 pub fn build_templated_note_content(
     template: &TemplateConfig,
     name: &str,
@@ -217,19 +276,9 @@ pub fn build_templated_note_content(
     lines.push(format!("name: {}", format_value(name)));
 
     for field in &template.fields {
-        // A formatted value is written trimmed, so a `format = "date"` field
-        // lands as exactly the ten-character date `format_accepts` checked.
-        let value = field_values
-            .get(&field.name)
-            .map(|v| match field.format {
-                Some(_) => v.trim(),
-                None => v.as_str(),
-            })
-            .filter(|v| !v.is_empty())
-            .or(field.default.as_deref());
-
-        if let Some(val) = value {
-            lines.push(format!("{}: {}", field.name, format_value(val)));
+        if let Some(val) = template_value(field, field_values) {
+            let yaml = template_frontmatter_value(field, val).to_yaml();
+            lines.push(format!("{}: {yaml}", field.name));
         }
     }
 
@@ -237,6 +286,77 @@ pub fn build_templated_note_content(
     let mut result = lines.join("\n");
     result.push('\n');
     result
+}
+
+/// `value` as a templated note's frontmatter holds it for `field`, as
+/// autocreate and restock both write it. A `number` field's value is a
+/// [`FrontmatterValue::number_or_text`], so one that reads as a number lands
+/// bare and normalized. Every other type is text.
+pub(crate) fn template_frontmatter_value(
+    field: &TemplateFieldConfig,
+    value: &str,
+) -> FrontmatterValue {
+    match field.field_type {
+        TemplateFieldType::Number => FrontmatterValue::number_or_text(value),
+        TemplateFieldType::Text | TemplateFieldType::StaticSelect => {
+            FrontmatterValue::Text(value.to_string())
+        }
+    }
+}
+
+/// The value a templated note's frontmatter gets for `field`: the submitted
+/// value, or its `default` when that's empty. `None` when neither has one,
+/// and the key is left out.
+///
+/// A formatted value is written trimmed, so a `format = "date"` field lands as
+/// exactly the ten-character date `format_accepts` checked.
+fn template_value<'a>(
+    field: &'a TemplateFieldConfig,
+    field_values: &'a HashMap<String, String>,
+) -> Option<&'a str> {
+    field_values
+        .get(&field.name)
+        .map(|v| match field.format {
+            Some(_) => v.trim(),
+            None => v.as_str(),
+        })
+        .filter(|v| !v.is_empty())
+        .or(field.default.as_deref())
+}
+
+/// The whole of a note created through `template`, as the TUI sub-form and
+/// server autocreate both write it.
+///
+/// Without an archive table, that's [`build_templated_note_content`]. With
+/// one, the note also gets its log from the start (option-archive spec §6.4):
+/// see [`crate::shelf::seed_new_note`]. Row 1's `added` is `today`, the date
+/// the `date` key gets, and each restock cell holds the field's value as
+/// typed, or its `default`, or is blank. A cell is text for people, so a
+/// typed `18.0` stays `18.0` there while the frontmatter key reads `18`.
+pub fn new_note_content(
+    template: &TemplateConfig,
+    name: &str,
+    field_values: &HashMap<String, String>,
+    today: &str,
+) -> anyhow::Result<String> {
+    let content = build_templated_note_content(template, name, field_values, today);
+    let Some(archive) = template.archive.as_ref() else {
+        return Ok(content);
+    };
+    let cells = archive
+        .restock()
+        .iter()
+        .map(|name| {
+            template
+                .fields
+                .iter()
+                .find(|f| &f.name == name)
+                .and_then(|f| template_value(f, field_values))
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect();
+    crate::shelf::seed_new_note(&content, archive, today, cells)
 }
 
 /// Whether `value` is a real calendar date written exactly `YYYY-MM-DD`.
@@ -369,10 +489,13 @@ pub fn invalid_path_fields<'a>(
 /// that template field's value from `values`, or its default. Each value fills
 /// its own token only: a typed `%Y` or `{{category}}` stays as typed.
 ///
-/// Returns `None` if the name or a field the path uses has no usable value, the
-/// result would contain a `.` or `..` segment, or the path holds a `%` that
-/// starts no specifier chrono can format (`100% off`, `%:x`). The path gets no
-/// escape pass, so such a `%` fails the create rather than staying literal.
+/// The path goes through the same escape pass as a module `path`
+/// ([`escape_nonspecifier_percent`]) before chrono, so a `%` that starts no
+/// specifier stays literal: `100% off/{{name}}.md` resolves to
+/// `100% off/<name>.md`, and `%:x` is written as typed.
+///
+/// Returns `None` if the name or a field the path uses has no usable value, or
+/// the result would contain a `.` or `..` segment.
 ///
 /// `now` is passed explicitly so callers can supply a `captured_at`-derived
 /// timestamp (server) or `Local::now()` (TUI) without internal clock calls.
@@ -385,11 +508,10 @@ pub fn resolve_template_path(
     let stem = sanitize_filename(name)?;
     // Expand strftime BEFORE substituting values to prevent user-typed
     // percent sequences (e.g. "Ethiopia %Y") from being interpreted as
-    // format specifiers. Formatted fallibly: `to_string()` panics on a `%`
-    // chrono can't format, and load doesn't check the template path.
-    let mut expanded = String::new();
-    write!(expanded, "{}", now.format(&template.path)).ok()?;
-    let expanded = expanded.replace('\\', "/");
+    // format specifiers. The escaped path always formats; `try_format` turns
+    // a future escaper bug into `None` rather than a panic.
+    let escaped = escape_nonspecifier_percent(&template.path);
+    let expanded = try_format(&now, &escaped).ok()?.replace('\\', "/");
 
     let mut resolved = String::with_capacity(expanded.len());
     for part in path_parts(&expanded) {
@@ -418,14 +540,28 @@ pub fn resolve_template_path(
 /// land outside the field's `source` folder, where the name may be taken. A
 /// bare stub is checked against an option list that can be stale. A `create`
 /// module's path can render to a note an earlier capture wrote (#65, #66).
+///
+/// A refusal is a [`NoteExists`], whichever check made it.
+///
+/// The filesystem writer refuses anything at the path on its own, so that
+/// backend skips the read. A folder, or a file that isn't UTF-8, fails a read
+/// but is still something at the path, and the writer calls it `NoteExists`
+/// (#78).
 pub async fn create_new_note(
     transport: &Transport,
     vault_path: &str,
     content: &str,
 ) -> anyhow::Result<()> {
+    if let Transport::Fs(writer) = transport {
+        return writer.create_file(vault_path, content);
+    }
     match transport.read_file(vault_path).await {
         Err(TransportReadError::NotFound) => transport.create_file(vault_path, content).await,
-        Ok(_) => anyhow::bail!("a note already exists at {vault_path}"),
+        Ok(_) => Err(NoteExists {
+            vault_path: vault_path.to_string(),
+            folder: false,
+        }
+        .into()),
         Err(e) => Err(e.into()),
     }
 }

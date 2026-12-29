@@ -10,25 +10,27 @@ use crossterm::event::{KeyCode, KeyEvent};
 use crate::app::{App, FormState};
 use crate::config::FieldType;
 use crate::tui::form::FormAction;
+use crate::tui::form::shelf::archived;
 
 pub(in crate::tui::form) use navigation::NavCtx;
 
 // ── Shared helpers exposed to sub-modules ─────────────────────────────────────
 
-/// Cycle the selected value within the filtered subset of options.
+/// Cycle the selected value within the filtered subset of options, then the
+/// archived options the dropdown shows, if any.
 pub(super) fn cycle_select_filtered(
     form_state: &mut FormState,
     field_name: &str,
     delta: i32,
     search: &str,
 ) {
-    let all_options = match form_state.field_options.get(field_name) {
-        Some(opts) if !opts.is_empty() => opts,
-        _ => return,
-    };
+    let all_options = form_state
+        .field_options
+        .get(field_name)
+        .map_or(&[][..], Vec::as_slice);
 
-    let options: Vec<String> = if search.is_empty() {
-        all_options.clone()
+    let mut options: Vec<String> = if search.is_empty() {
+        all_options.to_vec()
     } else {
         all_options
             .iter()
@@ -36,6 +38,12 @@ pub(super) fn cycle_select_filtered(
             .cloned()
             .collect()
     };
+    // Shown archived options follow the on-shelf ones.
+    options.extend(
+        archived::shown(form_state, field_name, search)
+            .into_iter()
+            .map(|o| o.name.clone()),
+    );
 
     if options.is_empty() {
         return;
@@ -57,6 +65,7 @@ pub(super) fn cycle_select_filtered(
     };
 
     if let Some(new_value) = options.get(new_idx) {
+        archived::track(form_state, field_name, new_value);
         form_state
             .field_values
             .insert(field_name.to_string(), new_value.clone());
@@ -334,10 +343,22 @@ pub(super) fn dispatch(
                 );
             }
             if is_composite {
+                let fname = active_field_name.as_deref().unwrap_or("");
+                let sub_fields = app
+                    .config
+                    .modules
+                    .get(module_key)
+                    .and_then(|m| m.fields.iter().find(|f| f.name == fname))
+                    .and_then(|f| f.sub_fields.as_deref())
+                    .unwrap_or_default();
                 let form_state = app.form_state.as_mut().unwrap();
                 form_state.composite_open = true;
                 form_state.composite_row = 0;
                 form_state.composite_col = 0;
+                // The form shares one cursor; point it past the end of the
+                // first cell so typing appends rather than prepends (#64).
+                form_state.cursor_position =
+                    composite::composite_landing_cursor(form_state, fname, sub_fields);
                 return FormAction::None;
             }
             if is_textarea {

@@ -14,7 +14,8 @@
 /// 4. Auto-create novel `dynamic_select` values → [`autocreate_step`].
 /// 5. Main write (`write_create` / `write_append`) → [`write_step`].
 /// 6. History recording → [`history_step`].
-/// 7. 201 response with `Location` header.
+/// 7. Recent picks for `order = "recent"` fields → [`recent_step`].
+/// 8. 201 response with `Location` header.
 ///
 /// Logging: module name + vault path + autocreate count on success;
 /// module name + error code on failure. NO field values, NO composite
@@ -22,6 +23,7 @@
 mod autocreate_step;
 mod history_step;
 mod idempotency_lookup;
+mod recent_step;
 mod validate;
 mod write_step;
 
@@ -232,6 +234,9 @@ async fn submit_inner(
 
     // Step 4: history (non-fatal; failures become warnings).
     history_step::run(&mut ctx);
+
+    // Step 5: recent picks (non-fatal; a failure is logged, never reported).
+    recent_step::run(&ctx, state);
 
     // -- Domain log: submit ok (no field values per §14) ------------------
     tracing::info!(

@@ -26,6 +26,8 @@ __Consequences:__
 
 __Note (2026-10-02):__ The fallback is wider and narrower than step 2 says. `Transport::connect` falls back to the filesystem whenever `api_port` or `api_key` is unset, the client fails to build, or the connection check fails, not only on a refused connection. Since v1.1.0, a module with its own `base_path` always writes over the filesystem (`Transport::for_module`), because the Local REST API can only reach the vault it serves. And in `update` mode, a backend that cannot serve the frontmatter PATCH returns `Unsupported`, and `write_update` retries that write over the filesystem.
 
+__Note (2026-12-08):__ API mode now touches the disk for one operation. The Local REST API can't move a note, so `Transport::move_note` renames it under `effective_base_path()` in both modes. In API mode it first checks that the note there matches, byte for byte, what Obsidian returns, and refuses if it doesn't. A move therefore needs Obsidian reachable and `base_path` right, where other API operations need only the first. See [[pour-option-archive]] §7.1.
+
 See also [[System-Architecture-Overview]], [[pour-design-spec]], and [[v0.1.0-report]] (sprint 2).
 
 

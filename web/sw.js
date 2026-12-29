@@ -22,8 +22,12 @@
 //   'v5'  2026-12-08  app.js: a late response can't delete a queued capture
 //   'v6'  2026-12-08  sw.js, app.js: a queued edit replaces its original, keeps rows and time
 //                     (also app.js: Back leaves the form before the config fetch)
+//   'v7'  2026-12-10  sw.js: a drain that gets 409 note_exists drops the record (#67)
+//                     app.js, index.html, styles.css: a notice naming its module and path
+//   'v8'  2026-12-10  sw.js: a drain never registers sync; a sync drain with a 5xx or
+//                     network failure rejects, so the browser waits before retrying (#78)
 // ─────────────────────────────────────────────────────────────────────────────
-const CACHE_VERSION = 'v6';
+const CACHE_VERSION = 'v8';
 
 // Shell assets pre-cached on install.
 // Listed explicitly because web/ has no build manifest — any new file added
@@ -425,14 +429,26 @@ async function handleSubmitRequest(request) {
 }
 
 // ─── TASK-2.1.3: Background Sync drain ───────────────────────────────────────
+// A drain never calls sync.register (#78). A register made while the sync event
+// is firing makes the browser fire it again as soon as the event resolves, with
+// no delay (Background Sync spec §6.3), so a server answering 5xx, or a stopped
+// one, got requests back to back. Instead the event rejects when a record got a
+// 5xx or a network failure, and the browser retries after its own delay
+// (Chromium: 3 attempts, the first 5 minutes later). After the last attempt the
+// page's Retry, page load and online paths still drain, and so does a fresh
+// queued submit, whose register in handleSubmitRequest stays.
 self.addEventListener('sync', event => {
   if (event.tag === 'pour-queue-drain') {
-    event.waitUntil(drainQueue());
+    event.waitUntil(drainQueue().then(retry => {
+      if (retry) throw new Error('queued captures still waiting');
+    }));
   }
 });
 
 // drainQueue — called on Background Sync event and optionally from the page
 // via postMessage when window.online fires (Safari fallback — see app.js).
+// Resolves true when a record got a 5xx or a network failure and is still
+// queued for a later try, else false.
 //
 // Drain order: FIFO by queued_at ASC; tiebreak by id ASC (auto-increment).
 // Per contract §9 (round 5): Idempotency-Key is REUSED on every retry.
@@ -453,21 +469,35 @@ async function drainQueue() {
   if (!authHeader) {
     // No open client — do not drain now. The page's DOMContentLoaded and online
     // event handlers will postMessage DRAIN_NOW when a client becomes available.
-    return;
+    return false;
   }
 
   let records;
   try {
     records = await swListQueue();
   } catch (_e) {
-    return; // IDB unavailable — nothing to drain
+    return false; // IDB unavailable — nothing to drain
   }
 
-  if (records.length === 0) return;
+  if (records.length === 0) return false;
 
   // Announce drain start so the page can show "Syncing…" in the queue panel.
   notifyClients({ type: 'DRAIN_STARTED', count: records.length });
 
+  // CRITICAL 5: Announce drain completion so the page can update sync status,
+  // even when a send throws. The page's handleSwMessage wires DRAIN_FINISHED to
+  // the #queue-sync-status element.
+  try {
+    return await sendQueued(records, authHeader);
+  } finally {
+    notifyClients({ type: 'DRAIN_FINISHED' });
+  }
+}
+
+// Sends each listed record once, in order, and settles it by the answer.
+// Returns true when a record got a 5xx or a network failure.
+async function sendQueued(records, authHeader) {
+  let retry = false;
   for (const listed of records) {
     // The list above can be stale by now: an edit may have replaced this record
     // (new id, same key) or the user discarded it. Re-read it, and skip it if
@@ -503,12 +533,10 @@ async function drainQueue() {
     }
 
     if (networkFailed) {
-      // Network error: keep the record, increment attempt count, reschedule.
+      // Network error: keep the record and increment attempt count. No sync
+      // register (#78): the sync event rejects instead, see the listener above.
       await swUpdateRecord(id, { attempt_count: attempt_count + 1 });
-      // Re-register sync so the browser tries again when network returns.
-      if ('sync' in self.registration) {
-        try { await self.registration.sync.register('pour-queue-drain'); } catch (_e) {}
-      }
+      retry = true;
       continue; // try next record; this one stays in the queue
     }
 
@@ -532,11 +560,28 @@ async function drainQueue() {
     } else if (status >= 400 && status < 500) {
       // 4xx: client-fixable error (validation_failed, not_found, etc.).
       // Keep the record, increment attempt_count, store error code only (§14).
+      // That includes 422 invalid_path (#78): the path renders to a Windows
+      // device name, so the user edits the capture from the queue.
       let errorCode = 'unknown';
+      let errorMessage = '';
       try {
         const errBody = await response.json();
         errorCode = (errBody.error && errBody.error.code) || 'unknown';
+        errorMessage = (errBody.error && errBody.error.message) || '';
       } catch (_e) {}
+
+      // 409 note_exists is final (contract §6.4, round 12): a note is already at
+      // the create's path, so every resend would get it again (#67). Drop the
+      // record. Told apart from 409 idempotency_replay_in_flight, which stays
+      // queued below, by its code. The message names the vault path and goes to
+      // the page only: never into IDB, never logged (§14). As with a late 2xx,
+      // a record an edit replaced while this was out is left alone.
+      if (status === 409 && errorCode === 'note_exists') {
+        if (!(await swRemoveRecord(id))) continue;
+        notifyClients({ type: 'DRAIN_NOTE_EXISTS', queue_id: id, module_key, message: errorMessage });
+        continue;
+      }
+
       await swUpdateRecord(id, {
         attempt_count: attempt_count + 1,
         last_error: errorCode, // CODE only — no user content, no message (§14)
@@ -545,7 +590,7 @@ async function drainQueue() {
       // Do NOT reschedule: 4xx requires user action (discard or edit via TASK-2.1.5).
 
     } else {
-      // 5xx: server error — keep record, reschedule.
+      // 5xx: server error — keep record for a later try (no sync register, #78).
       let errorCode = 'server_error';
       try {
         const errBody = await response.json();
@@ -555,15 +600,10 @@ async function drainQueue() {
         attempt_count: attempt_count + 1,
         last_error: errorCode,
       });
-      if ('sync' in self.registration) {
-        try { await self.registration.sync.register('pour-queue-drain'); } catch (_e) {}
-      }
+      retry = true;
     }
   }
-
-  // CRITICAL 5: Announce drain completion so the page can update sync status.
-  // The page's handleSwMessage wires DRAIN_FINISHED to the #queue-sync-status element.
-  notifyClients({ type: 'DRAIN_FINISHED' });
+  return retry;
 }
 
 // ─── Message channel ──────────────────────────────────────────────────────────
@@ -591,7 +631,9 @@ self.addEventListener('message', event => {
     // is the only reliable signal that the network has returned on that platform.
     // Note: MessageEvent does not have waitUntil() — drainQueue is fire-and-forget
     // from the message handler. The sync event handler uses waitUntil() correctly.
-    drainQueue().catch(() => {}); // non-fatal if drain fails; browser will retry on next sync
+    // A drain started here never registers sync either (#78): while online a
+    // register fires at once, which would start the loop over.
+    drainQueue().catch(() => {}); // non-fatal if drain fails; Retry, reload or online drains again
   }
 
   // CRITICAL 4: The SW uses a MessageChannel to ask an open page for its current

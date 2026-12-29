@@ -28,6 +28,8 @@ pub enum Screen {
     Form,
     Summary,
     Configure,
+    /// The shelf screen and its picker (`pour shelf`, dashboard `a`).
+    Shelf,
 }
 
 /// Which field of the preset-save overlay currently has focus.
@@ -116,6 +118,14 @@ pub struct FormState {
     pub current_values: HashMap<String, String>,
     /// Available options for select fields, keyed by field name.
     pub field_options: HashMap<String, Vec<String>>,
+    /// Which tier of the fallback each `dynamic_select`'s options came from,
+    /// keyed by field name. `Ctrl+D` archives only from a vault listing.
+    pub options_tiers: HashMap<String, crate::data::OptionsTier>,
+    /// Each on-shelf option's age hint (`60d`, `154d~`, `—`), keyed by field
+    /// name, then option name, worked out at form open for a field in shelf
+    /// order. An option with no entry, such as one restocked in this form,
+    /// shows none.
+    pub shelf_hints: HashMap<String, HashMap<String, String>>,
     /// Index of the currently active (focused) field within the **visible** field set.
     /// Ranges from 0..visible_count (inclusive); `visible_count` means the submit button.
     pub active_field: usize,
@@ -164,6 +174,11 @@ pub struct FormState {
     pub search_buffers: HashMap<String, String>,
     /// Active sub-form overlay for template-driven inline note creation.
     pub sub_form: Option<SubFormState>,
+    /// The open archive date prompt, D7 prompt or restock overlay, if any.
+    pub shelf_prompt: Option<crate::tui::form::shelf::ShelfPrompt>,
+    /// Each archive-enabled field's archived options, listed on its first
+    /// `Ctrl+E`, and the open dropdown showing them, if any.
+    pub archived: crate::tui::form::shelf::archived::Archived,
     /// Ordered list of preset names for the current module.
     pub preset_names: Vec<String>,
     /// Parallel to `preset_names`: optional description per preset.
@@ -441,6 +456,8 @@ pub struct App {
     pub summary_state: Option<SummaryState>,
     /// Configure state, present when `screen == Screen::Configure`.
     pub configure_state: Option<ConfigureState>,
+    /// Shelf screen state, present when `screen == Screen::Shelf`.
+    pub shelf: Option<crate::tui::shelf_screen::ShelfState>,
     /// Sorted module keys for deterministic ordering in the dashboard.
     pub module_keys: Vec<String>,
     /// Path validation warnings collected at startup; shown as a dashboard overlay until dismissed.
@@ -489,6 +506,7 @@ impl App {
             form_state: None,
             summary_state: None,
             configure_state: None,
+            shelf: None,
             module_keys,
             startup_warnings: Vec::new(),
             history,
@@ -532,8 +550,9 @@ impl App {
     /// Initialize form state for the given module key.
     ///
     /// Populates default values from field config and pre-fills options
-    /// for `static_select` fields. Returns `None` if the module key is
-    /// not found in config.
+    /// for `static_select` fields, sorted by `recent_options.json` for a
+    /// field in recent order. Returns `None` if the module key is not found
+    /// in config.
     pub fn init_form(&self, module_key: &str) -> Option<FormState> {
         let module = self.config.modules.get(module_key)?;
 
@@ -542,6 +561,8 @@ impl App {
         let mut composite_values = HashMap::new();
         let mut callout_overrides = HashMap::new();
         let mut callout_titles = HashMap::new();
+        // Read only when a `static_select` is in recent order.
+        let mut recent = None;
 
         for field in &module.fields {
             if field.field_type == FieldType::CompositeArray {
@@ -554,11 +575,18 @@ impl App {
             let default_val = field.default.clone().unwrap_or_default();
             field_values.insert(field.name.clone(), default_val);
 
-            // Pre-populate options for static_select fields
+            // Pre-populate options for static_select fields, in recent order
+            // when the field asks for it.
             if field.field_type == FieldType::StaticSelect
                 && let Some(opts) = &field.options
             {
-                field_options.insert(field.name.clone(), opts.clone());
+                let mut opts = opts.clone();
+                if self.config.field_order(field) == crate::config::FieldOrder::Recent {
+                    use crate::data::recent_options::{load_recent, recent_key, sort_recent};
+                    let recent = recent.get_or_insert_with(load_recent);
+                    sort_recent(&mut opts, recent.get(&recent_key(module_key, &field.name)));
+                }
+                field_options.insert(field.name.clone(), opts);
             }
 
             // Seed callout overrides from config defaults
@@ -619,6 +647,8 @@ impl App {
             field_values,
             current_values: HashMap::new(),
             field_options,
+            options_tiers: HashMap::new(),
+            shelf_hints: HashMap::new(),
             active_field: start_field,
             active_config_idx: initial_config_idx,
             validation_errors: Vec::new(),
@@ -636,6 +666,8 @@ impl App {
             composite_col: 0,
             search_buffers: HashMap::new(),
             sub_form: None,
+            shelf_prompt: None,
+            archived: Default::default(),
             preset_names,
             preset_descriptions,
             selected_preset_name: None,
@@ -857,6 +889,9 @@ impl App {
                 None => field.default.clone().unwrap_or_default(),
             };
             form_state.field_values.insert(field.name.clone(), new_val);
+            // The preset's value is the pick. An excluded field it skipped
+            // gets back what an archived highlight replaced.
+            crate::tui::form::shelf::archived::picked(form_state, &field.name);
         }
 
         // Reset UI state to avoid stale cursor/overlay positions.
@@ -943,23 +978,33 @@ impl App {
             None => return,
         };
 
-        let sub_field_count = self
+        let sub_fields = self
             .config
             .modules
             .get(&module_key)
             .and_then(|m| m.fields.iter().find(|f| f.name == field_name))
-            .and_then(|f| f.sub_fields.as_ref())
-            .map(|s| s.len())
-            .unwrap_or(0);
+            .and_then(|f| f.sub_fields.as_deref())
+            .unwrap_or_default();
 
         let (rows, adjusted) =
-            crate::data::field_presets::reconcile_rows(entry.rows.clone(), sub_field_count);
+            crate::data::field_presets::reconcile_rows(entry.rows.clone(), sub_fields.len());
+
+        // Char count of the cell the editor lands on, so typing appends (#64).
+        // 0 on a `static_select` column, where Backspace would cut the option.
+        let first_cell_len = match sub_fields.first() {
+            Some(sub) if sub.field_type == SubFieldType::StaticSelect => 0,
+            _ => rows
+                .first()
+                .and_then(|row| row.first())
+                .map(|v| v.chars().count())
+                .unwrap_or(0),
+        };
 
         if let Some(ref mut fs) = self.form_state {
             fs.composite_values.insert(field_name.to_string(), rows);
             fs.composite_row = 0;
             fs.composite_col = 0;
-            fs.cursor_position = 0;
+            fs.cursor_position = first_cell_len;
             fs.last_applied_field_preset
                 .insert(field_name.to_string(), preset_name.to_string());
             fs.composite_status = if adjusted {

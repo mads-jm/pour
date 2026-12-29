@@ -231,9 +231,10 @@ impl ApiClient {
 
     /// List files in a vault directory.
     ///
-    /// Sends a GET to `/vault/{vault_dir_path}/` (trailing slash required).
-    /// Returns the raw file list from the API (includes `.md` files and
-    /// subdirectory names ending in `/`).
+    /// Sends a GET to `/vault/{vault_dir_path}/` (trailing slash required), or
+    /// to `/vault/` when `vault_dir_path` is empty, the vault root. Returns the
+    /// raw file list from the API (includes `.md` files and subdirectory names
+    /// ending in `/`).
     pub async fn list_directory(&self, vault_dir_path: &str) -> Result<Vec<String>> {
         let listing = self.fetch_directory_listing(vault_dir_path).await?;
         Ok(listing
@@ -245,7 +246,8 @@ impl ApiClient {
 
     /// List directory entries with type information.
     ///
-    /// Sends a GET to `/vault/{vault_dir_path}/` and shapes the listing with
+    /// Sends a GET to `/vault/{vault_dir_path}/` (`/vault/` for the root, as
+    /// [`ApiClient::list_directory`] does) and shapes the listing with
     /// [`entries_from_listing`].
     pub async fn list_directory_entries(&self, vault_dir_path: &str) -> Result<Vec<VaultEntry>> {
         let listing = self.fetch_directory_listing(vault_dir_path).await?;
@@ -256,11 +258,13 @@ impl ApiClient {
 
     /// Shared helper: fetch and deserialise a directory listing from the API.
     async fn fetch_directory_listing(&self, vault_dir_path: &str) -> Result<DirectoryListing> {
-        let url = format!(
-            "{}/vault/{}/",
-            self.base_url,
-            encode_vault_path(vault_dir_path)
-        );
+        // The vault root is `/vault/`. Formatting an empty path into
+        // `/vault/{}/` would give `/vault//`, which the plugin refuses as path
+        // traversal (#88).
+        let url = match encode_vault_path(vault_dir_path) {
+            dir if dir.is_empty() => format!("{}/vault/", self.base_url),
+            dir => format!("{}/vault/{dir}/", self.base_url),
+        };
 
         let resp = self
             .client
@@ -273,7 +277,13 @@ impl ApiClient {
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            anyhow::bail!("API list_directory failed ({}): {}", status, body);
+            let message = format!("API list_directory failed ({status}): {body}");
+            // A 404 carries `NotFound` underneath, for
+            // `Transport::list_directory_entries_if_present`.
+            if status == reqwest::StatusCode::NOT_FOUND {
+                return Err(anyhow::Error::new(TransportReadError::NotFound).context(message));
+            }
+            anyhow::bail!(message);
         }
 
         resp.json()
@@ -325,6 +335,51 @@ impl ApiClient {
         resp.text()
             .await
             .map_err(|e| TransportReadError::Other(e.to_string()))
+    }
+
+    /// An authenticated request for the note at `vault_path`, not yet sent.
+    pub(super) fn vault_request(
+        &self,
+        method: reqwest::Method,
+        vault_path: &str,
+    ) -> reqwest::RequestBuilder {
+        let url = format!("{}/vault/{}", self.base_url, encode_vault_path(vault_path));
+        self.client.request(method, url).bearer_auth(&self.api_key)
+    }
+
+    /// Read a note's bytes exactly as Obsidian sends them.
+    ///
+    /// [`read_file`](Self::read_file) decodes the body and silently replaces
+    /// bytes that aren't UTF-8, so it can't be used to compare a note or to
+    /// write one back.
+    pub(super) async fn read_bytes(
+        &self,
+        vault_path: &str,
+    ) -> std::result::Result<Vec<u8>, TransportReadError> {
+        let failed = |e: reqwest::Error| {
+            if e.is_connect() || e.is_timeout() {
+                TransportReadError::Unreachable(e.to_string())
+            } else {
+                TransportReadError::Other(e.to_string())
+            }
+        };
+        let resp = self
+            .vault_request(reqwest::Method::GET, vault_path)
+            .send()
+            .await
+            .map_err(failed)?;
+
+        let status = resp.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(TransportReadError::NotFound);
+        }
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(TransportReadError::Other(format!(
+                "API read failed ({status}): {body}"
+            )));
+        }
+        Ok(resp.bytes().await.map_err(failed)?.to_vec())
     }
 
     /// Replace (or insert) a single frontmatter key via the Local REST API.

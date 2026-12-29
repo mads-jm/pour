@@ -3,6 +3,7 @@ pub(super) mod clip;
 pub(super) mod composite;
 pub(super) mod fields;
 pub(super) mod panel;
+pub mod select;
 
 use ratatui::{
     Frame,
@@ -119,6 +120,7 @@ pub fn render(app: &App, frame: &mut Frame) {
         || form_state.preset_overlay.is_some()
         || form_state.callout_title_edit.is_some()
         || form_state.sub_form.is_some()
+        || form_state.shelf_prompt.is_some()
         || form_state.composite_open
         || form_state.field_preset_picker.is_some()
         || form_state.textarea_open
@@ -219,6 +221,11 @@ pub fn render(app: &App, frame: &mut Frame) {
         let on_table_row = !form_state.composite_open
             && active_field_cfg
                 .is_some_and(|f| f.field_type == crate::config::FieldType::CompositeArray);
+        // An archive-enabled select's open dropdown: `^D` and `^E` act there,
+        // and bare `s` and `d` don't (they type into the search, or do
+        // nothing), so their hints make way for the two shelf keys.
+        let shelf_dropdown = form_state.dropdown_open
+            && active_field_cfg.is_some_and(|f| super::shelf::archive_enabled(&app.config, f));
         let mut spans = if on_table_row {
             vec![
                 Span::styled(" s", Style::default().fg(Color::Yellow)),
@@ -228,13 +235,17 @@ pub fn render(app: &App, frame: &mut Frame) {
                 Span::styled("p", Style::default().fg(Color::Yellow)),
                 Span::raw(" cycle  "),
             ]
+        } else if shelf_dropdown {
+            vec![Span::raw(" ")]
         } else {
-            let mut spans = vec![
+            vec![
                 Span::styled(" s", Style::default().fg(Color::Yellow)),
                 Span::raw(" save  "),
                 Span::styled("d", Style::default().fg(Color::Yellow)),
                 Span::raw(" delete  "),
-            ];
+            ]
+        };
+        if !on_table_row {
             if has_picker {
                 spans.push(Span::styled("p", Style::default().fg(Color::Yellow)));
                 spans.push(Span::raw(" picker  "));
@@ -242,8 +253,7 @@ pub fn render(app: &App, frame: &mut Frame) {
                 spans.push(Span::styled("←→", Style::default().fg(Color::Yellow)));
                 spans.push(Span::raw(" cycle  "));
             }
-            spans
-        };
+        }
         spans.extend([
             Span::styled("↑↓/Tab", Style::default().fg(Color::Yellow)),
             Span::raw(" navigate  "),
@@ -273,6 +283,23 @@ pub fn render(app: &App, frame: &mut Frame) {
         if show_title_hint {
             spans.push(Span::styled("t", Style::default().fg(Color::Yellow)));
             spans.push(Span::raw(" title  "));
+        }
+        if shelf_dropdown && let Some(field) = active_field_cfg {
+            // `Ctrl+D` does nothing on an archived option.
+            let value = form_state.field_values.get(&field.name);
+            if !value
+                .is_some_and(|v| super::shelf::archived::is_archived(form_state, &field.name, v))
+            {
+                spans.push(Span::styled("^D", Style::default().fg(Color::Yellow)));
+                spans.push(Span::raw(" archive  "));
+            }
+            let shown = super::shelf::archived::is_shown(form_state, &field.name);
+            spans.push(Span::styled("^E", Style::default().fg(Color::Yellow)));
+            spans.push(Span::raw(if shown {
+                " hide archived  "
+            } else {
+                " show archived  "
+            }));
         }
         spans.push(Span::styled("Esc", Style::default().fg(Color::Yellow)));
         spans.push(Span::raw(" clear/back"));
@@ -339,5 +366,11 @@ pub fn render(app: &App, frame: &mut Frame) {
         && let Some(template) = templates.get(&sub_form.template_name)
     {
         super::overlays::sub_form::render(frame, area, sub_form, template);
+    }
+
+    // An archive or restock prompt opens from the dropdown or after the
+    // sub-form path's Enter, so it paints over everything.
+    if let Some(prompt) = &form_state.shelf_prompt {
+        super::shelf::render::render(frame, area, prompt);
     }
 }

@@ -1718,11 +1718,9 @@ fn config_version_constant_is_not_the_crate_version() {
 
 #[test]
 fn shipped_configs_declare_the_current_schema() {
+    let default = shipped_default_config();
     for (label, body) in [
-        (
-            "default_config.toml",
-            include_str!("../resources/default_config.toml"),
-        ),
+        ("default_config.toml", default.as_str()),
         (
             "mads_config.toml",
             include_str!("../resources/mads_config.toml"),
@@ -2191,6 +2189,93 @@ fn effective_base_path_ignores_non_matching_os_override() {
     assert_eq!(config.vault.effective_base_path(), "/default/vault");
 }
 
+// --- The vault root must be absolute (#87) ---
+
+/// The running OS's `[vault.platform]` key and one for another OS. Both are
+/// checked at load, so a shared config fails the same way on every machine.
+fn platform_keys() -> [&'static str; 2] {
+    let other = if std::env::consts::OS == "linux" {
+        "windows"
+    } else {
+        "linux"
+    };
+    [std::env::consts::OS, other]
+}
+
+/// The validation errors `from_toml` gives for `[vault]` body `vault_body`.
+fn vault_errors(vault_body: &str) -> Vec<String> {
+    match Config::from_toml(&config_with_vault(vault_body)) {
+        Err(ConfigError::ValidationError(errors)) => errors,
+        other => panic!("{vault_body:?}: expected a validation error, got {other:?}"),
+    }
+}
+
+/// What each refused root is told, after the `label: ` prefix.
+///
+/// The padded forms pass once trimmed, but the writer gets them raw, and
+/// `" /vault"` is relative there. A padded form that also fails trimmed is told
+/// that reason instead, so `" ~/Vault"` keeps the `~` hint.
+const REFUSED_ROOTS: [(&str, &str); 9] = [
+    ("~/Vault", "must be an absolute path — '~' is not expanded"),
+    ("~", "must be an absolute path — '~' is not expanded"),
+    ("", "must not be empty"),
+    ("vault", "must be an absolute path"),
+    ("./vault", "must be an absolute path"),
+    (" /vault", WHITESPACE),
+    ("\t/vault", WHITESPACE),
+    ("/vault ", WHITESPACE),
+    (" ~/Vault", "must be an absolute path — '~' is not expanded"),
+];
+
+const WHITESPACE: &str = "path must not have leading or trailing whitespace";
+
+#[test]
+fn a_relative_vault_base_path_fails_to_load() {
+    for (root, reason) in REFUSED_ROOTS {
+        let errors = vault_errors(&format!("base_path = {root:?}"));
+        assert_eq!(errors, [format!("[vault] base_path: {reason}")], "{root:?}");
+    }
+}
+
+#[test]
+fn a_relative_vault_platform_value_fails_to_load_for_any_os_key() {
+    for os in platform_keys() {
+        for (root, reason) in REFUSED_ROOTS {
+            let body = format!("base_path = \"/vault\"\n\n[vault.platform]\n{os} = {root:?}");
+            let errors = vault_errors(&body);
+            assert_eq!(
+                errors,
+                [format!("[vault] platform.{os}: {reason}")],
+                "{os} = {root:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn absolute_vault_roots_load_on_every_os() {
+    // One config.toml describes every machine, so a Windows root must load on
+    // Linux and a Unix root on Windows, as `base_path` or as a platform value.
+    let roots = [
+        r"C:\Users\mads\Vault",
+        "C:/Users/mads/Vault",
+        r"\\server\share\Vault",
+        "/home/mads/Vault",
+    ];
+    for root in roots {
+        let body = format!("base_path = {root:?}");
+        if let Err(e) = Config::from_toml(&config_with_vault(&body)) {
+            panic!("base_path {root} should load: {e}");
+        }
+        for os in platform_keys() {
+            let body = format!("base_path = \"/vault\"\n\n[vault.platform]\n{os} = {root:?}");
+            if let Err(e) = Config::from_toml(&config_with_vault(&body)) {
+                panic!("platform.{os} {root} should load: {e}");
+            }
+        }
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Per-module root override, static frontmatter, and post_write_shell
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2317,6 +2402,40 @@ fn module_platform_values_are_validated_too() {
         msg.contains("platform.") && msg.contains("'~' is not expanded"),
         "expected platform tilde rejection, got: {msg}"
     );
+}
+
+/// The validation errors `from_toml` gives for module `t` with body `module_body`.
+fn module_errors(module_body: &str) -> Vec<String> {
+    match Config::from_toml(&config_with_module(module_body)) {
+        Err(ConfigError::ValidationError(errors)) => errors,
+        other => panic!("{module_body:?}: expected a validation error, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_refused_module_base_path_fails_to_load() {
+    for (root, reason) in REFUSED_ROOTS {
+        let errors = module_errors(&format!("base_path = {root:?}"));
+        assert_eq!(
+            errors,
+            [format!("module 't', base_path: {reason}")],
+            "{root:?}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_module_platform_value_fails_to_load_for_any_os_key() {
+    for os in platform_keys() {
+        for (root, reason) in REFUSED_ROOTS {
+            let errors = module_errors(&format!("[modules.t.platform]\n{os} = {root:?}"));
+            assert_eq!(
+                errors,
+                [format!("module 't', platform.{os}: {reason}")],
+                "{os} = {root:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -2541,9 +2660,18 @@ fn post_write_shell_on_serve_without_a_hook_fails_validation() {
 // build parses it, so without these its `[modules.lyra]` preset could ship
 // broken and no test would notice.
 
+/// `resources/default_config.toml` with an absolute vault path where `pour
+/// init` writes the one it finds or is given. The placeholder itself is not a
+/// path, so the raw template fails the vault-root check (#87).
+fn shipped_default_config() -> String {
+    let raw = include_str!("../resources/default_config.toml");
+    assert!(raw.contains("base_path = \"VAULT_PATH_PLACEHOLDER\""));
+    raw.replace("VAULT_PATH_PLACEHOLDER", "/vault")
+}
+
 #[test]
 fn shipped_default_config_is_valid() {
-    Config::from_toml(include_str!("../resources/default_config.toml"))
+    Config::from_toml(&shipped_default_config())
         .expect("resources/default_config.toml must validate");
 }
 
@@ -2879,11 +3007,9 @@ fn sound_on_save_rejects_a_non_boolean() {
 
 #[test]
 fn shipped_configs_leave_sound_off() {
+    let default = shipped_default_config();
     for (name, toml) in [
-        (
-            "default_config.toml",
-            include_str!("../resources/default_config.toml"),
-        ),
+        ("default_config.toml", default.as_str()),
         (
             "mads_config.toml",
             include_str!("../resources/mads_config.toml"),

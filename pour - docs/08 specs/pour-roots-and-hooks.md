@@ -8,7 +8,7 @@ aliases:
   - pour-lyra-capture
   - roots and hooks
 date created: Friday, June 19th 2026
-date modified: Saturday, October 3rd 2026, 6:47:09 am
+date modified: Friday, December 11th 2026
 status: partial — Part 1 shipped in v1.1.0 with deviations; Part 2 file picker not started
 ---
 
@@ -47,7 +47,7 @@ windows = "C:\\Users\\user\\notes-repo"
 
 __Resolution:__ `module.platform[OS] ?? module.base_path ?? vault.platform[OS] ?? vault.base_path`, then join the module `path`. The existing atomic-write + backup path in `src/transport/fs.rs` is unchanged — it already takes a fully-resolved absolute path.
 
-*[Deviation: __`~` is not expanded — absolute paths only.__ Pour has no tilde expansion anywhere, and `FsWriter::resolve_path_validated` actively rejects `~`; accepting it here would have silently created a literal `~` directory. A tilde in `base_path` is a config validation error.]*
+*[Deviation: __`~` is not expanded — absolute paths only.__ Pour has no tilde expansion anywhere, and `FsWriter::resolve_path_validated` actively rejects `~`; accepting it here would have silently created a literal `~` directory. A tilde in `base_path` is a config validation error. Since v1.3.0 (#87) so is a root with whitespace before or after the path, because the writer gets the untrimmed string, and the vault's own `base_path` and `[vault.platform]` follow the same rule.]*
 
 *[Deviation: __the resolution lives in `src/config.rs`, not `src/paths.rs`.__ The shipped shape is `ModuleConfig::root_override() -> Option<&str>` (module platform → module base_path → `None`), with `None` completing the chain by falling back to the vault. The real work was __transport selection__, not path joining: `Transport::connect` stays one app-level instance, and `Transport::for_module` returns a write-time `FsWriter` rooted at the override.]*
 

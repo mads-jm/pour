@@ -2,14 +2,23 @@ pub mod configure;
 pub mod dashboard;
 pub mod form;
 pub(crate) mod loop_; // main TUI event loop — re-export the two binary entry points below
+pub mod recent;
+mod shelf;
+pub mod shelf_screen;
 pub mod summary;
 
 // Binary entry points from loop_ — exposed so main.rs can call them without
 // importing the whole loop_ module into the public API. `handle_submit` is
-// exposed for tests/tui_submit.rs.
+// exposed for tests/tui_submit.rs, `handle_save` for
+// tests/tui_vault_settings.rs, `handle_check_archived` for
+// tests/tui_archived.rs, and `handle_create_from_template` for
+// tests/server_archived.rs. `handle_shelf_action` is exposed for
+// tests/tui_shelf.rs.
 pub use loop_::{
-    fetch_current_values, fetch_dynamic_options, handle_submit, resolve_priors, run_loop,
+    fetch_current_values, fetch_dynamic_options, handle_check_archived,
+    handle_create_from_template, handle_save, handle_submit, resolve_priors, run_loop,
 };
+pub use shelf::handle_shelf_action;
 
 use crate::app::{App, Screen};
 use ratatui::Frame;
@@ -19,11 +28,14 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use std::time::Instant;
 
-/// Render overflow arrow hints on top of a list area.
+/// Render overflow arrow hints for a list drawn with no border.
 ///
-/// Call this after rendering a `List` widget. It paints a small `▲` or `▼`
-/// indicator in the top-right or bottom-right corner when the list has more
-/// items than visible rows.
+/// Call this after rendering a `List` widget into `area`. When the list has
+/// more items than visible rows it draws `▲` on the first row (rows above the
+/// viewport) and `▼` on the last row (rows below). A hint's row gives up its
+/// last two columns: the hint goes in the first and the last is blanked, so
+/// the row's text stops just before the hint rather than running under it
+/// and on past it (#63). Rows without a hint keep their full width.
 ///
 /// - `total_rows`: the total number of visual rows in the list (items count,
 ///   including any extra preview rows).
@@ -34,33 +46,75 @@ pub(crate) fn render_overflow_hints(
     total_rows: usize,
     scroll_offset: usize,
 ) {
-    let visible = area.height as usize;
-    if total_rows <= visible {
-        return;
+    let x = area.x + area.width.saturating_sub(2);
+    for (y, hint) in overflow_hints(area, total_rows, scroll_offset) {
+        let buf = frame.buffer_mut();
+        // A wide character just left of the hint would spill into its cell.
+        if x > area.x
+            && let Some(cell) = buf.cell_mut((x - 1, y))
+            && unicode_width::UnicodeWidthStr::width(cell.symbol()) > 1
+        {
+            cell.set_symbol(" ");
+        }
+        for cx in x..area.right() {
+            if let Some(cell) = buf.cell_mut((cx, y)) {
+                cell.set_symbol(" ");
+            }
+        }
+        put_hint(frame, x, y, hint);
     }
+}
 
-    let hint_style = Style::default().fg(Color::DarkGray);
-
-    // Top hint: there are rows above the viewport
-    if scroll_offset > 0 && area.width > 0 && area.height > 0 {
-        let hint_area = Rect {
-            x: area.x + area.width.saturating_sub(2),
-            y: area.y,
-            width: 1,
-            height: 1,
+/// Render overflow arrow hints for a list drawn inside a bordered box, on
+/// the box's border, so they take no cell a row could use.
+///
+/// `inner` is the box's inner area. `▲` goes on the top border and `▼` on the
+/// bottom border, each above or below the inner area's last column: where
+/// the textarea editor's right-aligned `title_top` and `title_bottom` hints
+/// sit. The arguments are otherwise those of [`render_overflow_hints`].
+pub(crate) fn render_border_overflow_hints(
+    frame: &mut Frame,
+    inner: Rect,
+    total_rows: usize,
+    scroll_offset: usize,
+) {
+    let x = inner.right().saturating_sub(1);
+    for (_, hint) in overflow_hints(inner, total_rows, scroll_offset) {
+        let border_y = if hint == "▲" {
+            inner.y.checked_sub(1)
+        } else {
+            Some(inner.bottom())
         };
-        frame.render_widget(Paragraph::new(Span::styled("▲", hint_style)), hint_area);
+        if let Some(y) = border_y {
+            put_hint(frame, x, y, hint);
+        }
     }
+}
 
-    // Bottom hint: there are rows below the viewport
-    if scroll_offset + visible < total_rows && area.height > 0 {
-        let hint_area = Rect {
-            x: area.x + area.width.saturating_sub(2),
-            y: area.y + area.height - 1,
-            width: 1,
-            height: 1,
-        };
-        frame.render_widget(Paragraph::new(Span::styled("▼", hint_style)), hint_area);
+/// The rows of `area` that get an overflow hint, with the hint: `▲` on the
+/// first row when rows are hidden above, `▼` on the last when rows are hidden
+/// below. Nothing for an area with no cells.
+fn overflow_hints(
+    area: Rect,
+    total_rows: usize,
+    scroll_offset: usize,
+) -> impl Iterator<Item = (u16, &'static str)> {
+    let visible = usize::from(area.height);
+    let shows = total_rows > visible && area.width > 0 && area.height > 0;
+    let up = shows && scroll_offset > 0;
+    let down = shows && scroll_offset + visible < total_rows;
+    let last = (area.y + area.height).saturating_sub(1);
+    [(up, area.y, "▲"), (down, last, "▼")]
+        .into_iter()
+        .filter(|&(on, _, _)| on)
+        .map(|(_, y, hint)| (y, hint))
+}
+
+/// Draw one hint at (`x`, `y`), dimmed, if that cell is on screen.
+fn put_hint(frame: &mut Frame, x: u16, y: u16, hint: &str) {
+    if let Some(cell) = frame.buffer_mut().cell_mut((x, y)) {
+        cell.set_symbol(hint)
+            .set_style(Style::default().fg(Color::DarkGray));
     }
 }
 
@@ -103,6 +157,17 @@ pub enum Action {
     ReorderSubFields(usize, usize, usize),
     /// Open in Obsidian. Carries optional vault-relative file path.
     OpenInObsidian(Option<String>),
+    /// Check the archive folder for a value typed into a select. See
+    /// [`form::FormAction::CheckArchived`].
+    CheckArchived {
+        field_name: String,
+        value: String,
+        sub_form: bool,
+    },
+    /// Archive, find or restock an option. See [`form::FormAction::Shelf`].
+    Shelf(form::shelf::ShelfAction),
+    /// Open a shelf, or archive or restock from the shelf screen.
+    ShelfScreen(shelf_screen::ScreenAction),
     /// Create a note from the sub-form template overlay.
     CreateFromTemplate {
         field_name: String,
@@ -179,6 +244,7 @@ pub(crate) fn render(app: &App, frame: &mut Frame) {
         Screen::Form => form::render(app, frame),
         Screen::Summary => summary::render(app, frame),
         Screen::Configure => configure::render(app, frame),
+        Screen::Shelf => shelf_screen::render(app, frame),
     }
 
     // Overlay the toast on top of the bottom row when active.
@@ -237,6 +303,9 @@ pub fn handle_event(app: &mut App, key: crossterm::event::KeyEvent) -> Action {
             dashboard::DashboardAction::RefreshTransport => Action::RefreshTransport,
             dashboard::DashboardAction::OpenInObsidian => Action::OpenInObsidian(None),
             dashboard::DashboardAction::Serve => Action::Serve,
+            dashboard::DashboardAction::Shelf => {
+                Action::ShelfScreen(shelf_screen::ScreenAction::Enter)
+            }
             dashboard::DashboardAction::None => Action::None,
         },
 
@@ -247,6 +316,16 @@ pub fn handle_event(app: &mut App, key: crossterm::event::KeyEvent) -> Action {
                 Action::Navigate(Screen::Dashboard)
             }
             form::FormAction::Submit => Action::Submit,
+            form::FormAction::CheckArchived {
+                field_name,
+                value,
+                sub_form,
+            } => Action::CheckArchived {
+                field_name,
+                value,
+                sub_form,
+            },
+            form::FormAction::Shelf(action) => Action::Shelf(action),
             form::FormAction::CreateFromTemplate {
                 field_name,
                 template_name,
@@ -348,6 +427,13 @@ pub fn handle_event(app: &mut App, key: crossterm::event::KeyEvent) -> Action {
                 Action::ReorderSubFields(fi, a, b)
             }
             configure::ConfigureAction::None => Action::None,
+        },
+
+        Screen::Shelf => match shelf_screen::handle_key(app, key) {
+            shelf_screen::ShelfKey::Quit => Action::Quit,
+            shelf_screen::ShelfKey::Dashboard => Action::Navigate(Screen::Dashboard),
+            shelf_screen::ShelfKey::Run(action) => Action::ShelfScreen(action),
+            shelf_screen::ShelfKey::None => Action::None,
         },
     }
 }

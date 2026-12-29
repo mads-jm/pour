@@ -146,7 +146,7 @@ pub(super) fn render_path_help_overlay(app: &App, frame: &mut Frame, area: Rect)
         width: overlay_area.width.saturating_sub(2),
         height: overlay_area.height.saturating_sub(2),
     };
-    super::super::render_overflow_hints(frame, inner, total_content, 0);
+    super::super::render_border_overflow_hints(frame, inner, total_content, 0);
 }
 
 /// Render the quick-select overlay for callout type (or any QuickSelect field).
@@ -1039,7 +1039,14 @@ fn render_browser_list(
         v
     };
 
-    let title = format!(" browse: {} ", browser.current_path);
+    // ListState scrolls internally; estimate offset from selection.
+    let visible = usize::from(area.height.saturating_sub(2));
+    let scroll = browser.selected.saturating_sub(visible.saturating_sub(1));
+    let title = browse_title(
+        &browser.current_path,
+        scroll > 0,
+        usize::from(area.width.saturating_sub(2)),
+    );
     let list = List::new(items)
         .block(
             Block::default()
@@ -1057,8 +1064,32 @@ fn render_browser_list(
         width: area.width.saturating_sub(2),
         height: area.height.saturating_sub(2),
     };
-    // ListState scrolls internally; estimate offset from selection.
-    let visible = inner.height as usize;
-    let scroll = browser.selected.saturating_sub(visible.saturating_sub(1));
-    super::super::render_overflow_hints(frame, inner, total_entries, scroll);
+    super::super::render_border_overflow_hints(frame, inner, total_entries, scroll);
+}
+
+/// The vault browser's ` browse: <path> ` title. While `▲` shows on the top
+/// border, beside the right corner, a title that would reach it keeps the
+/// path's end behind a `…`, so the hint never covers a character of it.
+/// `inner_width` is the box's width inside its borders.
+fn browse_title(path: &str, up: bool, inner_width: usize) -> String {
+    let full = format!(" browse: {path} ");
+    // The title starts at the inner area's first column; `▲` takes the last,
+    // and one blank cell keeps them apart.
+    let room = inner_width.saturating_sub(2);
+    if !up || UnicodeWidthStr::width(full.as_str()) <= room {
+        return full;
+    }
+    let fixed = UnicodeWidthStr::width(" browse: … ");
+    let mut budget = room.saturating_sub(fixed);
+    let mut tail: Vec<char> = Vec::new();
+    for c in path.chars().rev() {
+        let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if w > budget {
+            break;
+        }
+        budget -= w;
+        tail.push(c);
+    }
+    let tail: String = tail.into_iter().rev().collect();
+    format!(" browse: …{tail} ")
 }

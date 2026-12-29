@@ -9,6 +9,7 @@
 //!   presets.json
 //!   cache/
 //!     state.json
+//!     recent_options.json
 //!     history.jsonl
 //!     history-summary.json
 //! ```
@@ -88,6 +89,12 @@ pub fn cache_dir() -> PathBuf {
 /// Path to `state.json` (dynamic-select cache).
 pub fn state_path() -> PathBuf {
     cache_dir().join("state.json")
+}
+
+/// Path to `recent_options.json`: when each `order = "recent"` field last
+/// picked each option, keyed `"<module>.<field>"`.
+pub fn recent_options_path() -> PathBuf {
+    cache_dir().join("recent_options.json")
 }
 
 /// Path to `history.jsonl` (capture log).

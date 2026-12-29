@@ -888,7 +888,7 @@ async fn submit_bare_stub_never_replaces_a_note_the_option_list_missed() {
 }
 
 /// A `create` module whose path already holds a note fails the write with
-/// 500 and leaves the note alone (#66).
+/// 409 `note_exists` and leaves the note alone (#66, #67).
 #[tokio::test]
 async fn submit_create_mode_never_replaces_the_note_at_its_path() {
     let _home = StateHome::new().await;
@@ -907,11 +907,11 @@ async fn submit_create_mode_never_replaces_the_note_at_its_path() {
     let status = resp.status();
     let json = body_json(resp.into_body()).await;
 
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
-    assert_eq!(json["error"]["code"], "write_error", "{json}");
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["error"]["code"], "note_exists", "{json}");
     assert_eq!(
-        json["error"]["details"]["engine_error"],
-        "a note already exists at Coffee/note.md"
+        json["error"]["message"],
+        "A note already exists at Coffee/note.md."
     );
     assert_eq!(std::fs::read_to_string(&existing).unwrap(), "mine");
 }
@@ -1442,11 +1442,19 @@ async fn submit_does_not_replace_a_note_in_the_routed_folder() {
 }
 
 /// #58: a template `path` with a `%` chrono can't format used to panic the
-/// handler. Now the capture saves, the auto-create warns, and no note is made.
+/// handler. Since #61 the path goes through the module-path escaper, so the
+/// stray `%` stays literal and the note is created. (`%:x` is covered by the
+/// `resolve_template_path` tests; as a folder name it holds a `:`, which
+/// Windows refuses.)
 #[tokio::test]
-async fn submit_with_an_unformattable_template_path_warns_and_creates_no_note() {
-    let _home = StateHome::new().await;
-    for template_path in ["100% off/{{name}}.md", "Notes/%:x/{{name}}.md"] {
+async fn submit_with_a_stray_percent_in_the_template_path_creates_the_note() {
+    for (template_path, note) in [
+        ("100% off/{{name}}.md", "100% off/Kenya.md"),
+        ("Beans/{{name}} 100%.md", "Beans/Kenya 100%.md"),
+    ] {
+        // A fresh state home each time: the first create caches `Kenya` as
+        // an option, and the second submit would match it.
+        let _home = StateHome::new().await;
         let tmp = tempfile::tempdir().unwrap();
         let toml = format!(
             r#"
@@ -1493,15 +1501,9 @@ create_template = "bean"
         let json = body_json(resp.into_body()).await;
 
         assert_eq!(status, StatusCode::CREATED, "{template_path}: {json}");
-        assert_eq!(json["warnings"][0]["code"], "autocreate_failed", "{json}");
-        assert_eq!(json["warnings"][0]["field"], "bean", "{json}");
-        assert_eq!(json["auto_created"].as_array().unwrap().len(), 0, "{json}");
-        // Only the capture itself was written.
-        let entries: Vec<_> = std::fs::read_dir(tmp.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(entries, ["Brew"], "{template_path}");
+        assert!(json.get("warnings").is_none(), "no warning: {json}");
+        assert_eq!(json["auto_created"].as_array().unwrap().len(), 1, "{json}");
+        assert!(tmp.path().join(note).is_file(), "{template_path}: {json}");
     }
 }
 

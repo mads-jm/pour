@@ -7,7 +7,7 @@ aliases:
   - review panel spec
 date created: Monday, July 13th 2026, 2:05:00 pm
 status: partial — L1 and L1.5 shipped in v1.2.0 (TUI); L2/L3 not started
-date modified: Saturday, October 3rd 2026, 6:47:09 am
+date modified: Friday, December 11th 2026
 ---
 
 # Pour Review / Priors Panel
@@ -84,7 +84,7 @@ Since L1.5, `rank_by` only breaks ties between equally similar priors (§5). Sim
 
 Two steps, in order:
 
-1. __Hard filter.__ A field that gates other fields through `show_when` (coffee: `brew_method`) and has a value on the form must match exactly. Priors with a different value are dropped, because their fields describe a different form. This comes from the module's `show_when` rules, so it needs no config and no coffee-specific code.
+1. __Hard filter.__ A field that gates other fields through `show_when` (coffee: `brew_method`) and has a value on the form must match exactly. Priors with a different value are dropped, because their fields describe a different form. *[As built (#83): a gate on a `number` field matches as a number, so `18.0` and `18` are the same value. See the note under §4.2.]* This comes from the module's `show_when` rules, so it needs no config and no coffee-specific code.
 2. __Score.__ For each remaining prior, count the `match_on` fields where the prior agrees with the form's current value. Fields the user hasn't filled are ignored. A higher count ranks first. Equal counts are broken by *which* fields agree, in `match_on` order, so agreeing on `bean` beats agreeing on `intent`.
 
 Nothing is dropped for scoring low. If no prior agrees on anything past the hard filter, the panel still shows the closest priors and its header says so (`no close match`).
@@ -107,6 +107,8 @@ __Hidden fields don't count (L1.5).__ The form keeps a field's value after `show
 | `wikilink` | bare string on a `wikilink` field | strip `[[ ]]`/alias/fragment, compare targets | __L1__ (special case of equality) |
 | `overlap` | `{field, mode="overlap"}` | non-empty intersection of list/tag values counts as agreement | L2 |
 | `window` | `{field, mode="window", days=N}` | capture within N days of today; a filter, not a score | L2 |
+
+*[As built (#83): `equality` on a `number` field, and a §4.1 hard-filter gate on one, compares the two values as numbers when both parse as finite ones, so a form's `18.0` agrees with a stored `18`, an older note's `"18.0"`, and the API's JSON `18`. Anything else compares the text. Create mode writes numbers bare and normalized since #83, so a folder holds both forms. See [[Data-and-Text]].]*
 
 Bare string ⇒ `equality` (or `wikilink` if the field is declared `wikilink = true`). Object form ⇒ explicit mode. Simple stays simple; complexity is pay-as-you-go.
 

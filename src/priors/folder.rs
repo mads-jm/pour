@@ -9,8 +9,10 @@
 //! pattern that accepts the names those tokens could render to:
 //!
 //! - A numeric strftime specifier accepts exactly the digits chrono writes
-//!   for it (`%Y` four, `%m` two), so `Coffee/%Y` accepts `2026` but not
-//!   `Beans`. The space-padded ones (`%e`, `%k`, `%l`) also accept a space.
+//!   for it (`%Y` four, `%m` two, `%j` three), so `Coffee/%Y` accepts `2026`
+//!   but not `Beans`. The space-padded ones (`%e`, `%k`, `%l`) also accept a
+//!   space. A padding modifier changes that the way chrono does: `%-d` accepts
+//!   `9` and `10`, `%_d` a space for the first digit, `%0e` two digits.
 //! - A name specifier (`%b`, `%A`, `%p`, ...) accepts one or more letters.
 //! - A composite specifier (`%F`, `%D`, `%T`, ...) is read as the specifiers
 //!   it stands for, so `%D` (`%m/%d/%y`) spans three folder levels.
@@ -24,10 +26,11 @@
 //!
 //! `%` follows the write-time rule in `output::template`, through the same
 //! table ([`specifier_len`]): a `%` that does not start a specifier in it
-//! stays a literal `%`, and `%%` is one `%`. The date format is the one
-//! exception. The writer hands it to chrono without the escape pass, so
-//! inside `{{date}}` the chrono specifiers outside the table (`%j`, `%q`,
-//! `%-d`, `%_d`, `%0d`) expand too.
+//! stays a literal `%`, and `%%` is one `%`. The table holds every specifier
+//! chrono formats, `%j`, `%q` and the padding modifiers included, so the
+//! module `path` and `{{date}}` read the same way. The writer hands the date
+//! format to chrono without the escape pass, but config load refuses one
+//! chrono can't format, so no `%` in it falls outside the table.
 
 use crate::output::template::specifier_len;
 
@@ -141,8 +144,9 @@ enum Spec {
 fn spec(c: char) -> Option<Spec> {
     Some(match c {
         'Y' | 'G' => Spec::Digits(4),
+        'j' => Spec::Digits(3),
         'C' | 'y' | 'm' | 'd' | 'H' | 'I' | 'M' | 'S' | 'U' | 'W' | 'g' | 'V' => Spec::Digits(2),
-        'u' | 'w' => Spec::Digits(1),
+        'u' | 'w' | 'q' => Spec::Digits(1),
         'e' | 'k' | 'l' => Spec::Padded(2),
         'b' | 'B' | 'h' | 'a' | 'A' | 'p' | 'P' => Spec::Letters,
         'D' | 'x' => Spec::Composite("%m/%d/%y"),
@@ -157,29 +161,21 @@ fn spec(c: char) -> Option<Spec> {
     })
 }
 
-/// Which rule decides what a `%` starts.
+/// What a `{{...}}` token means where it appears.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Dialect {
-    /// A module `path`: only [`specifier_len`]'s table, as the escape pass
-    /// reads it at write time.
+    /// A module `path`, where `{{date}}` and `{{time}}` expand to their
+    /// formats.
     Path,
-    /// `[vault].date_format`, which the writer gives chrono unescaped, so
-    /// every specifier chrono formats counts.
+    /// Inside `[vault].date_format` or the `{{time}}` format, where a
+    /// `{{...}}` is whatever the later substitution passes make of it.
     Chrono,
-}
-
-/// The single-character specifiers chrono formats that the escape pass
-/// leaves literal. Only [`Dialect::Chrono`] reads them.
-fn chrono_only_spec(c: char) -> Option<Spec> {
-    match c {
-        'j' => Some(Spec::Digits(3)),
-        'q' => Some(Spec::Digits(1)),
-        _ => None,
-    }
 }
 
 /// Push the pieces `spec` renders to, with chrono's padding modifier `pad`
 /// (`-` none, `_` spaces, `0` zeros) applied to a numeric spec.
+/// [`specifier_len`] only takes a modifier before a numeric specifier, so a
+/// modifier never reaches a name or a composite.
 fn push_spec(
     spec: Spec,
     pad: Option<char>,
@@ -264,27 +260,23 @@ fn tokenize(template: &str, date_format: &str, dialect: Dialect, out: &mut Vec<P
                 );
                 i += 2;
             }
+            // `%-d`, `%_e`, `%0j`: a padding modifier and a numeric specifier.
+            (Some(3), Some(pad @ ('-' | '_' | '0'))) => {
+                let shape = chars.get(i + 2).and_then(|&n| spec(n));
+                push_spec(
+                    shape.unwrap_or(Spec::Any),
+                    Some(pad),
+                    date_format,
+                    dialect,
+                    out,
+                );
+                i += 3;
+            }
             // `%:z`, `%.3f`, `%3f`: the time-zone and fraction specifiers,
             // which match anything.
             (Some(len), _) => {
                 out.push(Piece::Any);
                 i += len;
-            }
-            (None, _) if dialect == Dialect::Chrono => {
-                let (pad, letter, len) = match (next, chars.get(i + 2).copied()) {
-                    (Some(p @ ('-' | '_' | '0')), Some(l)) => (Some(p), Some(l), 3),
-                    (l, _) => (None, l, 2),
-                };
-                match letter.and_then(|l| spec(l).or_else(|| chrono_only_spec(l))) {
-                    Some(shape) => {
-                        push_spec(shape, pad, date_format, dialect, out);
-                        i += len;
-                    }
-                    None => {
-                        out.push(Piece::Lit('%'));
-                        i += 1;
-                    }
-                }
             }
             (None, _) => {
                 out.push(Piece::Lit('%'));

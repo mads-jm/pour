@@ -1,7 +1,9 @@
 use crate::output::frontmatter::{FrontmatterValue, patch_frontmatter_line};
-use crate::transport::{TransportPatchError, TransportReadError};
+use crate::transport::{NoteExists, TransportPatchError, TransportReadError};
 use anyhow::{Context, Result};
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use super::VaultEntry;
@@ -53,7 +55,7 @@ impl FsWriter {
     ///
     /// Returns the resolved `PathBuf` on success, or an `anyhow::Error`
     /// describing why the path was rejected.
-    fn resolve_path_validated(&self, relative_path: &str) -> anyhow::Result<PathBuf> {
+    pub(super) fn resolve_path_validated(&self, relative_path: &str) -> anyhow::Result<PathBuf> {
         // Reject home-dir shortcuts.
         if relative_path.starts_with('~') {
             anyhow::bail!("FS: path must not start with '~': {relative_path:?}");
@@ -86,13 +88,34 @@ impl FsWriter {
 
     /// Create a new file at `relative_path` with the given content.
     ///
-    /// Parent directories are created automatically.
-    /// Returns an error if the file already exists.
+    /// The note is written to a temp file beside the target and renamed into
+    /// place, so a process killed mid-create leaves the whole note at the path
+    /// or nothing (#59). Nothing is flushed before the rename, so a power cut
+    /// shortly after a create can still leave an empty note there. The temp
+    /// name starts with `.` and ends in `.tmp`, so neither listing offers one a
+    /// killed process left behind. Parent directories are created as needed.
+    ///
+    /// Fails with [`NoteExists`] when anything is at the path, a dangling
+    /// symlink included, and removes its temp file on any failure after
+    /// writing it. The rename is [`crate::util::atomic_replace`], which
+    /// replaces its destination, so the path is checked again just before it.
+    /// A file that appears between that check and the rename is replaced.
+    /// Linux can close that gap with `RENAME_NOREPLACE`, but ntfs-3g answers it
+    /// with `EINVAL`, and std doesn't expose it. There is no
+    /// [`crate::util::resolve_write_target`] step: a symlink at the path
+    /// refuses the create rather than being followed.
     pub fn create_file(&self, relative_path: &str, content: &str) -> Result<()> {
         let full_path = self.resolve_path_validated(relative_path)?;
+        // The create never follows a symlink, but one pointing at a folder
+        // is named a folder in the message, so the user looks for the
+        // right thing.
+        let exists = |kind: std::fs::FileType| NoteExists {
+            vault_path: relative_path.to_string(),
+            folder: kind.is_dir() || (kind.is_symlink() && full_path.is_dir()),
+        };
 
-        if full_path.exists() {
-            anyhow::bail!("FS: file already exists: {}", full_path.display());
+        if let Some(kind) = occupant(&full_path)? {
+            return Err(exists(kind).into());
         }
 
         if let Some(parent) = full_path.parent() {
@@ -101,10 +124,22 @@ impl FsWriter {
             })?;
         }
 
-        std::fs::write(&full_path, content)
-            .with_context(|| format!("FS: failed to write file {}", full_path.display()))?;
-
-        Ok(())
+        let tmp_path = write_temp_beside(&full_path, content)?;
+        let placed = match occupant(&full_path) {
+            Ok(None) => crate::util::atomic_replace(&tmp_path, &full_path).with_context(|| {
+                format!(
+                    "FS: failed to rename {} to {}",
+                    tmp_path.display(),
+                    full_path.display()
+                )
+            }),
+            Ok(Some(kind)) => Err(exists(kind).into()),
+            Err(e) => Err(e),
+        };
+        if placed.is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+        placed
     }
 
     /// Append content to an existing file at `relative_path`.
@@ -280,8 +315,22 @@ impl FsWriter {
 
         let full_path = self.resolve_path(relative_dir_path);
 
-        if !full_path.is_dir() {
-            anyhow::bail!("FS: directory not found: {}", full_path.display());
+        // A folder that isn't there carries `NotFound` underneath, for
+        // `Transport::list_directory_entries_if_present`. Any other failure to
+        // stat it is an error of its own.
+        match std::fs::metadata(&full_path) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(anyhow::Error::new(TransportReadError::NotFound)
+                    .context(format!("FS: directory not found: {}", full_path.display())));
+            }
+            Ok(_) => anyhow::bail!("FS: not a directory: {}", full_path.display()),
+            Err(e) => {
+                return Err(anyhow::Error::new(e).context(format!(
+                    "FS: failed to read directory {}",
+                    full_path.display()
+                )));
+            }
         }
 
         let mut entries: Vec<VaultEntry> = Vec::new();
@@ -444,7 +493,7 @@ impl FsWriter {
 
     /// Write `content` over `relative_path`, but only if its mtime still equals
     /// `expected_mtime`.
-    fn guarded_atomic_write(
+    pub(super) fn guarded_atomic_write(
         &self,
         relative_path: &str,
         expected_mtime: SystemTime,
@@ -540,7 +589,9 @@ impl FsWriter {
 }
 
 /// The modification time of `path`, as the mtime guard's comparison token.
-fn file_mtime(path: &std::path::Path) -> std::result::Result<SystemTime, TransportPatchError> {
+pub(super) fn file_mtime(
+    path: &std::path::Path,
+) -> std::result::Result<SystemTime, TransportPatchError> {
     std::fs::metadata(path)
         .and_then(|m| m.modified())
         .map_err(|e| {
@@ -550,4 +601,57 @@ fn file_mtime(path: &std::path::Path) -> std::result::Result<SystemTime, Transpo
                 TransportPatchError::Other(format!("FS: failed to stat {}: {e}", path.display()))
             }
         })
+}
+
+/// The type of whatever is at `path`, a dangling symlink included, or `None`
+/// when nothing is. A symlink is not followed. Not `Path::exists`, which says
+/// `false` both for a dangling symlink and when it isn't allowed to look.
+fn occupant(path: &Path) -> Result<Option<std::fs::FileType>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => Ok(Some(meta.file_type())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(anyhow::anyhow!(
+            "FS: can't tell whether {} exists: {e}",
+            path.display()
+        )),
+    }
+}
+
+/// Write `content` to a new temp file in `target`'s folder and return its path.
+///
+/// The name is `.pour-create-<pid>-<n>.tmp`. It is opened with `create_new`,
+/// so it never replaces a file, and a name a killed run left behind is skipped
+/// for the next `n`. A failed write removes the file.
+fn write_temp_beside(target: &Path, content: &str) -> Result<PathBuf> {
+    use std::io::Write;
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    const ATTEMPTS: usize = 16;
+
+    let dir = target.parent().unwrap_or(Path::new(""));
+    for _ in 0..ATTEMPTS {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = dir.join(format!(".pour-create-{}-{n}.tmp", std::process::id()));
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(e).with_context(|| {
+                    format!("FS: failed to create temp file {}", tmp_path.display())
+                });
+            }
+        };
+        if let Err(e) = file.write_all(content.as_bytes()) {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e)
+                .with_context(|| format!("FS: failed to write temp file {}", tmp_path.display()));
+        }
+        return Ok(tmp_path);
+    }
+    anyhow::bail!("FS: no free temp file name in {}", dir.display())
 }
