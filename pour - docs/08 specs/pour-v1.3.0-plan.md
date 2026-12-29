@@ -79,7 +79,9 @@ Made 2026-12-09.
 | #83: create mode quotes `number` fields | #83 | `src/output/`, `src/autocreate.rs`, `src/shelf/restock.rs`, `src/priors/` | M | merged `189747c` |
 | Docs pass | none | `pour - docs/`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md` | M | merged `72c1628`. Ran beside step 9, before 8c and #83 |
 | #87, #88: vault root fixes found in QA | #87, #88 | `src/config.rs`, `src/init.rs`, `src/transport/api.rs` | S | merged `012c018` |
-| Release | none | docs, `Cargo.toml` | S | version bump, CHANGELOG `[1.3.0]` and PR record done 2026-12-11. Merge after the manual test |
+| Dashboard `a shelf` per module, found in QA | #89 | `src/tui/dashboard.rs`, `src/tui/shelf_screen/` | S | merged `120ab63` |
+| Ctrl+J as Enter, found in QA | none | `src/lib.rs`, `src/tui/loop_.rs` | S | merged `2e1e119` |
+| Release | none | docs, `Cargo.toml` | S | version bump, CHANGELOG `[1.3.0]` and PR record done 2026-12-11; date moved to 2026-12-28 after QA |
 
 A, B, C, D and step 7b ran as milestone `v1-3-wave-2` and merged into `1-3-staging` at `92bdc6c` on 2026-12-10. A and B don't touch `src/tui/`. D shares `data/mod.rs` with step 7, so watch for conflicts there.
 
@@ -103,7 +105,7 @@ Cycle notes:
 
 **CHANGELOG**
 
-- [x] `[Unreleased]` becomes `[1.3.0] — <date> — <title>`: `[1.3.0] — 2026-12-11 — Option Archive, Shelf Screen & Fixes`. Move the date if the merge lands on another day
+- [x] `[Unreleased]` becomes `[1.3.0] — <date> — <title>`: `[1.3.0] — 2026-12-28 — Option Archive, Shelf Screen & Fixes`, moved from 2026-12-11 after QA. Move it again if the merge lands on another day
 - [x] Upgrade notes for each change that can stop a config loading or change what Pour writes. At least: the `0.5.0` guard, and that a `0.4.0` config is not protected; update mode refusing a multi-line value (step 3); the collision status for API clients (#67); unknown `-` flags becoming usage errors (#70); any filename change from #71
 
 **Docs** (CLAUDE.md's list, plus what the archive adds)
@@ -131,6 +133,8 @@ Cycle notes:
 - [ ] `RELEASE` secret still valid. Check its expiry date rather than assume
 
 **Manual test in real Obsidian**
+
+*[2026-12-28: run as live use on the user's real vault over the API rather than this list. The archive, restock, shelf and priors items held up there. The rest went to #93 (`pour serve`, phone) and #94 (edge cases) for v1.3.x; see the PR record's "How it was verified".]*
 
 Use a scratch vault, a temp `POUR_HOME` and `POUR_CONFIG`, and an Obsidian profile whose Local REST API is not the live vault's. Over both transports:
 

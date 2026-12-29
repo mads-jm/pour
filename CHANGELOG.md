@@ -6,7 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version
 
 ---
 
-## [1.3.0] — 2026-12-11 — Option Archive, Shelf Screen & Fixes
+## [1.3.0] — 2026-12-28 — Option Archive, Shelf Screen & Fixes
 
 ### Upgrade notes
 
