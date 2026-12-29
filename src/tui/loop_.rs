@@ -39,10 +39,14 @@ pub async fn run_loop(
 
         // Collect key events from this poll. A Paste event is expanded into
         // synthetic Char key events so pasted text (e.g. API keys) is handled
-        // the same as typed text.
+        // the same as typed text. Pour doesn't turn on bracketed paste, so in
+        // practice pasted text arrives as ordinary key events and does go
+        // through `ctrl_j_as_enter`. A pasted `j` has no modifiers and stays a
+        // `j`; a raw line feed in pasted text becomes Enter, as a CR already
+        // did (#95).
         let ev = event::read()?;
         let key_events: Vec<crossterm::event::KeyEvent> = match ev {
-            Event::Key(k) => vec![k],
+            Event::Key(k) => vec![crate::ctrl_j_as_enter(k)],
             Event::Paste(text) => text
                 .chars()
                 .map(|c| crossterm::event::KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))

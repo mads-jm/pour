@@ -25,6 +25,75 @@ fn handles_press_events_only() {
     assert!(!pour::should_handle_key_event(release));
 }
 
+// ── Ctrl+J read as Enter ────────────────────────────────────────────────────
+//
+// A terminal that sends Shift+Enter as a line feed reaches crossterm as
+// `Char('j')` with CONTROL. `run_loop` passes every real key event through
+// `ctrl_j_as_enter` before dispatching it.
+
+fn key_with(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+    KeyEvent::new(code, modifiers)
+}
+
+#[test]
+fn ctrl_j_becomes_a_plain_enter_whatever_shift_says() {
+    let ctrl = KeyModifiers::CONTROL;
+    let ctrl_shift = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+    for (code, modifiers) in [
+        (KeyCode::Char('j'), ctrl),
+        (KeyCode::Char('j'), ctrl_shift),
+        (KeyCode::Char('J'), ctrl),
+        (KeyCode::Char('J'), ctrl_shift),
+    ] {
+        let out = pour::ctrl_j_as_enter(key_with(code, modifiers));
+        assert_eq!(
+            out,
+            key_with(KeyCode::Enter, KeyModifiers::NONE),
+            "{code:?} with {modifiers:?}"
+        );
+        assert_eq!(out.kind, KeyEventKind::Press);
+    }
+}
+
+#[test]
+fn ctrl_j_keeps_its_kind_so_a_release_is_still_dropped() {
+    let release = KeyEvent {
+        code: KeyCode::Char('j'),
+        modifiers: KeyModifiers::CONTROL,
+        kind: KeyEventKind::Release,
+        state: KeyEventState::empty(),
+    };
+    let out = pour::ctrl_j_as_enter(release);
+    assert_eq!(out.code, KeyCode::Enter);
+    assert_eq!(out.modifiers, KeyModifiers::NONE);
+    assert_eq!(out.kind, KeyEventKind::Release);
+    assert!(!pour::should_handle_key_event(out));
+}
+
+/// Plain `j` is also what a paste expands to: `run_loop` builds each pasted
+/// char with no modifiers, so a pasted `j` stays a `j`.
+#[test]
+fn other_j_keys_pass_through_unchanged() {
+    for (code, modifiers) in [
+        (KeyCode::Char('j'), KeyModifiers::NONE),
+        (KeyCode::Char('J'), KeyModifiers::SHIFT),
+        (KeyCode::Char('j'), KeyModifiers::ALT),
+        (
+            KeyCode::Char('j'),
+            KeyModifiers::CONTROL | KeyModifiers::ALT,
+        ),
+        (
+            KeyCode::Char('J'),
+            KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT,
+        ),
+        (KeyCode::Char('k'), KeyModifiers::CONTROL),
+        (KeyCode::Enter, KeyModifiers::SHIFT),
+    ] {
+        let ev = key_with(code, modifiers);
+        assert_eq!(pour::ctrl_j_as_enter(ev), ev, "{code:?} with {modifiers:?}");
+    }
+}
+
 // ── The binary's first-argument flags ───────────────────────────────────────
 //
 // These run the built `pour` binary. Each child gets its own empty `POUR_HOME`

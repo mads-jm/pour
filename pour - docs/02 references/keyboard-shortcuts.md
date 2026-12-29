@@ -18,6 +18,7 @@ Complete hotkey reference for all Pour TUI screens. Source: `src/tui/dashboard.r
 | Key | Action |
 |-----|--------|
 | `Ctrl+C` | Quit from any screen |
+| `Ctrl+J` | Acts as `Enter` on every screen. Terminals that send Shift+Enter as a line feed send this, so Shift+Enter acts as `Enter` there too |
 
 Pasted text arrives as typed characters, so pasting into a field works like typing it.
 
