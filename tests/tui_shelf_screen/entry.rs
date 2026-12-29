@@ -1,7 +1,7 @@
 //! Which shelves a config has, and what `pour shelf [<template>]` starts with.
 
 use pour::config::Config;
-use pour::tui::shelf_screen::{Shelf, entry, shelves};
+use pour::tui::shelf_screen::{Shelf, entry, module_shelves, shelves};
 
 use crate::{CONFIG, config};
 
@@ -49,6 +49,38 @@ fn backslashes_and_trailing_slashes_name_the_same_folder() {
     assert_eq!(bean[0].source, "Beans");
     assert_eq!(bean[0].spellings, ["Beans", "Beans//", "Beans\\"]);
     assert_eq!(bean[0].label(), "bean");
+}
+
+#[test]
+fn a_modules_shelves_are_the_ones_its_fields_are_on() {
+    // `brew`: `bean` from `Beans` and `Gifts`, and `grinder`, which has no
+    // archive table. `cupping`: `bean` from `Beans/`, and `tea`.
+    assert_eq!(
+        labels(&module_shelves(&config(), "brew")),
+        ["bean · Beans", "bean · Gifts"]
+    );
+    assert_eq!(
+        labels(&module_shelves(&config(), "cupping")),
+        ["bean · Beans", "tea"]
+    );
+    assert_eq!(module_shelves(&config(), "nope"), []);
+}
+
+#[test]
+fn a_modules_shelves_are_taken_from_shelves_unchanged() {
+    // Spellings from every module, and the label `shelves` gives.
+    let all = shelves(&config());
+    let cupping = module_shelves(&config(), "cupping");
+    assert_eq!(cupping, [all[0].clone(), all[2].clone()]);
+    assert_eq!(cupping[0].spellings, ["Beans", "Beans/"]);
+}
+
+#[test]
+fn two_spellings_of_one_folder_put_a_module_on_one_shelf() {
+    let toml = CONFIG.replace("source = \"Gifts\"", "source = \"Beans/\"");
+    let brew = module_shelves(&Config::from_toml(&toml).unwrap(), "brew");
+    assert_eq!(labels(&brew), ["bean"]);
+    assert_eq!(brew[0].spellings, ["Beans", "Beans/"]);
 }
 
 #[test]

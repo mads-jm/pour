@@ -1,5 +1,5 @@
 //! The shelf screen (option-archive spec §8.3): `pour shelf [<template>]`, or
-//! `a` on the dashboard.
+//! `a` on a dashboard module with a field on a shelf.
 //!
 //! A shelf is an archive-enabled template and a folder a `dynamic_select`
 //! field lists its notes from ([`shelves`]). With more than one shelf, a
@@ -33,7 +33,7 @@ pub use render::{ARCHIVED, ON_SHELF, render};
 
 use chrono::NaiveDate;
 
-use crate::config::{Config, FieldType};
+use crate::config::{Config, FieldConfig, FieldType};
 use crate::config_archive::normalize_folder;
 use crate::shelf::Location;
 use crate::tui::form::shelf::ShelfPrompt;
@@ -80,17 +80,9 @@ pub fn shelves(config: &Config) -> Vec<Shelf> {
     let mut found: Vec<Shelf> = Vec::new();
     for module in config.modules.values() {
         for field in &module.fields {
-            let (Some(template), Some(source)) = (&field.create_template, &field.source) else {
+            let Some((template, source, folder)) = field_shelf(config, field) else {
                 continue;
             };
-            if field.field_type != FieldType::DynamicSelect || config.field_archive(field).is_none()
-            {
-                continue;
-            }
-            let folder = normalize_folder(source);
-            if folder.is_empty() {
-                continue;
-            }
             match found
                 .iter_mut()
                 .find(|s| s.template == *template && s.source == folder)
@@ -116,6 +108,47 @@ pub fn shelves(config: &Config) -> Vec<Shelf> {
         found[i].spellings.sort();
     }
     found
+}
+
+/// The shelves the fields of module `module` are on, in [`shelves`] order,
+/// each as [`shelves`] gives it, so labels and spellings count every module.
+/// Empty for a module `config` doesn't have. The dashboard's `a` starts with
+/// these.
+pub fn module_shelves(config: &Config, module: &str) -> Vec<Shelf> {
+    let Some(module) = config.modules.get(module) else {
+        return Vec::new();
+    };
+    let mine: Vec<(&String, String)> = module
+        .fields
+        .iter()
+        .filter_map(|field| field_shelf(config, field))
+        .map(|(template, _, folder)| (template, folder))
+        .collect();
+    shelves(config)
+        .into_iter()
+        .filter(|s| {
+            mine.iter()
+                .any(|(t, f)| **t == s.template && *f == s.source)
+        })
+        .collect()
+}
+
+/// The shelf `field` gives, as its template, its `source` as written, and
+/// that source normalized: `None` unless it is a `dynamic_select` whose
+/// `create_template` has an archive table and whose `source` isn't the vault
+/// root.
+fn field_shelf<'a>(
+    config: &Config,
+    field: &'a FieldConfig,
+) -> Option<(&'a String, &'a String, String)> {
+    let (Some(template), Some(source)) = (&field.create_template, &field.source) else {
+        return None;
+    };
+    if field.field_type != FieldType::DynamicSelect || config.field_archive(field).is_none() {
+        return None;
+    }
+    let folder = normalize_folder(source);
+    (!folder.is_empty()).then_some((template, source, folder))
 }
 
 /// The shelves `pour shelf` starts with, from the arguments after `shelf`:
@@ -262,7 +295,8 @@ pub struct OpenShelf {
 /// writes the vault.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ScreenAction {
-    /// `a` on the dashboard: start with every shelf.
+    /// `a` on the dashboard: start with the highlighted module's shelves
+    /// ([`module_shelves`]).
     Enter,
     /// `Enter` on the picker: open the shelf at this index.
     Open(usize),

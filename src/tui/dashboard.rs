@@ -464,9 +464,12 @@ fn render_warnings_overlay(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(overlay, overlay_area);
 }
 
-/// Whether the config has a shelf, which is when `a` acts.
+/// Whether the highlighted module has a field on a shelf, which is when `a`
+/// acts and its hints show.
 fn has_shelf(app: &App) -> bool {
-    !super::shelf_screen::shelves(&app.config).is_empty()
+    app.module_keys
+        .get(app.selected_module)
+        .is_some_and(|m| !super::shelf_screen::module_shelves(&app.config, m).is_empty())
 }
 
 /// Return a centered `Rect` of the given width and height within `area`.
@@ -499,7 +502,8 @@ pub enum DashboardAction {
     OpenInObsidian,
     /// Suspend the TUI and run the PWA server inline (handoff).
     Serve,
-    /// Open the shelf screen's picker, or its one shelf.
+    /// Open the shelf screen on the highlighted module's shelves: the picker,
+    /// or its one shelf.
     Shelf,
 }
 
@@ -583,7 +587,7 @@ pub fn handle_key(app: &mut App, key: crossterm::event::KeyEvent) -> DashboardAc
         KeyCode::Char('o') => DashboardAction::OpenInObsidian,
         // s — suspend TUI and run the PWA server inline
         KeyCode::Char('s') => DashboardAction::Serve,
-        // a — the shelf screen, when the config has a shelf
+        // a — the shelf screen, when the highlighted module has a shelf
         KeyCode::Char('a') if has_shelf(app) => DashboardAction::Shelf,
 
         KeyCode::Up => {
